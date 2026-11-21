@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"))
 import yaml  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/launcher.yml"
-HOSTED = re.compile(r"^(ubuntu-(latest|\d+\.\d+)|windows-(latest|\d+|11-vs\d+-arm)|macos-(latest|\d+(-intel)?)"
+HOSTED = re.compile(r"^(ubuntu-(latest|\d+\.\d+(-arm)?)|windows-(latest|\d+|11-vs\d+-arm)|macos-(latest|\d+(-intel)?)"
                     r"|blacksmith-\d+vcpu-(ubuntu|windows|macos)-\d+)$")
 # Repository variables as a configured repository has them: with them empty, signing would never be reached anyway.
 VARS = {"MAC_RUNNER": "own-mac-runner", "MACOS_SIGN_IDENTITY": "Developer ID Application: Test (TEAM)",
