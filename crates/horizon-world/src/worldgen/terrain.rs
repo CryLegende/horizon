@@ -163,6 +163,17 @@ pub struct TerrainChunk<'r, B: TerrainBlockStates> {
     postprocessing: Vec<Vec<u16>>,
     block_ticks: ProtoChunkTicks,
     fluid_ticks: ProtoChunkTicks,
+    /// The changes of blocks since [`Self::log_writes`], in order.
+    log: Option<Box<Vec<BlockWrite>>>,
+}
+/// One change of a block, as [`TerrainChunk::take_writes`] hands it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockWrite {
+    pub pos: [i32; 3],
+    pub old: BlockStateId,
+    pub state: BlockStateId,
+    /// Written to the section alone: no heightmap heard of it.
+    pub raw: bool,
 }
 /// The persisted generation statuses before lighting initialization. This models
 /// status-dependent storage and upgrade cleanup, not scheduling, lighting or
@@ -399,7 +410,35 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             postprocessing: vec![Vec::new(); section_count],
             block_ticks: ProtoChunkTicks::default(),
             fluid_ticks: ProtoChunkTicks::default(),
+            log: None,
         })
+    }
+    /// Keeps every change of a block from here on (decoration records), or stops.
+    pub(crate) fn log_writes(&mut self, on: bool) {
+        self.log = on.then(Default::default);
+    }
+    /// The changes since the last call.
+    pub(crate) fn take_writes(&mut self) -> Vec<BlockWrite> {
+        self.log
+            .as_deref_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    #[inline]
+    fn note(&mut self, x: i32, y: i32, z: i32, old: BlockStateId, state: BlockStateId, raw: bool) {
+        if let Some(log) = &mut self.log {
+            let pos = [
+                self.position.x.wrapping_shl(4) | (x & 15),
+                y,
+                self.position.z.wrapping_shl(4) | (z & 15),
+            ];
+            log.push(BlockWrite {
+                pos,
+                old,
+                state,
+                raw,
+            });
+        }
     }
     /// Gives a new chunk its whole terrain, made elsewhere. One entry a section,
     /// and the heightmaps by [`HeightmapType`].
@@ -853,6 +892,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         let old = self.blocks.sections[section].set(local_index(x, y, z), state)?;
         // Rewriting the same state cannot change the non-air count.
         if old != state {
+            self.note(x, y, z, old, state, true);
             let old_air = self.blocks.properties.heightmap_state(old).is_air();
             let new_air = self.blocks.properties.heightmap_state(state).is_air();
             if old_air && !new_air {
@@ -881,6 +921,11 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 .ok_or(TerrainError::OutsideBuildHeight)?;
             // To this section's top, or the end of the run.
             let run = (16 - (y & 15)).min(left);
+            if old != state {
+                for y in y..y + run {
+                    self.note(x, y, z, old, state, true);
+                }
+            }
             let storage = &mut self.blocks.sections[section];
             if run == 1 {
                 storage.set(local_index(x, y, z), state)?;
@@ -915,6 +960,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         let old = self.blocks.sections[section].set(local_index(x, y, z), state)?;
         let state_props = self.blocks.properties.heightmap_state(state);
         if old != state {
+            self.note(x, y, z, old, state, false);
             let old_air = self.blocks.properties.heightmap_state(old).is_air();
             if old_air && !state_props.is_air() {
                 self.blocks.non_air[section] += 1;
