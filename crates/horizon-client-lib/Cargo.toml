@@ -141,8 +141,6 @@ test-publication-scope = []
 test-residency-observer = []
 # Landing a fetched account status for the game tests only.
 test-account-status = []
-# The game's global allocator in the library, for timings (`world_load_bench`).
-game-allocator = []
 # Explicit anticheat elapsed time for game fixtures only.
 test-anticheat-clock = []
 # Region writes that fail or wait, for the game tests only.
@@ -187,10 +185,6 @@ path = "../horizon-client/examples/chunk_load_bench.rs"
 [[example]]
 name = "mob_spawn_bench"
 path = "../horizon-client/examples/mob_spawn_bench.rs"
-
-[[example]]
-name = "world_load_bench"
-path = "../horizon-client/examples/world_load_bench.rs"
 
 [[example]]
 name = "gen_light_bench"

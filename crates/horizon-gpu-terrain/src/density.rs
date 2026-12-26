@@ -114,7 +114,7 @@ fn layers(noise: &Arc<dyn Noise>) -> Result<&[NoiseLayer], Error> {
     Ok(stack.ok_or("a noise that is not a stack")?.layers())
 }
 /// A layer's table, and how much of Y it smears.
-fn perlin(noise: &dyn Noise) -> Result<(&GradientTable, f64), Error> {
+pub(crate) fn perlin(noise: &dyn Noise) -> Result<(&GradientTable, f64), Error> {
     let any: &dyn Any = noise;
     if let Some(perlin) = any.downcast_ref::<PerlinNoise>() {
         Ok((perlin.table(), 0.0))

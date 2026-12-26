@@ -4,10 +4,10 @@ bool warm_patch() {  // where the frozen modifier gives 0.2
     float frozen = 0.0;
     for (uint k = 0u; k < 3u; k++) {
         double frequency = k == 0u ? 1.0lf : k == 1u ? 0.5lf : 0.25lf;
-        frozen += SEVENTHS[k] * simplex(TABLE_FROZEN + k, x * F64_0_05 * frequency, z * F64_0_05 * frequency);
+        frozen += SEVENTHS[k] * simplex_at((TABLE_FROZEN + k) * 256u, x * F64_0_05 * frequency, z * F64_0_05 * frequency);
     }
-    return widen(frozen * 7.0) + widen(simplex(TABLE_INFO, x * F64_0_2, z * F64_0_2)) < F64_0_3
-        && widen(simplex(TABLE_INFO, x * F64_0_09, z * F64_0_09)) < F64_0_8;
+    return widen(frozen * 7.0) + widen(simplex_at(TABLE_INFO * 256u, x * F64_0_2, z * F64_0_2)) < F64_0_3
+        && widen(simplex_at(TABLE_INFO * 256u, x * F64_0_09, z * F64_0_09)) < F64_0_8;
 }
 void iceberg(uint biome, int surface_y) {
     double amplitude = java_min_f64(abs(widen(column_noise(K_ICEBERG_SURFACE)) * 8.25lf),

@@ -14,6 +14,28 @@ pub(super) struct NoiseProvider {
     scale: f32,
     choice: Choice,
 }
+/// A noise provider's parts, for the GPU decorator.
+pub struct NoiseParts<'a> {
+    pub noise: &'a NoiseStack,
+    pub scale: f32,
+    pub choice: NoiseChoice<'a>,
+}
+pub enum NoiseChoice<'a> {
+    States(&'a [BlockStateId]),
+    Threshold {
+        threshold: f32,
+        chance: f32,
+        default: BlockStateId,
+        low: &'a [BlockStateId],
+        high: &'a [BlockStateId],
+    },
+    Dual {
+        states: &'a [BlockStateId],
+        variety: [i32; 2],
+        slow: &'a NoiseStack,
+        scale: f32,
+    },
+}
 #[derive(Clone, Debug)]
 enum Choice {
     States(Vec<BlockStateId>),
@@ -64,6 +86,39 @@ impl NoiseProvider {
             scale,
             choice,
         })
+    }
+    pub(super) fn parts(&self) -> NoiseParts<'_> {
+        NoiseParts {
+            noise: &self.noise,
+            scale: self.scale,
+            choice: match &self.choice {
+                Choice::States(states) => NoiseChoice::States(states),
+                Choice::Threshold {
+                    threshold,
+                    chance,
+                    default,
+                    low,
+                    high,
+                } => NoiseChoice::Threshold {
+                    threshold: *threshold,
+                    chance: *chance,
+                    default: *default,
+                    low,
+                    high,
+                },
+                Choice::Dual {
+                    states,
+                    variety,
+                    slow,
+                    scale,
+                } => NoiseChoice::Dual {
+                    states,
+                    variety: *variety,
+                    slow,
+                    scale: *scale,
+                },
+            },
+        }
     }
     pub fn sample<E>(
         &self,

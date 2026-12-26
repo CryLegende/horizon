@@ -13,6 +13,15 @@ use crate::{
     registry::BlockStateId,
 };
 use std::{collections::BTreeSet, sync::Arc};
+pub struct SpringRule<'a> {
+    pub state: BlockStateId,
+    pub fluid: FluidKind,
+    pub requires_below: bool,
+    pub rocks: i32,
+    pub holes: i32,
+    pub valid: &'a BTreeSet<BlockStateId>,
+    pub air: [BlockStateId; 3],
+}
 #[derive(Clone, Debug)]
 pub struct SpringFeature {
     state: BlockStateId,
@@ -52,6 +61,19 @@ impl SpringFeature {
             valid: bindings.predicate_block_set(required(&object, "valid_blocks")?.get())?,
             air: bindings.air,
         })
+    }
+    /// What it places, its fluid, and its rule: a block below needed, how many of the five
+    /// neighbours are rock and how many air, the rock states and the air states.
+    pub fn rule(&self) -> SpringRule<'_> {
+        SpringRule {
+            state: self.state,
+            fluid: self.fluid,
+            requires_below: self.requires_below,
+            rocks: self.rocks,
+            holes: self.holes,
+            valid: &self.valid,
+            air: self.air,
+        }
     }
     pub fn place<W: FeatureWorld + PlacementContext>(
         &self,

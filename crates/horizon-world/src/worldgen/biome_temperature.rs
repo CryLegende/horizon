@@ -2,7 +2,7 @@
 use super::{DecodeError, Object, number_text, optional, required};
 use horizon_core::{
     fast_hash::FxHashMap,
-    noise::{Noise, NoiseStack, SimplexNoise},
+    noise::{GradientTable, Noise, NoiseStack, SimplexNoise},
     position::BlockPos,
     random::LegacyRandom,
 };
@@ -217,6 +217,11 @@ impl BiomeTemperature {
     pub fn cached_temperatures(&self) -> impl ExactSizeIterator<Item = (i64, f32)> + '_ {
         self.order.iter().map(|key| (*key, self.values[key]))
     }
+}
+
+/// The table of [`biome_info_noise`], which the GPU decorator samples itself.
+pub fn biome_info_table() -> &'static GradientTable {
+    noises().info.table()
 }
 
 /// Fixed biome-information noise shared by temperature and placement rules.

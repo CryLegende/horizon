@@ -47,8 +47,6 @@ float bulk_max(const float left, const float right) { return less(left, right) ?
 float divide_integer(float a, float b);
 float divide(const float a, const float b) { return divide_integer(a, b); }
 
-float smoothstep_(float v) { return v * v * v * (v * (v * 6.0 - 15.0) + 10.0); }
-float lerp(const float t, const float a, const float b) { return a + t * (b - a); }
 float squeeze(const float v) {
     float c = java_clamp(v, -1.0, 1.0);
     return c / 2.0 - divide(c * c * c, 24.0);
@@ -79,12 +77,6 @@ int floor_i32(double v) {
     int whole = to_i32(v);
     return (v < double(whole) && whole != int(0x80000000u)) ? whole - 1 : whole;
 }
-// noise::wrap
-double wrap_(double v) {
-    if (v >= -f64(0xffffffffu, 0x416fffffu) && v < f64(0xffffffffu, 0x416fffffu)) return v;
-    return v - floor(v / 33554432.0lf + 0.5lf) * 33554432.0lf;
-}
-
 uint64_t rotl(uint64_t v, uint n) { return (v << n) | (v >> (64u - n)); }
 
 struct Xoroshiro { uint64_t lo, hi; };

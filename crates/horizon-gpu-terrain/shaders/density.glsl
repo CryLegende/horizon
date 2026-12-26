@@ -3,6 +3,9 @@
 #extension GL_EXT_scalar_block_layout : require
 #include "exact.glsl"
 #include "names.glsl"
+layout(scalar, binding = 1) readonly buffer Permutations { uint permutation[]; };  // p[i] | p[i + 1] << 8
+#define PERMUTATION(i) permutation[i]
+#include "perlin.glsl"
 
 struct Row {  // one Perlin layer of one noise node
     double scale_xz, scale_y;
@@ -11,15 +14,10 @@ struct Row {  // one Perlin layer of one noise node
     float amplitude;
     uint table;
 };
-struct Entry {  // one layer at one coordinate of one axis
-    uint cell;
-    float d, fade;
-};
 struct SplineNode { uint coordinate, start, count, pad; };
 struct SplinePoint { float at, value, slope; uint child; };  // child: node + 1, or 0 for `value`
 
 layout(scalar, binding = 0) readonly buffer Rows { Row rows[]; };
-layout(scalar, binding = 1) readonly buffer Permutations { uint permutation[]; };  // p[i] | p[i + 1] << 8
 layout(scalar, binding = 2) readonly buffer Origins { ivec4 origins[]; };          // one per volume
 layout(scalar, binding = 3) buffer Axes { Entry axes[]; };
 layout(scalar, binding = 4) buffer Columns { float columns[]; };
@@ -37,53 +35,12 @@ layout(push_constant) uniform Push {
     uint chunks_z;  // chunks along Z of the one volume, or 0: a volume per chunk
 };
 
-// Every Perlin gradient is two axes with a sign each, so a corner is one f32 addition. The CPU's
-// extra `+ 0 * v` terms change nothing: the noise is summed from +0, which absorbs a zero's sign.
-float corner(uint hash, float x, float y, float z) {
-    hash &= 15u;
-    float u = hash < 8u ? x : y;
-    float v = hash < 4u ? y : ((hash & 13u) == 12u ? x : z);
-    return uintBitsToFloat(floatBitsToUint(u) ^ (hash << 31))
-        + uintBitsToFloat(floatBitsToUint(v) ^ ((hash & 2u) << 30));
-}
-float perlin(uint table, Entry x, Entry y, Entry z) {
-    uint base = table * 256u;
-    uint a = permutation[base + (x.cell & 255u)];
-    uint b0 = permutation[base + (((a & 255u) + y.cell) & 255u)];
-    uint b1 = permutation[base + (((a >> 8) + y.cell) & 255u)];
-    uint c00 = permutation[base + (((b0 & 255u) + z.cell) & 255u)];
-    uint c10 = permutation[base + (((b1 & 255u) + z.cell) & 255u)];
-    uint c01 = permutation[base + (((b0 >> 8) + z.cell) & 255u)];
-    uint c11 = permutation[base + (((b1 >> 8) + z.cell) & 255u)];
-    float x1 = x.d - 1.0, y1 = y.d - 1.0, z1 = z.d - 1.0;
-    float near = lerp(y.fade,
-        lerp(x.fade, corner(c00, x.d, y.d, z.d), corner(c10, x1, y.d, z.d)),
-        lerp(x.fade, corner(c01, x.d, y1, z.d), corner(c11, x1, y1, z.d)));
-    float far = lerp(y.fade,
-        lerp(x.fade, corner(c00 >> 8, x.d, y.d, z1), corner(c10 >> 8, x1, y.d, z1)),
-        lerp(x.fade, corner(c01 >> 8, x.d, y1, z1), corner(c11 >> 8, x1, y1, z1)));
-    return lerp(z.fade, near, far);
-}
-
-// `wrap`, the table's offset, the cell and the fraction as f32.
-Entry coordinate(double value, double offset, double fudge) {
-    double shifted = wrap_(value) + offset;
-    double whole = floor(shifted);
-    double inside = shifted - whole;
-    float d = float(inside);
-    float fade = smoothstep_(d);
-    if (fudge != 0.0lf) {
-        double limited = (value >= 0.0lf && value < inside) ? value : inside;
-        d = float(inside - floor(limited / fudge + double(uintBitsToFloat(0x33d6bf95u))) * fudge);
-    }
-    return Entry(uint(int(whole)), d, fade);
-}
 // A noise at any point, straight from f64 coordinates.
 float stack_at(const uint first_row, const uint count, const dvec3 p) {
     float value = 0.0;
     for (uint i = first_row; i < first_row + count; i++) {
         Row row = rows[i];
-        value += row.amplitude * perlin(row.table, coordinate(p.x * row.scale_xz, row.offset_x, 0.0lf),
+        value += row.amplitude * perlin(row.table * 256u, coordinate(p.x * row.scale_xz, row.offset_x, 0.0lf),
             coordinate(p.y * row.scale_y, row.offset_y, row.fudge), coordinate(p.z * row.scale_xz, row.offset_z, 0.0lf));
     }
     return value;
@@ -93,7 +50,7 @@ uvec3 axis_base;
 float stack(const uint first_row, const uint count) {
     float value = 0.0;
     for (uint i = first_row; i < first_row + count; i++)
-        value += rows[i].amplitude * perlin(rows[i].table, axes[axis_base.x + i], axes[axis_base.y + i], axes[axis_base.z + i]);
+        value += rows[i].amplitude * perlin(rows[i].table * 256u, axes[axis_base.x + i], axes[axis_base.y + i], axes[axis_base.z + i]);
     return value;
 }
 
@@ -133,7 +90,6 @@ SPLINE(spline1, spline0)
 SPLINE(spline2, spline1)
 SPLINE(spline3, spline2)
 
-#include "simplex.glsl"
 // `DistanceToPointSampler`, Euclid's.
 float distance_to(const ivec3 p, const int x, const int y, const int z) {
     float dx = float(x - p.x), dy = float(y - p.y), dz = float(z - p.z);
@@ -147,7 +103,7 @@ float end_islands(const ivec3 p, const uint table) {
         for (int oz = -12; oz <= 12; oz++) {
             ivec2 island = center + ivec2(ox, oz);
             if (int64_t(island.x) * int64_t(island.x) + int64_t(island.y) * int64_t(island.y) <= 4096L) continue;
-            if (less_equal(uintBitsToFloat(0xbf666666u), simplex(table, double(island.x), double(island.y)))) continue;
+            if (less_equal(uintBitsToFloat(0xbf666666u), simplex_at(table * 256u, double(island.x), double(island.y)))) continue;
             float size_ = float(abs(island.x)) * 3439.0 + float(abs(island.y)) * 147.0;
             float scale = float(int(int64_t(size_) % 13L)) + 9.0;
             float dx = float(local.x - ox * 2), dz = float(local.y - oz * 2);
