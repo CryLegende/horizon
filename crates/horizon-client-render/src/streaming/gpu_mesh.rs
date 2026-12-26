@@ -205,8 +205,8 @@ pub(super) struct Meshing {
     /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
     ring: OnceLock<Option<Arc<Ring>>>,
 }
-/// The bytes of the meshes that may wait so: some 30 of the largest batches.
-const RING: u64 = 96 << 20;
+/// The bytes of the meshes that may wait so: several batches. A batch that finds no room is read back.
+const RING: u64 = 32 << 20;
 /// What a batch leaves besides its frame.
 pub(super) struct Meshed {
     /// Block entities and lights by section: cell | kinds << 12, and state.
@@ -261,6 +261,9 @@ impl Work for Meshing {
         kit.run_into(memory, &used, &mut |name, bytes| {
             if name == "host_arena" {
                 block = ring.as_ref().and_then(|ring| ring.alloc(bytes));
+                if ring.is_some() && block.is_none() {
+                    log::debug!("Horizon: {bytes} bytes of meshes found the shared memory full");
+                }
                 return block.clone();
             }
             None
