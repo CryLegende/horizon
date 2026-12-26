@@ -2,7 +2,7 @@
 //! ([`Parts`]), what the CPU finds out about a chunk before ([`Prepared`]), and the proto chunk
 //! [`GeneratorWorker::generate_proto`] would have made, from what the GPU gave back ([`Tile`]).
 use super::super::{
-    aquifer::AquiferField, biome_chunk::bake_block_biomes, biome_temperature::TemperatureModifier,
+    aquifer::AquiferField, biome_chunk::{BlockBiomeChunk, bake_block_biomes}, biome_temperature::TemperatureModifier,
     blending::HEIGHT_BLENDING_RANGE_CHUNKS, climate::ParameterPoint, router::RouterSamplers,
 };
 use super::*;
@@ -126,52 +126,8 @@ struct Section {
     blocks: BlockSection<'static>,
     non_air: u16,
     updates: Vec<u16>,
-}
-/// A section's palette indices of 1, 2 or 4 bits as the 4 bits a block section has, and in `counts` how
-/// often each comes.
-fn nibbles(data: &[u32], width: usize, counts: &mut [u16]) -> Vec<u64> {
-    let spread = |mut x: u64, steps: &[(u32, u64)]| {
-        for (shift, mask) in steps {
-            x = (x | x << shift) & mask;
-        }
-        x
-    };
-    let words: Vec<u64> = match width {
-        1 => (data.iter().flat_map(|word| [word & 0xffff, word >> 16]))
-            .map(|half| {
-                let steps = [
-                    (24, 0x0000_00ff_0000_00ff),
-                    (12, 0x000f_000f_000f_000f),
-                    (6, 0x0303_0303_0303_0303),
-                    (3, 0x1111_1111_1111_1111),
-                ];
-                spread(half.into(), &steps)
-            })
-            .collect(),
-        2 => (data.iter())
-            .map(|&word| {
-                let steps = [
-                    (16, 0x0000_ffff_0000_ffff),
-                    (8, 0x00ff_00ff_00ff_00ff),
-                    (4, 0x0f0f_0f0f_0f0f_0f0f),
-                    (2, 0x3333_3333_3333_3333),
-                ];
-                spread(word.into(), &steps)
-            })
-            .collect(),
-        _ => (data.as_chunks::<2>().0.iter())
-            .map(|pair| u64::from(pair[0]) | u64::from(pair[1]) << 32)
-            .collect(),
-    };
-    let mut pairs = [0u16; 256];
-    for byte in words.iter().flat_map(|word| word.to_le_bytes()) {
-        pairs[usize::from(byte)] += 1;
-    }
-    for (pair, count) in pairs.iter().enumerate().filter(|(_, count)| **count != 0) {
-        counts[pair & 15] += count;
-        counts[pair >> 4] += count;
-    }
-    words
+    /// Its block biomes and an index a block into them; none where the shaders had no room for them.
+    biomes: Option<(Vec<BiomeId>, Box<[u8]>)>,
 }
 impl Tile {
     /// The place of a chunk of this tile, unless the GPU left it to the CPU.
@@ -189,8 +145,8 @@ impl Tile {
         chunk: usize,
         section: usize,
     ) -> Result<Section, GeneratorError> {
-        let at = (chunk * SECTIONS + section) * 3;
-        let [low, high, start] = [0, 1, 2].map(|i| self.sections[at + i]);
+        let at = (chunk * SECTIONS + section) * 4;
+        let [low, high, start, baked] = [0, 1, 2, 3].map(|i| self.sections[at + i]);
         let mut held = u64::from(low) | u64::from(high & 255) << 32;
         let air = held & 1 != 0;
         let mut palette = Vec::with_capacity(held.count_ones() as usize);
@@ -199,43 +155,35 @@ impl Tile {
             held &= held - 1;
         }
         let mut at = start as usize;
-        let width = match palette.len() {
-            0 | 1 => 0,
-            2 => 1,
-            3 | 4 => 2,
-            5..=16 => 4,
-            _ => 8,
+        let mut take = |words: usize| {
+            at += words;
+            &self.packed[at - words..at]
         };
-        let mut counts = vec![0u16; palette.len()];
-        let blocks = if width == 0 {
-            counts[0] = 4096;
-            BlockSection::uniform(palette[0], registry)
+        let (blocks, air_count) = if palette.len() < 2 {
+            let air_count = if air { 4096 } else { 0 };
+            (BlockSection::uniform(palette[0], registry), air_count)
         } else {
-            let data = &self.packed[at..at + 128 * width];
-            at += 128 * width;
+            // `pack.comp` wrote what `BlockSection` stores: its words, then its counts.
             let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4);
-            let words = if width <= 4 {
-                nibbles(data, width, &mut counts)
-            } else {
-                let per = 64 / bits as usize;
-                let mut words = vec![0u64; 4096usize.div_ceil(per)];
-                let mut indices = data.iter().flat_map(|word| word.to_le_bytes());
-                for word in &mut words {
-                    for (k, index) in indices.by_ref().take(per).enumerate() {
-                        *word |= u64::from(index) << (k as u32 * bits);
-                        counts[usize::from(index)] += 1;
-                    }
-                }
-                words
-            };
-            BlockSection::from_packed(palette, counts.clone(), bits as u8, words, registry)
-        }
-        .map_err(stage("gpu"))?;
+            let words = take(4096usize.div_ceil(64 / bits as usize) * 2);
+            let words = (words.as_chunks::<2>().0.iter())
+                .map(|&[low, high]| u64::from(low) | u64::from(high) << 32)
+                .collect();
+            let counts: Vec<u16> = (take(palette.len()).iter())
+                .map(|&count| count as u16)
+                .collect();
+            let air_count = if air { counts[0] } else { 0 };
+            let blocks = BlockSection::from_packed(palette, counts, bits as u8, words, registry);
+            (blocks, air_count)
+        };
+        let blocks = blocks.map_err(stage("gpu"))?;
         let mut updates = Vec::new();
         if high >> 17 & 1 != 0 {
-            for column in 0..256u16 {
-                let mut bits =
-                    (self.packed[at + usize::from(column) / 2] >> (column % 2 * 16)) as u16;
+            for (column, bits) in (take(128).iter())
+                .flat_map(|&word| [word as u16, (word >> 16) as u16])
+                .enumerate()
+            {
+                let (column, mut bits) = (column as u16, bits);
                 while bits != 0 {
                     let y = 15 - bits.leading_zeros() as u16;
                     updates.push(column >> 4 | y << 4 | (column & 15) << 8);
@@ -243,10 +191,30 @@ impl Tile {
                 }
             }
         }
+        if high >> 16 & 1 != 0 {
+            take(16); // the quart biomes, which `biomes` has
+        }
+        let biomes = match baked {
+            one if one >> 31 != 0 => Some((vec![BiomeId(one & 255)], Box::default())),
+            count if count >> 30 != 0 => None,
+            count => {
+                let held: Vec<u8> = take(4).iter().flat_map(|word| word.to_le_bytes()).collect();
+                let held = held[..count as usize].iter();
+                let held = held.map(|&id| BiomeId(u32::from(id))).collect();
+                let bits = match count {
+                    ..3 => 1,
+                    3 | 4 => 2,
+                    _ => 4,
+                };
+                let indices = take(128 * bits).iter().flat_map(|word| word.to_le_bytes());
+                Some((held, indices.collect()))
+            }
+        };
         Ok(Section {
             blocks,
-            non_air: 4096 - if air { counts[0] } else { 0 },
+            non_air: 4096 - air_count,
             updates,
+            biomes,
         })
     }
     /// The biome at an absolute quart of this tile or the ring of one quart around it.
@@ -377,20 +345,24 @@ where
         }
         let biomes = Arc::new(biomes);
         self.biome_cache.insert((pos.x, pos.z), biomes.clone());
-        let baked_biomes = bake_block_biomes(pos, MIN_Y, HEIGHT, obfuscate_seed(self.seed), |q| {
-            tile.biome(q)
-        })
-        .map_err(stage("biomes"))?;
-
         let mut sections = Vec::with_capacity(SECTIONS);
         let mut non_air = Vec::with_capacity(SECTIONS);
         let mut updates = Vec::with_capacity(SECTIONS);
+        let mut baked = Vec::with_capacity(SECTIONS);
         for section in 0..SECTIONS {
             let made = tile.section(data.registry, index, section)?;
             sections.push(made.blocks);
             non_air.push(made.non_air);
             updates.push(made.updates);
+            baked.extend(made.biomes);
         }
+        let baked_biomes = if baked.len() == SECTIONS {
+            BlockBiomeChunk::from_baked(pos, MIN_Y, HEIGHT, baked.into_iter())
+        } else {
+            let seed = obfuscate_seed(self.seed);
+            bake_block_biomes(pos, MIN_Y, HEIGHT, seed, |q| tile.biome(q))
+                .map_err(stage("biomes"))?
+        };
         let columns = &tile.heights[index * 256..][..256];
         // The three maps differ in what they count: anything, what blocks motion, and that or fluid.
         let mut heightmaps: [Option<Heightmap>; 6] = Default::default();
@@ -465,6 +437,15 @@ impl ProtoChunk {
                 }
             }
         }
+        let sections = (0..SECTIONS).map(|s| (self.terrain.section(s), other.terrain.section(s)));
+        for (section, (a, b)) in sections.enumerate() {
+            if a.map(BlockSection::state_counts) != b.map(BlockSection::state_counts) {
+                return Some(format!("block counts of section {section}"));
+            }
+        }
+        if self.terrain.filled_sections().ne(other.terrain.filled_sections()) {
+            return Some("filled sections".into());
+        }
         for kind in HeightmapType::ALL {
             if self.terrain.heightmap(kind) != other.terrain.heightmap(kind) {
                 return Some(format!("{kind:?}"));
@@ -491,27 +472,5 @@ impl ProtoChunk {
             return Some("structures".into());
         }
         None
-    }
-}
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn narrow_indices_become_nibbles() {
-        for width in [1, 2, 4] {
-            let index = |i: usize| (i * i / 7 + i / 300) as u32 & ((1 << width) - 1);
-            let mut data = vec![0u32; 128 * width];
-            for i in 0..4096 {
-                data[i * width / 32] |= index(i) << (i * width % 32);
-            }
-            let mut counts = vec![0u16; 1 << width];
-            let words = super::nibbles(&data, width, &mut counts);
-            for i in 0..4096 {
-                assert_eq!(words[i / 16] >> (i % 16 * 4) & 15, u64::from(index(i)));
-            }
-            for (value, count) in counts.iter().enumerate() {
-                let held = (0..4096).filter(|&i| index(i) == value as u32).count();
-                assert_eq!(usize::from(*count), held);
-            }
-        }
     }
 }

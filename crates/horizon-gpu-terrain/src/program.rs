@@ -532,7 +532,7 @@ impl Room {
             ellipsoids: (chunks * 700).max(60_000),
             tunnels: (chunks * 6).max(4_000) + 3_000,
             canyons: chunks / 4 + 200,
-            packed: (chunks * 6_000).max(200_000),
+            packed: (chunks * 14_000).max(400_000),
         }
     }
 }
@@ -596,7 +596,7 @@ fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
         ("checks", 4 * u64::from(room.tunnels)),
         ("climates", (6 + 3 * DEPTHS as u64) * u64::from(CLIMATES)),
         ("packed", u64::from(room.packed)),
-        ("sections", 72 * chunks),
+        ("sections", 96 * chunks),
         ("near_axes", 3 * u64::from(counts.near)),
         ("flat_heights", 256 * chunks),
         (
