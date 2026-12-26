@@ -66,3 +66,44 @@ cargo run --release -p horizon-client-lib --features game-allocator --example wo
 ```
 
 Both runs of the bench print a checksum of the blocks and the light, which must be the same.
+
+## Decoration (not in the game yet)
+
+`horizon-gpu-terrain/src/decor.rs` runs decoration against an atlas of chunks. An **item** is one placed feature of
+one chunk, with its own seed; items run as if one after another, in decoration order. So far springs have a shader, and
+every other item is replayed from what the CPU did. `examples/gpu_decorate_check` compares each item's changes and
+requests, then the blocks and heightmaps, with the CPU's:
+
+```sh
+# game files, cache folder, seed, first chunk, chunks a side
+cargo run --profile fast -p horizon-gpu-terrain --example gpu_decorate_check -- <game files> <cache> 1234 0,0 16 \
+    --backend rounds          # or serial; --plant changes one block, which must be reported
+```
+
+A feature's source (`shaders/decor/spring.glsl`) sees only `world.glsl`: `block`, `set_block`, `height`, `biome`,
+`event`, the random and the per-state facts. It is compiled twice: the **serial** backend runs one item after another;
+the **rounds** backend runs all at once, has each read the changes of the items before it (`rounds.glsl`), and runs
+again the items that read a 4x4x4 cube, column or empty section that changed since, until none has to.
+
+### Adding a kind
+
+1. **Read the Rust feature** (`horizon-world/src/worldgen/`) for its block reads and writes, the order of its random
+   draws, the set-block flags and what else it asks for. Every draw must happen in the same order.
+2. **Export its configuration** in `decor.rs`: an arm in `Builder::feature` that packs a row into a table. State lists
+   are bitsets (`Builder::set`). A feature the shader can't run returns `None` and stays on the CPU.
+3. **Write `<kind>.glsl`**: `place_<kind>(inout Random, config, position)` and `run_<kind>()`, which hands it to
+   `PLACE` (`placement.glsl`). Take the random from the caller, so another feature can place this one.
+4. **A placement modifier it needs** is one constant and one case in `modify`, plus one arm in `Builder::modifier`.
+5. **Dispatch it**: a `KIND_` constant in `world.glsl` and `decor.rs` (count it in `KINDS`), a case in `serial.comp`,
+   and a `<kind>.comp` like `spring.comp`. In `decor.rs` add that shader to `ROUNDS_SHADERS` and its two steps of a
+   round (the run and `rounds_diff`), and say in `Batch::add` how much it may change, ask for and read.
+6. **Compile and check**: `python3 tools/gpu_shaders.py`, then the example with `--kind <name>` on both backends and
+   on a few seeds and places. Too small a log, or anything a shader gives up on, shows as `failed`.
+
+What the interface already assumes:
+
+- A block read in a section with no block gives `air`, and writing `air` there does nothing, as in the game.
+- All six heightmaps must be there when the terrain comes in. The `*_WG` ones stay as they were.
+- The random the chunk's features share (`level_next_int`) and the Gaussian cache are kept per centre chunk. Rounds
+  don't order the draws yet and refuse them.
+- Events (post processing, ticks) come back as a list per item, for the CPU to apply in item order.

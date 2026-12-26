@@ -13,6 +13,7 @@ use super::{
     biome_temperature::{BiomeTemperature, BiomeTemperatureSettings, TemperatureModifier},
     biome_weather::BiomeWeatherBindings,
     block_feature::FeatureBlockBindings,
+    decor_record::{Before, DecorEvent, ItemKind, ItemRecord},
     decoration::{DecorationWorld, FeatureDecorationPlan},
     feature::{FeatureBlocks, FeatureWorld},
     feature_catalog::FeatureCatalog,
@@ -329,6 +330,24 @@ impl Decoration {
             top_layers: Vec::new(),
         }))
     }
+    /// The features by identity, each biome's, and the states that mark for post-processing
+    /// their own place or the one above (`generator::decor`).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn gpu_features(
+        &self,
+    ) -> (
+        Vec<Option<&PlacedFeatureDefinition>>,
+        &[Vec<u64>],
+        &[BlockStateId],
+        &[BlockStateId],
+    ) {
+        (
+            self.features.iter().map(|f| f.as_ref().ok()).collect(),
+            &self.biome_features,
+            &self.postprocess_self,
+            &self.postprocess_above,
+        )
+    }
     fn named_feature(&self, name: &str) -> Option<Arc<PlacedFeatureDefinition>> {
         let mut named = self.named.lock().unwrap();
         named
@@ -532,7 +551,11 @@ impl Decoration {
             floor_bounds: [None; 9],
             shape_capture: std::cell::RefCell::new(Vec::new()),
             full,
+            record: worker.record.take(),
         };
+        if world.record.is_some() {
+            world.log_writes(true);
+        }
         let mut stats = DecorateStats::default();
         let blocks = self.blocks;
         // ChunkGenerator.getWritableArea: the chunk's minimum Y + 1 to its maximum Y.
@@ -555,6 +578,7 @@ impl Decoration {
                 };
                 for (index, &structure) in in_step.iter().enumerate() {
                     random.set_feature_seed(decoration_seed, index as i32, step as i32);
+                    let before = world.record_begin();
                     for start in references.iter().filter(|s| s.structure == structure) {
                         let mut place_feature =
                             |world: &mut World<'_>,
@@ -582,6 +606,7 @@ impl Decoration {
                             structure_errors += 1;
                         }
                     }
+                    world.record_end(before, (step, index), ItemKind::Structure, "structure");
                 }
                 Ok(())
             },
@@ -595,6 +620,7 @@ impl Decoration {
                     return Ok(false);
                 };
                 stats.placed += 1;
+                let before = world.record_begin();
                 let placed = placer.place_with_biome_check(
                     &feature.placement,
                     world,
@@ -603,6 +629,11 @@ impl Decoration {
                     id,
                     |world, random, p| feature.feature.place(world, random, p, blocks),
                 );
+                if before.is_some() {
+                    let (index, step) = self.plan.seed(id).unwrap_or_default();
+                    let name = &self.names[id.0 as usize];
+                    world.record_end(before, (step, index), ItemKind::Feature(id.0), name);
+                }
                 if placed.is_err() {
                     stats.failed += 1;
                     stats.skipped.insert(self.names[id.0 as usize].clone());
@@ -635,6 +666,10 @@ impl Decoration {
                 }
                 Ok(())
             });
+        if world.record.is_some() {
+            world.log_writes(false);
+        }
+        worker.record = world.record.take();
         let World {
             block_entities,
             entities,
@@ -826,6 +861,8 @@ impl PlacementContext for OriginWorld<'_> {
 /// WorldGenRegion-style view: reads anywhere in the 3×3 region, writes within
 /// the FEATURES step's write radius, biome lookups through the biome zoom.
 struct World<'a> {
+    /// The items so far, when the decoration is recorded.
+    record: Option<Vec<ItemRecord>>,
     full: Vec<ChunkPos>,
     block_entities: Vec<([i32; 3], horizon_core::nbt::Compound)>,
     entities: Vec<horizon_core::nbt::Compound>,
@@ -1057,6 +1094,107 @@ impl DecorationWorld for World<'_> {
     }
 }
 impl World<'_> {
+    /// The region's chunks, row by row.
+    fn region_chunks(&self) -> [[i32; 2]; 9] {
+        std::array::from_fn(|i| {
+            [
+                self.center.x.wrapping_add(i as i32 % 3 - 1),
+                self.center.z.wrapping_add(i as i32 / 3 - 1),
+            ]
+        })
+    }
+    fn log_writes(&mut self, on: bool) {
+        for [x, z] in self.region_chunks() {
+            if let Ok(chunk) = self.region.chunk_mut(x, z) {
+                chunk.log_writes(on);
+            }
+        }
+    }
+    /// What an item starts from; `None` unless recording.
+    fn record_begin(&self) -> Option<Before> {
+        self.record.as_ref()?;
+        let chunk = self
+            .region_chunks()
+            .map(|[x, z]| self.region.chunk(x, z).ok());
+        Some(Before {
+            postprocessing: std::array::from_fn(|i| {
+                chunk[i].map_or(Vec::new(), |c| {
+                    c.postprocessing().iter().map(Vec::len).collect()
+                })
+            }),
+            ticks: std::array::from_fn(|i| {
+                chunk[i].map_or([0; 2], |c| {
+                    [c.block_ticks().count(), c.fluid_ticks().count()]
+                })
+            }),
+            block_entities: self.block_entities.clone(),
+            entities: self.entities.len(),
+        })
+    }
+    fn record_end(
+        &mut self,
+        before: Option<Before>,
+        (step, index): (usize, usize),
+        kind: ItemKind,
+        name: &str,
+    ) {
+        let Some(before) = before else {
+            return;
+        };
+        let (mut writes, mut events) = (Vec::new(), Vec::new());
+        for (i, [x, z]) in self.region_chunks().into_iter().enumerate() {
+            let Ok(chunk) = self.region.chunk_mut(x, z) else {
+                continue;
+            };
+            writes.append(&mut chunk.take_writes());
+            let min_y = chunk.min_y();
+            for (section, list) in chunk.postprocessing().iter().enumerate() {
+                for &at in list.iter().skip(before.postprocessing[i][section]) {
+                    let at = i32::from(at);
+                    events.push(DecorEvent::PostProcess([
+                        (x << 4) | (at & 15),
+                        min_y + (section as i32) * 16 + (at >> 4 & 15),
+                        (z << 4) | (at >> 8),
+                    ]));
+                }
+            }
+            let ticks = chunk.block_ticks().pack(0).iter();
+            events.extend(
+                ticks
+                    .skip(before.ticks[i][0])
+                    .map(|&t| DecorEvent::BlockTick(t)),
+            );
+            let ticks = chunk.fluid_ticks().pack(0).iter();
+            events.extend(
+                ticks
+                    .skip(before.ticks[i][1])
+                    .map(|&t| DecorEvent::FluidTick(t)),
+            );
+        }
+        for (pos, _) in &before.block_entities {
+            if !self.block_entities.iter().any(|(p, _)| p == pos) {
+                events.push(DecorEvent::BlockEntityGone(*pos));
+            }
+        }
+        for entry in &self.block_entities {
+            if !before.block_entities.contains(entry) {
+                events.push(DecorEvent::BlockEntity(entry.0, entry.1.clone()));
+            }
+        }
+        let new = self.entities.iter().skip(before.entities);
+        events.extend(new.cloned().map(DecorEvent::Entity));
+        if let Some(record) = &mut self.record {
+            record.push(ItemRecord {
+                center: self.center,
+                step: step as u32,
+                index: index as u32,
+                kind,
+                name: name.into(),
+                writes,
+                events,
+            });
+        }
+    }
     /// Whether `position` is in one of the region's full chunks.
     fn is_full_chunk(&self, [x, _, z]: [i32; 3]) -> bool {
         self.full.iter().any(|p| p.x == x >> 4 && p.z == z >> 4)

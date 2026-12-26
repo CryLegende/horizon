@@ -1,0 +1,27 @@
+// A round's indirect sizes from what the last one found to run. `push.first`: the round. With nothing to
+// run, every pass of the round is empty. `push.count`: 0, or 1 before the final apply, where the moving
+// tables are built once more.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define BACKEND_ROUNDS
+layout(local_size_x = 1) in;
+#include "world.glsl"
+
+void main() {
+    uint total = 0u;
+    for (uint kind = 0u; kind < KINDS; kind++) total += args.dirty[kind];
+    if (push.count == 1u) {
+        if (total != 0u) atomicOr(failed, 16u);  // no fixed point within the rounds recorded
+        total = 1u;
+    } else {
+        for (uint kind = 0u; kind < KINDS; kind++) {
+            args.run[kind] = uvec4((args.dirty[kind] + 31u) / 32u, 1u, 1u, args.dirty[kind]);
+            args.dirty[kind] = 0u;
+        }
+        args.history[push.first] = total;
+    }
+    uint on = total != 0u ? 1u : 0u;
+    uint most = max(max(level.chunks * CUBES, level.moving_mask + 1u), level.chunks * 256u);
+    args.shaded_args = uvec4(on * ((level.shaded + 31u) / 32u), 1u, 1u, level.shaded);
+    args.clear_args = uvec4(on * ((most + 255u) / 256u), 1u, 1u, 0u);
+}

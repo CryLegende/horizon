@@ -3,6 +3,7 @@
 //! (docs/gpu-chunk-loading.md). The CPU still finds the structures before and decorates after, and makes
 //! every chunk the GPU can't: while the shaders are being compiled, where a tile left a chunk to it, after
 //! an error, and in any level whose terrain has something the shaders don't know.
+pub mod decor;
 mod density;
 mod program;
 mod rules;
