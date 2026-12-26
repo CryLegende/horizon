@@ -20,7 +20,7 @@ use horizon_world::{
 };
 use program::{PIECES, SIZE, SMALL, Terrain};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -157,15 +157,193 @@ pub fn shaders(generator: &OverworldGenerator) -> Result<Vec<(&'static str, Vec<
     Ok(program::terrain(&generator.gpu_parts()?)?.program.shaders)
 }
 
-/// The terrain of one level.
-pub struct GpuTerrain {
-    shared: Arc<Shared>,
+/// What is to be asked for before a worker wants it.
+#[derive(Default)]
+struct Ahead {
+    /// The chunk the view is around, and how many chunks it reaches.
+    view: Option<(ChunkPos, i32)>,
+    /// The view moved, and no chunk has been asked for since.
+    moved: bool,
+    /// The corners of the view's tiles that are to be asked for, the nearest last.
+    next: Vec<ChunkPos>,
+    /// The corners of the view's tiles that have been asked for, so that one whose chunks are all taken
+    /// is not made again.
+    asked: HashSet<(i32, i32)>,
+    closed: bool,
+}
+
+/// The tiles that are wanted, and the way to the thread that makes them.
+#[derive(Default)]
+struct Tiles {
     jobs: Mutex<HashMap<Key, Arc<Job>>>,
     /// None once the level closes, which ends the thread.
     /// A tile to make, or None to take the GPU's memory before the first tile is ready for it.
     send: Mutex<Option<mpsc::Sender<Option<Arc<Job>>>>>,
-    thread: Option<JoinHandle<()>>,
     order: AtomicU64,
+    ahead: Mutex<Ahead>,
+    more: Condvar,
+}
+impl Tiles {
+    fn send(&self, job: Option<Arc<Job>>) -> bool {
+        let send = lock(&self.send);
+        send.as_ref().is_some_and(|send| send.send(job).is_ok())
+    }
+    /// The tile to make `pos` with: a [`SMALL`] one around it where no tile is near, else its [`SIZE`] one.
+    fn job(&self, pos: ChunkPos) -> Arc<Job> {
+        let mut jobs = lock(&self.jobs);
+        if let Some(job) = find(&jobs, pos) {
+            return job;
+        }
+        let small = !jobs.values().any(|job| job.near(pos));
+        let (corner, size) = if small {
+            let corner = ChunkPos::new(pos.x - SMALL[0] / 2, pos.z - SMALL[1] / 2);
+            (corner, SMALL)
+        } else {
+            (big(pos), SIZE)
+        };
+        let job = self.insert(&mut jobs, corner, size);
+        drop(jobs);
+        self.send(None);
+        job
+    }
+    fn insert(&self, jobs: &mut HashMap<Key, Arc<Job>>, corner: ChunkPos, size: [i32; 2]) -> Arc<Job> {
+        if jobs.len() >= KEPT_TILES {
+            let oldest = (jobs.iter())
+                .filter(|(_, job)| job.tile.get().is_some())
+                .min_by_key(|(_, job)| job.order)
+                .map(|(key, _)| *key);
+            if let Some(oldest) = oldest {
+                jobs.remove(&oldest);
+            }
+        }
+        let chunks = (size[0] * size[1]) as usize;
+        let job = Arc::new(Job {
+            corner,
+            size,
+            next_run: AtomicUsize::new(0),
+            runs_left: AtomicUsize::new(chunks / RUN),
+            prepared: (0..chunks).map(|_| Mutex::default()).collect(),
+            untaken: AtomicUsize::new(chunks),
+            waiting: Mutex::new(Some(Vec::new())),
+            tile: OnceLock::new(),
+            order: self.order.fetch_add(1, Relaxed),
+        });
+        jobs.insert(key(&job), job.clone());
+        job
+    }
+    /// The oldest tile up to `order` with chunks no one has started to prepare.
+    fn unprepared(&self, order: u64) -> Option<Arc<Job>> {
+        (lock(&self.jobs).values())
+            .filter(|job| job.order <= order && job.next_run.load(Relaxed) < job.chunks() / RUN)
+            .min_by_key(|job| job.order)
+            .cloned()
+    }
+    /// Prepares one run of the tile's chunks, if one is left, and sends the tile after its last.
+    fn prepare(&self, worker: &mut GeneratorWorker, job: &Arc<Job>) {
+        let run = job.next_run.fetch_add(1, Relaxed);
+        if run >= job.chunks() / RUN {
+            return;
+        }
+        for index in run * RUN..(run + 1) * RUN {
+            let (x, z) = (index / job.size[1] as usize, index % job.size[1] as usize);
+            let at = ChunkPos::new(job.corner.x + x as i32, job.corner.z + z as i32);
+            *lock(&job.prepared[index]) = worker.gpu_prepare(at);
+        }
+        let last = job.runs_left.fetch_sub(1, AcqRel) == 1;
+        if last && job.tile.get().is_none() && !self.send(Some(job.clone())) {
+            job.finish(None);
+        }
+    }
+    /// Takes the view to be around `center`, and forgets the tiles that were left behind.
+    fn set_view(&self, center: ChunkPos, radius: i32) {
+        let mut ahead = lock(&self.ahead);
+        if ahead.view == Some((center, radius)) {
+            return;
+        }
+        ahead.view = Some((center, radius));
+        ahead.moved = true;
+        ahead.next.clear();
+        ahead.asked.retain(|&(x, z)| sees(center, radius, ChunkPos::new(x, z), SIZE));
+        lock(&self.jobs).retain(|_, job| {
+            if sees(center, radius, job.corner, job.size) {
+                return true;
+            }
+            // A tile a chunk waits for stays; one no one waits for is called off.
+            let mut waiting = lock(&job.waiting);
+            match &*waiting {
+                Some(chunks) if !chunks.is_empty() => true,
+                _ => {
+                    *waiting = None;
+                    let _ = job.tile.set(None);
+                    false
+                }
+            }
+        });
+    }
+    /// Once a chunk is asked for in a new view, so are all of the view's tiles, nearest first. A view
+    /// whose chunks are all saved asks for none.
+    fn ask_for_view(&self) {
+        let mut ahead = lock(&self.ahead);
+        if !std::mem::take(&mut ahead.moved) {
+            return;
+        }
+        let Some((center, radius)) = ahead.view else {
+            return;
+        };
+        ahead.next = tiles_of(center, radius);
+        let Ahead { next, asked, .. } = &mut *ahead;
+        next.retain(|corner| !asked.contains(&(corner.x, corner.z)));
+        self.refill(&mut ahead);
+        drop(ahead);
+        self.send(None);
+        self.more.notify_all();
+    }
+    /// Makes jobs of the next tiles while there is room for them: not more than half of the kept tiles
+    /// wait for their first chunk to be taken.
+    fn refill(&self, ahead: &mut Ahead) {
+        let mut jobs = lock(&self.jobs);
+        let mut untouched = (jobs.values())
+            .filter(|job| job.untaken.load(Relaxed) == job.chunks())
+            .count();
+        while untouched < KEPT_TILES / 2
+            && let Some(corner) = ahead.next.pop()
+        {
+            ahead.asked.insert((corner.x, corner.z));
+            if !jobs.contains_key(&(corner.x, corner.z, false)) {
+                self.insert(&mut jobs, corner, SIZE);
+                untouched += 1;
+            }
+        }
+    }
+    /// The thread that prepares tiles ahead of the workers, oldest first.
+    fn prepare_ahead(&self, mut worker: GeneratorWorker) {
+        let mut ahead = lock(&self.ahead);
+        while !ahead.closed {
+            self.refill(&mut ahead);
+            if let Some(job) = self.unprepared(u64::MAX) {
+                drop(ahead);
+                self.prepare(&mut worker, &job);
+                ahead = lock(&self.ahead);
+            } else if ahead.next.is_empty() {
+                worker.release();
+                let woken = self.more.wait(ahead);
+                ahead = woken.unwrap_or_else(PoisonError::into_inner);
+            } else {
+                // For room: chunks are being taken.
+                let woken = self.more.wait_timeout(ahead, Duration::from_millis(5));
+                ahead = woken.unwrap_or_else(PoisonError::into_inner).0;
+            }
+        }
+    }
+}
+
+/// The terrain of one level.
+pub struct GpuTerrain {
+    shared: Arc<Shared>,
+    tiles: Arc<Tiles>,
+    thread: Option<JoinHandle<()>>,
+    /// Prepares tiles before the workers ask for their chunks.
+    preparing: Option<JoinHandle<()>>,
 }
 impl GpuTerrain {
     /// Compiles the shaders for `generator`'s level on a thread of its own when the first chunk is asked for,
@@ -199,20 +377,23 @@ impl GpuTerrain {
                     job.finish(None);
                 }
             })?;
+        let tiles = Arc::new(Tiles {
+            send: Mutex::new(Some(send)),
+            ..Tiles::default()
+        });
+        let (theirs, worker) = (tiles.clone(), generator.worker());
+        let preparing = std::thread::Builder::new()
+            .name("gpu prepare".into())
+            .spawn(move || theirs.prepare_ahead(worker))?;
         Ok(Self {
             shared,
-            jobs: Mutex::default(),
-            send: Mutex::new(Some(send)),
+            tiles,
             thread: Some(thread),
-            order: AtomicU64::new(0),
+            preparing: Some(preparing),
         })
     }
     pub fn counts(&self) -> &Counts {
         &self.shared.counts
-    }
-    fn send(&self, job: Option<Arc<Job>>) -> bool {
-        let send = lock(&self.send);
-        send.as_ref().is_some_and(|send| send.send(job).is_ok())
     }
     /// Waits until the GPU is open; false if it can't be used.
     pub fn wait(&self) -> bool {
@@ -232,48 +413,13 @@ impl GpuTerrain {
             0
         }
     }
-    /// The tile to make `pos` with: a [`SMALL`] one around it where no tile is near, else its [`SIZE`] one.
-    fn job(&self, pos: ChunkPos) -> Arc<Job> {
-        let mut jobs = lock(&self.jobs);
-        if let Some(job) = find(&jobs, pos) {
-            return job;
-        }
-        let small = !jobs.values().any(|job| job.near(pos));
-        let (corner, size) = if small {
-            let corner = ChunkPos::new(pos.x - SMALL[0] / 2, pos.z - SMALL[1] / 2);
-            (corner, SMALL)
-        } else {
-            (big(pos), SIZE)
-        };
-        if jobs.len() >= KEPT_TILES {
-            let oldest = (jobs.iter())
-                .filter(|(_, job)| job.tile.get().is_some())
-                .min_by_key(|(_, job)| job.order)
-                .map(|(key, _)| *key);
-            if let Some(oldest) = oldest {
-                jobs.remove(&oldest);
-            }
-        }
-        let chunks = (size[0] * size[1]) as usize;
-        let job = Arc::new(Job {
-            corner,
-            size,
-            next_run: AtomicUsize::new(0),
-            runs_left: AtomicUsize::new(chunks / RUN),
-            prepared: (0..chunks).map(|_| Mutex::default()).collect(),
-            untaken: AtomicUsize::new(chunks),
-            waiting: Mutex::new(Some(Vec::new())),
-            tile: OnceLock::new(),
-            order: self.order.fetch_add(1, Relaxed),
-        });
-        jobs.insert(key(&job), job.clone());
-        drop(jobs);
-        self.send(None);
-        job
+    /// Where the streamed view is: the next chunk asked for in it asks for all of its tiles.
+    pub fn set_view(&self, center: ChunkPos, radius: i32) {
+        self.tiles.set_view(center, radius);
     }
     /// Forgets the finished tiles: chunks no one has asked for yet, past the edge of the view.
     pub fn forget(&self) {
-        lock(&self.jobs).retain(|_, job| job.tile.get().is_none());
+        lock(&self.tiles.jobs).retain(|_, job| job.tile.get().is_none());
     }
     /// Whether the chunk's tile is on its way: then `ready` is called when it is there, and
     /// [`Self::proto`] has the chunk. Helps to find the tile's structures first.
@@ -292,11 +438,12 @@ impl GpuTerrain {
             self.shared.wake();
             return false;
         }
-        let job = self.job(pos);
+        let job = self.tiles.job(pos);
+        self.tiles.ask_for_view();
         // The oldest tile first, which is the nearest one: a few tiles prepared side by side would
         // all reach the GPU late.
-        while let Some(first) = self.unprepared(job.order) {
-            self.prepare(worker, &first);
+        while let Some(first) = self.tiles.unprepared(job.order) {
+            self.tiles.prepare(worker, &first);
         }
         match &mut *lock(&job.waiting) {
             Some(waiting) => {
@@ -304,28 +451,6 @@ impl GpuTerrain {
                 true
             }
             None => false,
-        }
-    }
-    /// The oldest tile up to `order` with chunks no one has started to prepare.
-    fn unprepared(&self, order: u64) -> Option<Arc<Job>> {
-        (lock(&self.jobs).values())
-            .filter(|job| job.order <= order && job.next_run.load(Relaxed) < job.chunks() / RUN)
-            .min_by_key(|job| job.order)
-            .cloned()
-    }
-    /// Prepares one run of the tile's chunks, if one is left, and sends the tile after its last.
-    fn prepare(&self, worker: &mut GeneratorWorker, job: &Arc<Job>) {
-        let run = job.next_run.fetch_add(1, Relaxed);
-        if run >= job.chunks() / RUN {
-            return;
-        }
-        for index in run * RUN..(run + 1) * RUN {
-            let (x, z) = (index / job.size[1] as usize, index % job.size[1] as usize);
-            let at = ChunkPos::new(job.corner.x + x as i32, job.corner.z + z as i32);
-            *lock(&job.prepared[index]) = worker.gpu_prepare(at);
-        }
-        if job.runs_left.fetch_sub(1, AcqRel) == 1 && !self.send(Some(job.clone())) {
-            job.finish(None);
         }
     }
     /// The chunk from its tile, or None for the CPU to make it.
@@ -341,12 +466,15 @@ impl GpuTerrain {
         made
     }
     fn take(&self, worker: &mut GeneratorWorker, pos: ChunkPos) -> Option<ProtoChunk> {
-        let job = find(&lock(&self.jobs), pos)?;
+        let job = find(&lock(&self.tiles.jobs), pos)?;
         let index = job.index(pos)?;
         let tile = job.tile.get()?;
         let prepared = lock(&job.prepared[index]).take()?;
         if job.untaken.fetch_sub(1, Relaxed) == 1 {
-            lock(&self.jobs).remove(&key(&job));
+            lock(&self.tiles.jobs).remove(&key(&job));
+            if job.size == SIZE {
+                (lock(&self.tiles.ahead).asked).insert((job.corner.x, job.corner.z));
+            }
         }
         let tile = tile.as_ref()?;
         tile.index(pos)?;
@@ -387,7 +515,12 @@ impl Drop for GpuTerrain {
     /// Waits for the thread, as the driver crashes when the process ends while the GPU still works; but not
     /// for shaders that are being compiled, which can take seconds.
     fn drop(&mut self) {
-        *lock(&self.send) = None;
+        lock(&self.tiles.ahead).closed = true;
+        self.tiles.more.notify_all();
+        if let Some(thread) = self.preparing.take() {
+            let _ = thread.join();
+        }
+        *lock(&self.tiles.send) = None;
         {
             let mut state = lock(&self.shared.state);
             if *state == State::Asleep {
@@ -400,6 +533,26 @@ impl Drop for GpuTerrain {
             let _ = thread.join();
         }
     }
+}
+/// Whether a view of `radius` chunks around `center` has a chunk of the tile.
+fn sees(center: ChunkPos, radius: i32, corner: ChunkPos, size: [i32; 2]) -> bool {
+    let meets = |at: i32, from: i32, size: i32| from - at <= radius && at - (from + size - 1) <= radius;
+    meets(center.x, corner.x, size[0]) && meets(center.z, corner.z, size[1])
+}
+/// The corners of the tiles a view sees, the nearest last.
+fn tiles_of(center: ChunkPos, radius: i32) -> Vec<ChunkPos> {
+    let [nx, nz] = SIZE;
+    let first = big(ChunkPos::new(center.x - radius, center.z - radius));
+    let last = big(ChunkPos::new(center.x + radius, center.z + radius));
+    let mut corners: Vec<_> = (first.x..=last.x)
+        .step_by(nx as usize)
+        .flat_map(|x| (first.z..=last.z).step_by(nz as usize).map(move |z| ChunkPos::new(x, z)))
+        .collect();
+    corners.sort_by_key(|corner| {
+        let (x, z) = (corner.x + nx / 2 - center.x, corner.z + nz / 2 - center.z);
+        std::cmp::Reverse(i64::from(x).pow(2) + i64::from(z).pow(2))
+    });
+    corners
 }
 /// A tile by its corner and whether it is a [`SMALL`] one.
 type Key = (i32, i32, bool);
@@ -479,6 +632,9 @@ fn work(
                 return Ok(());
             }
         };
+        if job.tile.get().is_some() {
+            continue;
+        }
         if !settle(&mut kit) {
             job.finish(None);
             return Err("it was not the CPU's".into());
@@ -577,4 +733,22 @@ fn tile(
         biomes: read("host_biomes"),
         packed: words.iter().map(|word| word.load(Relaxed)).collect(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_asks_for_every_tile_it_sees_nearest_first() {
+        let (center, radius) = (ChunkPos::new(-2500, 3), 35);
+        let corners = tiles_of(center, radius);
+        for x in center.x - radius..=center.x + radius {
+            for z in center.z - radius..=center.z + radius {
+                assert!(corners.contains(&big(ChunkPos::new(x, z))), "{x} {z}");
+            }
+        }
+        assert!(corners.iter().all(|c| sees(center, radius, *c, SIZE)));
+        assert_eq!(corners.last(), Some(&big(center)));
+    }
 }

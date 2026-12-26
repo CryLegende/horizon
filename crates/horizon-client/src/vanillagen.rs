@@ -1335,6 +1335,12 @@ impl ChunkGenerator for VanillaTerrain {
         worker.set_alias(alias);
         gpu.defer(worker, ChunkPos::new(x, z), ready)
     }
+    fn set_view(&self, (x, z): (i32, i32), radius: i32) {
+        // With a chunk alias nothing is deferred ([`Self::defer`]).
+        if let Some(gpu) = self.gpu.as_ref().filter(|_| !self.alias().is_some()) {
+            gpu.set_view(ChunkPos::new(x, z), radius);
+        }
+    }
     fn deferred_jobs(&self) -> usize {
         self.gpu.as_ref().map_or(0, GpuTerrain::deferred_jobs)
     }

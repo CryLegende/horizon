@@ -137,6 +137,8 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn deferred_jobs(&self) -> usize {
         0
     }
+    /// Where the view is, in chunks, so that deferred work can be started before it is asked for.
+    fn set_view(&self, _center: (i32, i32), _radius: i32) {}
     fn decorates(&self) -> bool {
         false
     }
@@ -342,11 +344,15 @@ trait Saves: LodSource + ProtoAccess {
     fn save_protos(&self, protos: &[&Proto]);
     fn save_finished(&self, chunk: Chunk);
     fn deferred_jobs(&self) -> usize;
+    fn set_view(&self, center: (i32, i32), radius: i32);
     fn accept_entities(&self, chunk: &mut Chunk);
 }
 impl<G: ChunkGenerator> Saves for G {
     fn deferred_jobs(&self) -> usize {
         ChunkGenerator::deferred_jobs(self)
+    }
+    fn set_view(&self, center: (i32, i32), radius: i32) {
+        ChunkGenerator::set_view(self, center, radius);
     }
     fn save_protos(&self, protos: &[&Proto]) {
         ChunkGenerator::save_protos(self, protos);
@@ -4171,6 +4177,11 @@ impl Streaming {
             "a chunk that can be decorated was not looked at"
         );
         hz_laps.lap("st_decorate");
+        // A streamer that keeps to its own ground does not have the view to itself.
+        if self.own.is_none() && self.lent.is_none() {
+            // The decorations and light at the view's edge want a few chunks beyond it.
+            self.saves.set_view(self.center, self.radius + 3);
+        }
         let deferred = self.saves.deferred_jobs();
         self.schedule_generation(world, (workers * 3 * scale).max(deferred));
         hz_laps.lap("st_generate");
