@@ -1,15 +1,18 @@
-// Density, aquifer and ore veins of every block. One workgroup is one 4x8x4 cell.
+// Density, aquifer and ore veins of every block. One workgroup is 4x8x4 blocks: a density cell of the Overworld,
+// or a quarter of two of the End's across.
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 #include "code.glsl"
 layout(local_size_x = 4, local_size_y = 8, local_size_z = 4) in;
 // The cell's 16 columns' bottom value and slope along Y, worked out once and shared.
-shared float bottoms[LATTICES * 16u], slopes[LATTICES * 16u];
+// (twice over, as the End's cells are half as high as a workgroup)
+shared float bottoms[LATTICES * 32u], slopes[LATTICES * 32u];
 shared uint bytes[32];
 uint column;
 float interpolate(const uint index) {
-    return bottoms[index * 16u + column] + slopes[index * 16u + column] * float(gl_LocalInvocationID.y);
+    uint up = gl_LocalInvocationID.y, k = (up / uint(CELL_Y)) * LATTICES * 16u + index * 16u + column;
+    return bottoms[k] + slopes[k] * float(up % uint(CELL_Y));
 }
 uint chunk;
 const float F0_4 = uintBitsToFloat(0x3ecccccdu), F0_8 = uintBitsToFloat(0x3f4ccccdu);
@@ -92,7 +95,7 @@ uint vein(ivec3 p) {
 }
 
 uint fluid_at(uint status_, int y) { return y < int(status_ & 0xffffu) - 32768 ? 2u + (status_ >> 16) : 1u; }
-uint global_at(int y) { return y < -54 ? IS_LAVA : y < SEA_LEVEL ? IS_WATER : IS_AIR; }
+uint global_at(int y) { return y < -54 ? IS_LAVA : y < SEA_LEVEL ? FLUID : IS_AIR; }
 
 bool barrier_known;
 float barrier_value;
@@ -153,6 +156,7 @@ bool walled(ivec3 p, float density, int gap, int other, uint a, uint b) {
 // compute_substance for a density at or below zero.
 uint substance(ivec3 p, float density) {
     if (p.y > info[chunk * 2u]) return global_at(p.y);
+    if (!AQUIFERS) return global_at(p.y);
     if (p.y < -54) return IS_LAVA;
     ivec3 grid = ivec3((p.x - 5) >> 4, floor_div(p.y + 1, 12), (p.z - 5) >> 4);
     uint near[4] = uint[](~0u, ~0u, ~0u, ~0u), found[4];
@@ -198,28 +202,34 @@ uint substance(ivec3 p, float density) {
 }
 
 void main() {
-    uvec3 at = uvec3(gl_WorkGroupID.x / 192u, gl_WorkGroupID.x % 48u, gl_WorkGroupID.x / 48u % 4u);  // cell in the chunk
+    uint high = NOISE_HEIGHT / 8u, id = gl_WorkGroupID.x;
+    uvec3 at = uvec3(id / (4u * high), id % high, id / high % 4u);  // its place in the chunk, in workgroups
     chunk = gl_WorkGroupID.y + first;
     if (chunk >= uint(chunks_nx * chunks_nz)) return;
     uvec3 i = gl_LocalInvocationID;
-    uvec2 corner_xz = at.xz + uvec2(chunk / uint(chunks_nz), chunk % uint(chunks_nz)) * 4u;
-    // InterpolatedSampler::fill_whole_cells: X, then Z, then a slope along Y.
-    uint corner_0 = (corner_xz.x * size.z + corner_xz.y) * size.y + at.y;
+    uvec2 group_xz = at.xz + uvec2(chunk / uint(chunks_nz), chunk % uint(chunks_nz)) * 4u;
+    // InterpolatedSampler::fill_whole_cells: X, then Z, then a slope along Y. A workgroup is within one cell
+    // across, `wide / 4` of them a side.
+    uint wide = uint(CELL_XZ), up = uint(CELL_Y), layers = 8u / up > 0u ? 8u / up : 1u;
+    uvec2 cell_xz = group_xz * 4u / wide, inside = group_xz * 4u % wide;
+    uint corner_0 = (cell_xz.x * size.z + cell_xz.y) * size.y + at.y * 8u / up;
     uint z = size.y, x = size.y * size.z;
-    for (uint k = gl_LocalInvocationIndex; k < LATTICES * 16u; k += 128u) {
-        uint o = k / 16u * size.x * size.y * size.z + corner_0;
-        float ax = float(k / 4u % 4u) * 0.25, az = float(k % 4u) * 0.25, bx = 1.0 - ax, bz = 1.0 - az;
+    float step_xz = 1.0 / float(CELL_XZ), step_y = 1.0 / float(CELL_Y);
+    for (uint k = gl_LocalInvocationIndex; k < layers * LATTICES * 16u; k += 128u) {
+        uint layer = k / (LATTICES * 16u), j = k % (LATTICES * 16u);
+        uint o = j / 16u * size.x * size.y * size.z + corner_0 + layer;
+        float ax = float(inside.x + j / 4u % 4u) * step_xz, az = float(inside.y + j % 4u) * step_xz, bx = 1.0 - ax, bz = 1.0 - az;
         float bottom = bz * (bx * lattice[o] + ax * lattice[o + x]) + az * (bx * lattice[o + z] + ax * lattice[o + z + x]);
         o++;
         float top = bz * (bx * lattice[o] + ax * lattice[o + x]) + az * (bx * lattice[o + z] + ax * lattice[o + z + x]);
         bottoms[k] = bottom;
-        slopes[k] = (top - bottom) * 0.125;
+        slopes[k] = (top - bottom) * step_y;
     }
     if (gl_LocalInvocationIndex < 32u) bytes[gl_LocalInvocationIndex] = 0u;
     barrier();
     column = i.x * 4u + i.z;
     uvec3 block = at * uvec3(4, 8, 4) + i;
-    ivec3 p = ivec3((chunk_x * 4 + int(corner_xz.x)) * 4 + int(i.x), int(block.y) - 64, (chunk_z * 4 + int(corner_xz.y)) * 4 + int(i.z));
+    ivec3 p = ivec3((chunk_x * 4 + int(group_xz.x)) * 4 + int(i.x), int(block.y) + MIN_Y, (chunk_z * 4 + int(group_xz.y)) * 4 + int(i.z));
     near_at = uvec3(p.x - chunk_x * 16, chunks_nx * 16 + int(block.y), chunks_nx * 16 + 384 + p.z - chunk_z * 16);
     float density = final_density(p);
     uint carved = 0u, there = SOLID, ore = 0u;

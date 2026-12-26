@@ -3,8 +3,8 @@
 use crate::Error;
 use horizon_core::{
     density::{
-        BinaryOp, DensitySampler, DensityValue, SamplerShape, SplineChild, TilingMode, UnaryOp,
-        WorldField,
+        BinaryOp, DensitySampler, DensityValue, DistanceMetric, SamplerShape, SplineChild,
+        TilingMode, UnaryOp, WorldField,
     },
     geometry::Axis,
     noise::{GradientTable, Noise, NoiseLayer, NoiseStack, PerlinNoise, SmearedPerlinNoise},
@@ -18,8 +18,9 @@ use std::{
 };
 
 pub type Sampler = Arc<dyn DensitySampler>;
-/// The blocks between two of the density's corners.
-const CELL: [i32; 3] = [4, 8, 4];
+/// The blocks between two of the density's corners that the shaders can work with: the Overworld's and
+/// the Nether's, and the End's.
+const CELLS: [[i32; 3]; 2] = [[4, 8, 4], [8, 4, 8]];
 
 /// How a function is sampled: that decides how the CPU rounds, and where a value comes from.
 #[derive(Clone, Copy, PartialEq)]
@@ -100,6 +101,8 @@ pub struct Graph<'a> {
     /// What is interpolated, by its place in `lattice`.
     pub lattices: Vec<&'a Sampler>,
     pub near: Vec<Near>,
+    /// The cells of the interpolations, which all have to be alike.
+    pub cell: Option<[i32; 3]>,
 }
 
 fn address<T: ?Sized>(pointer: &Arc<T>) -> usize {
@@ -257,6 +260,12 @@ impl<'a> Graph<'a> {
                 format!("upscale {axes:?}")
             }
             SamplerShape::WorldField(field) => format!("field {field:?}"),
+            SamplerShape::EndIslands(noise) => {
+                format!("end islands {:p}", std::ptr::from_ref(*noise))
+            }
+            SamplerShape::DistanceToPoint { point, metric } => {
+                format!("distance {point:?} {metric:?}")
+            }
             SamplerShape::BlendDensity(input) => {
                 inputs(self, &[input])?;
                 "blend".into()
@@ -365,6 +374,12 @@ impl<'a> Graph<'a> {
                 Ok(self.rows_of(found, noise.1.map(f64::from_bits), false)?[0] + layer)
             })
             .collect()
+    }
+    /// A place of its own in `columns` for what `sampler` gives at Y 0, as the climate's have theirs.
+    pub fn own_column(&mut self, sampler: &'a Sampler) -> Result<u32, Error> {
+        let key = self.alias(Kind::Columns, sampler, true)?;
+        self.columns.push(key);
+        Ok(self.columns.len() as u32 - 1)
     }
     /// The place in `columns` of what `sampler` gives at Y 0.
     pub fn column(&mut self, sampler: &'a Sampler) -> Result<u32, Error> {
@@ -745,7 +760,8 @@ impl<'g, 'a> Writer<'g, 'a> {
                 body.call("column_value", &[column, k])?
             }
             SamplerShape::Interpolated { input, cell_size } => {
-                if *cell_size != CELL || self.kind != Kind::Blocks {
+                let cell = *self.graph.cell.get_or_insert(*cell_size);
+                if *cell_size != cell || !CELLS.contains(&cell) || self.kind != Kind::Blocks {
                     return Err("an interpolation that is not the density's".into());
                 }
                 let input = self.graph.first(input)?;
@@ -946,6 +962,28 @@ impl<'g, 'a> Writer<'g, 'a> {
                     *side = body.end(choice, value);
                 }
                 body.call("blend", &[t, sides[0], sides[1]])?
+            }
+            SamplerShape::EndIslands(noise) => {
+                // Of X and Z alone, and costly: the cells' corners read it from their column's.
+                if matches!(self.kind, Kind::Lattice | Kind::Step) {
+                    let column = self.column.ok_or("a column's value outside of a column")?;
+                    let k = body.uint(self.graph.column(sampler)?);
+                    body.call("column_value", &[column, k])?
+                } else if self.kind == Kind::Columns {
+                    let id = std::ptr::from_ref(*noise).addr();
+                    let table = self.graph.table(id, noise.table());
+                    let table = body.uint(table);
+                    body.call("end_islands", &[p, table])?
+                } else {
+                    return Err("the End's islands at every block".into());
+                }
+            }
+            SamplerShape::DistanceToPoint { point, metric } => {
+                if *metric != DistanceMetric::Euclidean {
+                    return Err("a distance that is not Euclid's".into());
+                }
+                let [x, y, z] = point.map(|v| body.int(v));
+                body.call("distance_to", &[p, x, y, z])?
             }
             SamplerShape::Cache(_)
             | SamplerShape::BlendDensity(_)

@@ -7,7 +7,7 @@ layout(local_size_x = 64) in;
 void main() {
     uint column = gl_GlobalInvocationID.x >> 3, w = gl_GlobalInvocationID.x & 7u;
     if (column >= columns) return;
-    uint sky = 0xffffffffu;
+    uint sky = sky_lit != 0u ? 0xffffffffu : 0u;
     for (uint sy = H; sy-- > 0u;) {
         uint id = column * H + sy;
         Section s = sections[id];

@@ -1,4 +1,4 @@
-//! The Overworld's terrain on a GPU, a tile of chunks at a time: density, aquifers, ore veins, carvers,
+//! A vanilla dimension's terrain on a GPU, a tile of chunks at a time: density, aquifers, ore veins, carvers,
 //! biomes, surface rules, heightmaps and fluid updates, block for block what the CPU makes
 //! (docs/gpu-chunk-loading.md). The CPU still finds the structures before and decorates after, and makes
 //! every chunk the GPU can't: while the shaders are being compiled, where a tile left a chunk to it, after
@@ -15,7 +15,7 @@ use horizon_world::{
     registry::BlockStateId,
     worldgen::generator::{
         GeneratorWorker, OverworldGenerator, ProtoChunk,
-        gpu::{Prepared, Tile},
+        gpu::{Level, Prepared, Tile},
     },
 };
 use program::{PIECES, SIZE, Terrain};
@@ -83,6 +83,8 @@ impl Job {
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
+    /// No chunk has been asked for: a level no one has gone to costs no video memory, nor time.
+    Asleep,
     Opening,
     Open,
     Broken,
@@ -115,6 +117,23 @@ impl Shared {
     fn state(&self) -> State {
         *lock(&self.state)
     }
+    /// Starts the thread's work, if it has not started.
+    fn wake(&self) {
+        let mut state = lock(&self.state);
+        if *state == State::Asleep {
+            *state = State::Opening;
+            self.changed.notify_all();
+        }
+    }
+    /// Waits for [`Self::wake`]; false if the level closed first.
+    fn woken(&self) -> bool {
+        let mut state = lock(&self.state);
+        while *state == State::Asleep {
+            let changed = self.changed.wait(state);
+            state = changed.unwrap_or_else(PoisonError::into_inner);
+        }
+        *state == State::Opening
+    }
 }
 
 /// The shaders that make the terrain of `generator`'s level, by name, to look at them.
@@ -133,8 +152,8 @@ pub struct GpuTerrain {
     order: AtomicU64,
 }
 impl GpuTerrain {
-    /// Starts to compile the shaders for `generator`'s level on a thread of its own, or says why only the
-    /// CPU can make its terrain. `folder` is where the compiled shaders are kept. With `compare`, every
+    /// Compiles the shaders for `generator`'s level on a thread of its own when the first chunk is asked for,
+    /// or says why only the CPU can make its terrain. `folder` is where the compiled shaders are kept. With `compare`, every
     /// chunk is made on the CPU too, even once the GPU has proven itself.
     pub fn open(
         generator: &OverworldGenerator,
@@ -144,7 +163,7 @@ impl GpuTerrain {
         let terrain = program::terrain(&generator.gpu_parts()?)?;
         let (send, receive) = mpsc::channel::<Option<Arc<Job>>>();
         let shared = Arc::new(Shared {
-            state: Mutex::new(State::Opening),
+            state: Mutex::new(State::Asleep),
             changed: Condvar::new(),
             counts: Counts::default(),
             comparing: AtomicBool::new(true),
@@ -153,6 +172,9 @@ impl GpuTerrain {
         let thread = std::thread::Builder::new()
             .name("gpu terrain".into())
             .spawn(move || {
+                if !its.woken() {
+                    return;
+                }
                 if let Err(why) = work(terrain, &folder, compare, &its, &receive) {
                     log::warn!("Horizon: no terrain on the GPU: {why}");
                 }
@@ -178,6 +200,7 @@ impl GpuTerrain {
     }
     /// Waits until the GPU is open; false if it can't be used.
     pub fn wait(&self) -> bool {
+        self.shared.wake();
         let mut state = lock(&self.shared.state);
         while *state == State::Opening {
             let changed = self.shared.changed.wait(state);
@@ -236,7 +259,11 @@ impl GpuTerrain {
     ) -> bool {
         // Past the world's edge blocks' places don't fit the shaders' numbers.
         let inside = pos.x.abs().max(pos.z.abs()) <= EDGE;
-        if !inside || self.shared.state() != State::Open {
+        if !inside {
+            return false;
+        }
+        if self.shared.state() != State::Open {
+            self.shared.wake();
             return false;
         }
         let job = self.job(place(pos).0);
@@ -335,6 +362,13 @@ impl Drop for GpuTerrain {
     /// for shaders that are being compiled, which can take seconds.
     fn drop(&mut self) {
         *lock(&self.send) = None;
+        {
+            let mut state = lock(&self.shared.state);
+            if *state == State::Asleep {
+                *state = State::Broken;
+                self.shared.changed.notify_all();
+            }
+        }
         let compiling = self.shared.state() == State::Opening;
         if let Some(thread) = self.thread.take().filter(|_| !compiling) {
             let _ = thread.join();
@@ -362,6 +396,7 @@ fn work(
         program,
         world,
         palette,
+        level,
     } = terrain;
     let gpu = Gpu::get(folder)?;
     let mut kit = Kit::open(&gpu, program)?;
@@ -413,7 +448,7 @@ fn work(
         let start = Instant::now();
         let made = kit
             .wake()
-            .and_then(|frames| tile(&world, &palette, &mut kit, &frames[0], &job));
+            .and_then(|frames| tile(&world, &palette, level, &mut kit, &frames[0], &job));
         counts.tiles.fetch_add(1, Relaxed);
         (counts.gpu_micros).fetch_add(start.elapsed().as_micros() as u64, Relaxed);
         match made {
@@ -430,6 +465,7 @@ fn work(
 fn tile(
     world: &World,
     palette: &Arc<[BlockStateId]>,
+    level: Level,
     kit: &mut Kit,
     frame: &Frame,
     job: &Job,
@@ -487,6 +523,7 @@ fn tile(
     Ok(Some(Tile {
         corner: job.corner,
         size: SIZE,
+        level,
         palette: palette.clone(),
         info,
         sections: read("host_sections"),

@@ -7,7 +7,7 @@ use super::{
     gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
-    chunk::{Light, MIN_Y, Section},
+    chunk::{Light, Section},
     ghost_blocks::DrawnRegion,
     graphics::LeafCullingMode,
     mesher::{self, ModelData, Region, SectionMesh, SharedSlots, gpu_tables},
@@ -25,7 +25,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most sections a column; the Nether's and the End's have 16.
 const SECTIONS: i32 = 24;
+/// `shaders/gpu_mesh/common.glsl`'s words of `counts` for the level's height in blocks and its floor.
+const N_HEIGHT: usize = 60;
+const N_MIN_Y: usize = 61;
 /// Words of a section's job (`shaders/gpu_mesh/common.glsl`).
 const JOB: usize = 64;
 /// Sections to keep in flight while the GPU meshes.
@@ -198,6 +202,8 @@ pub(super) struct Filling {
     /// Words of `packed` handed out.
     packed: usize,
     keys: Vec<u32>,
+    /// The level's floor and sections a column.
+    level: (i32, i32),
 }
 pub(super) struct Meshing {
     /// Animated sprite layers by their bit in a job.
@@ -207,6 +213,8 @@ pub(super) struct Meshing {
     check: bool,
     /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
     ring: OnceLock<Option<Arc<Ring>>>,
+    /// Whether the faces are shaded as the Nether's.
+    nether: bool,
 }
 /// The bytes of the meshes that may wait so: several batches. A batch that finds no room is read back.
 const RING: u64 = 32 << 20;
@@ -231,6 +239,9 @@ impl Work for Meshing {
         let counts = memory.words("counts");
         let (jobs, slots) = (batch.keys.len() as u32, batch.slots.len() as u32);
         counts.iter().for_each(|w| w.store(0, Relaxed));
+        let (min_y, high) = batch.level;
+        counts[N_HEIGHT].store(high as u32 * 16, Relaxed);
+        counts[N_MIN_Y].store(min_y as u32, Relaxed);
         let groups = |n: u32| [n.min(256), n.div_ceil(256), 1];
         for (at, value) in [(0, jobs), (11, slots)]
             .into_iter()
@@ -297,6 +308,7 @@ pub struct GpuMesher {
 impl GpuMesher {
     pub(super) fn open(
         context: &Arc<WorkerContext>,
+        nether: bool,
         folder: PathBuf,
         compare: bool,
     ) -> Result<Self, Error> {
@@ -308,12 +320,13 @@ impl GpuMesher {
             return Err("a mod's hidden or split blocks".into());
         }
         let catalog = &render.model_catalog;
-        let mut tables = gpu_tables::export(&context.tables, catalog, &context.biomes)?;
+        let mut tables = gpu_tables::export(&context.tables, catalog, &context.biomes, nether)?;
         let program = program(&mut tables, compare)?;
         let work = Meshing {
             animated: tables.animated,
             check: compare,
             ring: OnceLock::new(),
+            nether,
         };
         Ok(Self {
             batches: Batches::open(work, program, folder, compare)?,
@@ -342,11 +355,12 @@ impl GpuMesher {
             .is_some_and(|rules| rules.resolve(s.better_grass_mode) != BetterGrass::Off);
         Arc::ptr_eq(context, &self.context)
             && s.smooth_lighting
+            && s.nether == self.batches.work().nether
             && s.blend_radius == BLEND
             && s.cutout_leaves
             && s.leaf_culling == LeafCullingMode::Off
             && !s.opaque_ice
-            && !(s.nether || s.shader_pack_lighting || s.separate_ao || s.shader_pack || s.looks)
+            && !(s.shader_pack_lighting || s.separate_ao || s.shader_pack || s.looks)
             && !s.distant
             && !better_grass
             && s.translucent_layers.is_empty()
@@ -355,9 +369,15 @@ impl GpuMesher {
             && mesher::packed::packing()
             && !mesher::grouping()
             && region.iter().flatten().all(|chunk| {
-                chunk.as_ref().is_some_and(|c| {
-                    c.min_y() == MIN_Y && c.sections.len() == SECTIONS as usize && c.block_biomes()
-                })
+                chunk
+                    .as_ref()
+                    .zip(region[1][1].as_ref())
+                    .is_some_and(|(c, centre)| {
+                        c.min_y() == centre.min_y()
+                            && c.sections.len() == centre.sections.len()
+                            && c.sections.len() <= SECTIONS as usize
+                            && c.block_biomes()
+                    })
             })
     }
     /// Adds section `sy` of `region`'s centre, the column at `x`, `z`, to a batch: `done`'s function is then
@@ -371,12 +391,16 @@ impl GpuMesher {
         done: impl FnOnce() -> Done<Meshing>,
         retry: impl FnOnce() -> Retry,
     ) -> bool {
+        let Some(centre) = &region[1][1] else {
+            return false;
+        };
+        let level = (centre.min_y(), centre.sections.len() as i32);
         // The sections around it, by their place next to it.
         let mut around: [Option<&Arc<Section>>; 27] = [None; 27];
         for (i, slot) in around.iter_mut().enumerate() {
             let (dy, dz, dx) = (i as i32 / 9, i / 3 % 3, i % 3);
             let y = sy + dy - 1;
-            if (0..SECTIONS).contains(&y) && (!waits || i == 13) {
+            if (0..level.1).contains(&y) && (!waits || i == 13) {
                 *slot = region[dz][dx].as_ref().map(|c| &c.sections[y as usize]);
             }
         }
@@ -391,6 +415,7 @@ impl GpuMesher {
             }
             let (gx, gz) = (x - batch.corner.0, z - batch.corner.1);
             if batch.keys.len() == JOBS
+                || (!batch.keys.is_empty() && batch.level != level)
                 || batch.slots.len() + most > SLOTS
                 || batch.mixed + most > MIXED
                 || !(1..GRID - 1).contains(&gx)
@@ -398,6 +423,7 @@ impl GpuMesher {
             {
                 return None;
             }
+            batch.level = level;
             let id = |s: &Arc<Section>| Arc::as_ptr(s) as usize;
             let place = |i: usize| {
                 let (dy, dz, dx) = (i as i32 / 9 - 1, i as i32 / 3 % 3 - 1, i as i32 % 3 - 1);
@@ -586,6 +612,7 @@ fn mesh(
 ) -> SectionMesh {
     mesh.clear();
     let memory = made.frame();
+    let min_y = memory.words("host_counts")[N_MIN_Y].load(Relaxed) as i32;
     let job: [u32; JOB] = {
         let words = &memory.words("host_jobs")[made.index * JOB..][..JOB];
         std::array::from_fn(|i| words[i].load(Relaxed))
@@ -637,7 +664,7 @@ fn mesh(
     specials.dedup();
     for [cell, state] in specials {
         let [cx, cy, cz] = [cell & 15, cell >> 8 & 15, cell >> 4 & 15].map(|v| v as i32);
-        let at = ([x * 16 + cx, MIN_Y + sy * 16 + cy, z * 16 + cz], state);
+        let at = ([x * 16 + cx, min_y + sy * 16 + cy, z * 16 + cz], state);
         if cell >> 12 & 1 != 0 {
             mesh.block_entities.push(at);
         }
@@ -718,7 +745,11 @@ pub(super) fn mesh_later(
     let Some(gpu) = shared.gpu_mesher().filter(|gpu| gpu.is_open()) else {
         return false;
     };
-    if settings.on_cpu || !gpu.knows(context, settings, region.drawn(), model_data) {
+    if settings.on_cpu {
+        return false;
+    }
+    if !gpu.knows(context, settings, region.drawn(), model_data) {
+        gpu.batches.turned_away();
         return false;
     }
     let (x, sy, z) = at;

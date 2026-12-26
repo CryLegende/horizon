@@ -12,5 +12,6 @@ void main() {
     uint in_volume = at / size.y;
     uvec3 i = uvec3(in_volume / size.z, at % size.y, in_volume % size.z);
     axis_base = uvec3(i.x, size.x + size.z + i.y, size.x + i.z) * table_rows;
-    lattice_at(ivec3(chunk_x * 16, -64, chunk_z * 16) + ivec3(i) * ivec3(4, 8, 4), quart_column(int(i.x), int(i.z)), at, points);
+    lattice_at(ivec3(chunk_x * 16, MIN_Y, chunk_z * 16) + ivec3(i) * cell,
+        quart_column(int(i.x) * (CELL_XZ / 4), int(i.z) * (CELL_XZ / 4)), at, points);
 }

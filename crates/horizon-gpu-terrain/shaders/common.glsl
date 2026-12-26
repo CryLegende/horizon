@@ -28,6 +28,7 @@ struct Leaf {  // a climate box; the leaves are grouped by depth interval, in th
     i16vec2 box_[5];  // temperature, humidity, continentalness, erosion, weirdness
     uint16_t order;   // place among all leaves of the CPU's tree
     uint16_t biome;
+    uint offset;      // the box's own distance, not yet squared
 };
 struct Climate {  // of a quart column: the nearest leaf of each depth interval, without the depth's own distance
     int at[5];
@@ -44,7 +45,7 @@ layout(scalar, binding = 9) readonly buffer World {
     int64_t zoom_seed, world_seed;
     int chunk_x, chunk_z, chunks_nx, chunks_nz;
     uint bands[192];
-    uint carver_numbers[48];  // `src/world.rs`
+    uint carver_numbers[56];  // `src/world.rs`
     uint palette[64];  // bits 0-5 the heightmaps it counts for, 6 uncarvable, 7 dirt, 8 fluid
 };
 layout(scalar, binding = 10) buffer Surface { int surface[]; };       // per column of the bordered quart grid
@@ -99,6 +100,8 @@ uint biome_column(int qx, int qz) { return uint((qx + 1) * (4 * chunks_nz + 2) +
 int floor_div(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
 Xoroshiro random_at(uint64_t factory[2], ivec3 p) { return xoroshiro(position_seed(p) ^ factory[0], factory[1]); }
+// A legacy factory's is one seed, in the first word.
+Legacy legacy_at(uint64_t factory[2], ivec3 p) { return legacy(position_seed(p) ^ factory[0]); }
 
 // noise.get3 at f64 coordinates, by the rows of a stack at scale 1.
 #define NOISE(rows_, a, b, c) stack_at(rows_.x, rows_.y, dvec3(a, b, c))

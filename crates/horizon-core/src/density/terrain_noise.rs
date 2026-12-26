@@ -218,6 +218,12 @@ pub struct DistanceToPointSampler {
     pub metric: DistanceMetric,
 }
 impl DensitySampler for DistanceToPointSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::DistanceToPoint {
+            point: self.point,
+            metric: self.metric,
+        })
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(Vec::new())
     }

@@ -1,8 +1,11 @@
 //! What a level's decoration is made of, for the GPU decorator (`horizon-gpu-terrain`).
 use super::super::{block_feature::BoundTags, feature_graph::PlacedFeatureDefinition};
-use super::gpu::{HEIGHT, MIN_Y};
 use super::*;
 use crate::block_survival::BlockSurvivalRegistry;
+
+/// The Overworld's: the only level whose decoration the GPU knows.
+const MIN_Y: i32 = -64;
+const HEIGHT: i32 = 384;
 
 pub struct DecorParts<'a> {
     pub seed: i64,

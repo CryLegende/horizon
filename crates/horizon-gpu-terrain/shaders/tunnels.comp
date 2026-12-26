@@ -82,6 +82,7 @@ void main() {
                 child.pitch = divide(pitch, 3.0);
                 child.start = s;
                 child.parent = int(id);
+                child.scale = 1.0lf;
                 uint slot = atomicAdd(tunnel_count, 1u);
                 if (slot < MAX_TUNNELS) tunnels[slot] = child;
                 else atomicOr(overflow, 2u);

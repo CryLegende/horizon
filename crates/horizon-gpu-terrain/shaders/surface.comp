@@ -10,6 +10,10 @@ void main() {
     uint wide = uint(4 * chunks_nz + BORDER_LOW + BORDER_HIGH);
     uint column = gl_GlobalInvocationID.x + first;
     if (column >= wide * uint(4 * chunks_nx + BORDER_LOW + BORDER_HIGH)) return;
+    if (!AQUIFERS) {
+        surface[column] = SURFACE_LEVEL;
+        return;
+    }
     int y = floor_i32(widen(divide(surface_upper(column), 8.0))) * 8;
     int level = -64;
     for (; y >= -64; y -= 8) {

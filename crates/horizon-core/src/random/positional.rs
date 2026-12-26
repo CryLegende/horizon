@@ -20,6 +20,10 @@ impl LegacyPositionalRandom {
         let base = (seed as u64 ^ 0x5_deec_e66d) & ((1 << 48) - 1);
         Self { seed, base }
     }
+    /// What it was made with.
+    pub const fn seed(&self) -> i64 {
+        self.seed
+    }
 }
 impl PositionalRandom for LegacyPositionalRandom {
     type Source = LegacyRandom;

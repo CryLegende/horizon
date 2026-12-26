@@ -8,7 +8,8 @@ layout(push_constant) uniform Push {
     uint max_packed;  // words
     uint first;  // the first item of a dispatch that was cut
 };
-const uint H = 24u, W = 128u, NONE = 0xffffffffu;
+#define H sections_high  // the level's sections a column (`Args`)
+const uint W = 128u, NONE = 0xffffffffu;
 // `Section.flags`
 const uint BITS = 63u, GLOBAL = 64u, PASS = 256u, CLEAR = 512u, EMITS = 1024u, EDGES = 2048u;
 struct Section {
@@ -40,6 +41,8 @@ layout(std430, binding = 13) buffer Args {  // the CPU sets the last three
     uint sky_args[3];
     uint sections_args[3];
     uint columns;  // ring included
+    uint sections_high;
+    uint sky_lit;  // 0 in a level without sky light
 };
 // Ten words a column: the columns around it by z, then x (its own is the fifth), and whether its light is wanted.
 layout(std430, binding = 15) readonly buffer Near { uint near[]; };

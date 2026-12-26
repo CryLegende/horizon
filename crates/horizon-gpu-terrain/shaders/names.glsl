@@ -16,13 +16,30 @@ layout(constant_id = 12) const uint MAX_CANYONS = 1u;
 layout(constant_id = 13) const uint MAX_PACKED = 1u;
 layout(constant_id = 14) const float VEIN_CHANCE_0 = 0.0;   // of a raw ore block
 layout(constant_id = 15) const float VEIN_CHANCE_1 = 0.0;
+layout(constant_id = 16) const int MIN_Y = -64;             // the level's lowest block, where the noise starts
+layout(constant_id = 17) const uint NOISE_HEIGHT = 384u;    // blocks from there that the noise fills
+layout(constant_id = 18) const uint QUARTS = 96u;           // quarts of the level's height
+layout(constant_id = 19) const int SEA_LEVEL = 63;
+layout(constant_id = 20) const uint FLUID = 2u;             // the code of what fills up to there (`code.glsl`)
+layout(constant_id = 21) const int CELL_XZ = 4;             // blocks between the density's corners
+layout(constant_id = 22) const int CELL_Y = 8;
+layout(constant_id = 23) const int VEIN_TOP = 51;           // below all blocks where the level has no veins
+layout(constant_id = 24) const bool AQUIFERS = true;
+layout(constant_id = 25) const int SURFACE_LEVEL = 0;       // the surface's level without aquifers
+layout(constant_id = 26) const bool LEGACY = false;         // the level's randoms are `java.util.Random`'s
+layout(constant_id = 27) const uint CAVES = 2u;             // cave carvers, and canyon carvers after them
+layout(constant_id = 28) const uint CANYONS = 1u;
+layout(constant_id = 29) const bool END_BIOMES = false;     // else the climate's nearest box
+layout(constant_id = 30) const uint B_END_0 = 0u;           // the End's middle, highlands, midlands,
+layout(constant_id = 31) const uint B_END_1 = 0u;           // small islands and barrens
+layout(constant_id = 32) const uint B_END_2 = 0u;
+layout(constant_id = 33) const uint B_END_3 = 0u;
+layout(constant_id = 34) const uint B_END_4 = 0u;
 #define TABLE_INFO (TABLE_FROZEN + 3u)
 #define DEPTHS 4u           // depth intervals of the climate boxes
 
-#define SEA_LEVEL 63
 #define CELL_LEVELS 35u     // the aquifer's grid along Y, and where it starts
 #define CELL_LOW -7
-#define VEIN_TOP 51
 #define HEIGHT_MAPS uvec3(0u, 2u, 4u)  // the three of the six heightmaps that differ
 
 #define AIR 0u

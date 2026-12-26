@@ -6,10 +6,12 @@ biome, heightmap, light level and quad. It applies from the next world load.
 
 | Step | Where | Falls back to the CPU |
 | --- | --- | --- |
-| Terrain: density, aquifers, ore veins, carvers, biomes, surface rules, heightmaps | `horizon-gpu-terrain` | other dimensions, changed worldgen the shaders don't know, chunks next to ones from before 1.18 |
+| Terrain: density, aquifers, ore veins, carvers, biomes, surface rules, heightmaps | `horizon-gpu-terrain` | mods' dimensions, changed worldgen the shaders don't know, chunks next to ones from before 1.18 |
 | Structures, features (ores, trees, ...) | CPU | always there |
-| Light of whole new columns | `horizon-client-render/src/streaming/gpu_light.rs` | light changes in loaded chunks, blocks with a dampening other than 0, 1 and 15 |
-| Meshes | `horizon-client-render/src/streaming/gpu_mesh.rs` | settings other than the defaults for smooth light, biome blend, leaves and ice; shader packs, connected textures, Better Grass; mods that change how blocks look; far terrain and Simple Distant Chunks; chunks of another height; fewer than 256 sections a second, such as blocks that change |
+| Light of whole new columns | `horizon-client-render/src/streaming/gpu_light.rs` | light changes in loaded chunks, columns of more than 24 sections, blocks with a dampening other than 0, 1 and 15 |
+| Meshes | `horizon-client-render/src/streaming/gpu_mesh.rs` | settings other than the defaults for smooth light, biome blend, leaves and ice; shader packs, connected textures, Better Grass; mods that change how blocks look; far terrain and Simple Distant Chunks; columns of more than 24 sections; fewer than 256 sections a second, such as blocks that change |
+
+The Overworld, the Nether and the End each have their own shaders, opened when the level first loads.
 
 In single player the server's level makes and lights the chunks, and the client's meshes them.
 

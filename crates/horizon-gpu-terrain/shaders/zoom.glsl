@@ -15,7 +15,7 @@ uint biome_at(ivec2 local, int y) {  // `y` from the bottom
     int cell = (y - 2) >> 2;
     if (cell != zoom_cell) {
         zoom_cell = cell;
-        uvec2 qy = uvec2(clamp(ivec2(cell, cell + 1), 0, 95));  // corners in pairs along Y: 0 1 at the first, 2 3 at the second
+        uvec2 qy = uvec2(clamp(ivec2(cell, cell + 1), 0, int(QUARTS) - 1));  // corners in pairs along Y: 0 1 at the first, 2 3 at the second
         uint words[2];
         for (int x = 0; x < 2; x++) {
             uint near = zoom_column(local, x * 4) * 24u, far = zoom_column(local, x * 4 + 1) * 24u;

@@ -22,7 +22,7 @@ void main() {
             // those and the depth's fit 32 bits.
             #define AXIS(k, v) uint d##k = uint(clamp(max(int(l.box_[k].x) - v, v - int(l.box_[k].y)), 0, 29000));
             AXIS(0, a0) AXIS(1, a1) AXIS(2, a2) AXIS(3, a3) AXIS(4, a4)
-            uint far = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4;
+            uint far = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + l.offset * l.offset;
             uint name = uint(l.order) | uint(l.biome) << 16;
             if (far < best) {
                 best = far;
