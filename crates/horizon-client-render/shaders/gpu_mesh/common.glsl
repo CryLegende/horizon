@@ -11,8 +11,8 @@
 #define BUFFER(n, name) layout(scalar, set = 0, binding = n) buffer B##n { uint name[]; }
 #define READ(n, name) layout(scalar, set = 0, binding = n) readonly buffer B##n { uint name[]; }
 BUFFER(0, blocks);  // u16 states: slot, y z x; `expand` writes them
-READ(1, lights);   // u8: sky << 4 | block, the same order
-READ(2, biomes);   // a word a slot: bit 31 | its one biome, or where its u16 a block start
+BUFFER(1, lights);  // u8: sky << 4 | block, the same order; `expand` writes the uniform ones
+BUFFER(2, biomes);   // a word a slot: bit 31 | its one biome, or where its u16 a block start
 READ(3, hot);      // a word a state
 READ(4, cold);     // 20 words a state
 READ(5, choices);  // the model lists states draw from
@@ -124,8 +124,10 @@ const ivec3 NORMAL[6] = ivec3[](ivec3(0, -1, 0), ivec3(0, 1, 0), ivec3(0, 0, -1)
 #define HEIGHT 384
 #define MIN_Y (-64)
 
+// A key's bit 31: only the section's visibility is asked for, and only its own blocks are in the batch.
+#define KEY_VISIBILITY 0x80000000u
 ivec3 origin_of(uint key) {
-    return ivec3(key & 255u, key >> 16, key >> 8 & 255u) * 16;
+    return ivec3(key & 255u, key >> 16 & 255u, key >> 8 & 255u) * 16;
 }
 ivec3 cell_of(uint cell) {
     return ivec3(cell & 15u, cell >> 8, cell >> 4 & 15u);

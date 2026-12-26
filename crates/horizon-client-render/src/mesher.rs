@@ -2656,6 +2656,16 @@ impl MeshTables {
         }
         visibility_rows(&open)
     }
+    /// Whether `section_visibility` needs no block's place: all of them opaque, or none.
+    pub(crate) fn one_kind(&self, section: &crate::chunk::Section, hidden_states: &[bool]) -> bool {
+        let opaque = |id: u32| {
+            self.solid[id as usize] && !hidden_states.get(id as usize).is_some_and(|&h| h)
+        };
+        section.blocks.bits() == 0
+            || !section.blocks.is_global()
+                && !(section.blocks.maybe_has(opaque)
+                    && section.blocks.maybe_has(|id| !opaque(id)))
+    }
     /// Whether a section's mesh may wait: not one with block entities, which
     /// some draw from outside their section (beacon beams), nor with mods'
     /// section geometry.

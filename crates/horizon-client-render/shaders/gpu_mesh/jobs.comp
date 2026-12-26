@@ -41,7 +41,8 @@ void main() {
     if (job >= min(counts[N_JOBS], cap_jobs)) return;
     uint r = gl_LocalInvocationIndex, y = r >> 4, z = r & 15u;
     uint key = JOB(job, J_KEY);
-    uint section = key >> 16;
+    uint section = key >> 16 & 255u;
+    bool only_visibility = (key & KEY_VISIBILITY) != 0u;
     int column = int((key >> 8 & 255u) * uint(GRID) + (key & 255u));
     uint at = uint(column) * 24u + section;
     if (r == 0u) {
@@ -50,8 +51,9 @@ void main() {
         for (uint i = 0u; i < 6u; i++) reach[i] = 0u;
     }
     barrier();
+    uint solid = row(at, y, z).x & 0xFFFFu;
+    if (!only_visibility) {
     uvec2 own = row(at, y, z);
-    uint solid = own.x & 0xFFFFu;
     // Solid and full of water, each 16 cells in the low and the high half.
     uvec2 mine_ = uvec2(solid, own.y);
     uvec2 down = y > 0u ? row(at, y - 1u, z) : section > 0u ? row(at - 1u, 15u, z) : uvec2(0u);
@@ -64,12 +66,16 @@ void main() {
     uvec2 within = mine_ & down & up & north & south & west & east;
     uint shown = own.x >> 16 & ~(within.x | within.y);
     // Rows are counted in the subgroups' order, so every one must be full (checked in `cells`).
-    uint mine = gl_SubgroupID * gl_SubgroupSize + gl_SubgroupInvocationID;
     shown_row[r] = shown;
     // `uniform_biome`: the nine sections a blend square may reach.
     if (r < 9u) {
         if (biomes[SLOT(at + (r % 3u) * 24u - 24u + (r / 3u) * uint(GRID) * 24u - uint(GRID) * 24u)] != biomes[SLOT(at)]
             || (biomes[SLOT(at)] & 0x80000000u) == 0u) atomicOr(mixed, 1u);
+    }
+    } else if (r == 0u) {
+        // No neighbours: nothing to show.
+        JOB(job, J_SLICES) = 0u;
+        JOB(job, J_ACTIVE) = 0u;
     }
     uint open = ~solid & 0xFFFFu;
     uint both = open * 0x10001u;
@@ -80,6 +86,8 @@ void main() {
     for (uint p = 0u; p < 3u; p++) flood[0][p][r] = fill(edge[2u * p] | edge[2u * p + 1u] << 16, both);
     if (r < 32u) layers[job * 32u + r] = 0u;
     barrier();
+    if (!only_visibility) {
+    uint mine = gl_SubgroupID * gl_SubgroupSize + gl_SubgroupInvocationID;
     uint row_ = shown_row[mine], before = subgroupExclusiveAdd(bitCount(row_)), sum = subgroupAdd(bitCount(row_));
     if (subgroupElect()) totals[gl_SubgroupID] = sum;
     barrier();
@@ -95,6 +103,7 @@ void main() {
         JOB(job, J_ACTIVE) = cells;
     }
     if (r == 0u) JOB(job, J_BIOME) = mixed != 0u ? NO_BIOME : biomes[SLOT(at)] & 0xFFFFu;
+    }
     if (all_open != 0u) {
         if (r == 0u) {
             JOB(job, J_VISIBILITY) = 0xFFFFFFFFu;
