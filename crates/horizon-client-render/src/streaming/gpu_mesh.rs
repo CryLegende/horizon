@@ -48,7 +48,7 @@ const PACKS: usize = 5;
 const UNIFORM: u32 = 1 << 8;
 /// The lists whose length the shaders find out, in their order in the push constants, with their room and
 /// the bytes of an entry. A batch that needs more is meshed by the CPU.
-const LISTS: [(&str, u32, u64); 10] = [
+const LISTS: [(&str, u32, u64); 11] = [
     ("jobs", JOBS as u32, 256),
     ("slices", 12 << 10, 4),
     ("cubes", 3 << 17, 12),
@@ -59,6 +59,8 @@ const LISTS: [(&str, u32, u64); 10] = [
     ("specials", 1 << 15, 12),
     ("centres", 3 << 15, 12),
     ("arena", 3 << 18, 24),
+    // The finished meshes, their solid quads narrow: smaller than in the arena.
+    ("narrowed", 1 << 19, 24),
 ];
 /// Of blend radius 2, the default.
 const BLEND: i32 = 2;
@@ -88,11 +90,11 @@ impl Wave {
 }
 
 /// The shaders over the game's tables.
-fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
+fn program(tables: &mut gpu_tables::Export, compare: bool) -> Result<Program, Error> {
     let mut shaders = Vec::new();
     for (name, spirv) in super::gpu_batches::shaders!(
         "gpu_mesh", "expand", "scan", "start", "args", "jobs", "cells", "tint", "shade", "layout", "cubes",
-        "others", "clears"
+        "others", "clears", "narrow"
     ) {
         shaders.push((name, tables.finish(spirv)?));
     }
@@ -138,8 +140,34 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
         ("host_counts", Memory::Output(256)),
         ("host_jobs", Memory::Output(room("jobs"))),
         ("host_specials", Memory::Output(room("specials"))),
-        ("host_arena", Memory::Output(room("arena"))),
+        ("host_arena", Memory::Output(room("narrowed"))),
     ]);
+    let mut steps = vec![
+        run("expand", 6, 0),
+        run("scan", 6, 0),
+        run("start", 0, 0),
+        run("args", 7, 0),
+        run("jobs", 0, 0),
+        run("args", 7, 1),
+        run("cells", 1, 0),
+        run("args", 7, 2),
+        run("tint", 2, 0),
+        run("shade", 4, 0),
+        run("layout", 0, 0),
+        run("cubes", 3, 0),
+        run("others", 4, 0),
+        run("clears", 5, 0),
+        run("narrow", 0, 0),
+        Step::Copy("counts", "host_counts"),
+        counted("jobs", "host_jobs", 0, 256),
+        counted("specials", "host_specials", 1, 12),
+        counted("narrowed", "host_arena", 12, 24),
+    ];
+    if compare {
+        // The wide records too, to narrow them on the CPU.
+        buffers.push(("host_wide", Memory::Output(room("arena"))));
+        steps.push(counted("arena", "host_wide", 8, 24));
+    }
     Ok(Program {
         shaders,
         buffers,
@@ -147,29 +175,11 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
             "blocks", "light", "biomes", "hot", "cold", "choices", "models", "faces", "joins",
             "colors", "math", "rows", "counts", "jobs", "active", "slices", "sliced", "cubes",
             "others", "clears", "tintwork", "tints", "specials", "centres", "arena", "shaded",
-            "layers", "slots", "keys", "packs", "packed",
+            "layers", "slots", "keys", "packs", "packed", "narrowed",
         ],
         // `run` fills the arguments 0 (a group a job), 6 (a group a slot) and 7 (one group).
-        steps: vec![
-            run("expand", 6, 0),
-            run("scan", 6, 0),
-            run("start", 0, 0),
-            run("args", 7, 0),
-            run("jobs", 0, 0),
-            run("args", 7, 1),
-            run("cells", 1, 0),
-            run("args", 7, 2),
-            run("tint", 2, 0),
-            run("shade", 4, 0),
-            run("layout", 0, 0),
-            run("cubes", 3, 0),
-            run("others", 4, 0),
-            run("clears", 5, 0),
-            Step::Copy("counts", "host_counts"),
-            counted("jobs", "host_jobs", 0, 256),
-            counted("specials", "host_specials", 1, 12),
-            counted("arena", "host_arena", 8, 24),
-        ],
+        // `run` fills the arguments 0 (a group a job), 6 (a group a slot) and 7 (one group).
+        steps,
         frames: FRAMES,
     })
 }
@@ -214,6 +224,10 @@ impl Work for Meshing {
             .chain((16..).zip(groups(jobs)))
             .chain((34..).zip(groups(slots)))
             .chain((37..).zip([1; 3]))
+            .chain([(
+                13,
+                u32::from(mesher::narrow::narrowing() && !mesher::meshlet::packing_meshlets()),
+            )])
         {
             counts[at].store(value, Relaxed);
         }
@@ -267,7 +281,7 @@ impl GpuMesher {
         }
         let catalog = &render.model_catalog;
         let mut tables = gpu_tables::export(&context.tables, catalog, &context.biomes)?;
-        let program = program(&mut tables)?;
+        let program = program(&mut tables, compare)?;
         let work = Meshing {
             animated: tables.animated,
         };
@@ -502,6 +516,28 @@ fn write_light(memory: &Frame, section: &Section, slot: usize) {
     );
 }
 
+/// `n` slots of six words from slot `at` of output `name`.
+fn slots(memory: &Frame, name: &str, at: u32, n: u32) -> impl Iterator<Item = [u32; 6]> {
+    let words = &memory.words(name)[at as usize * 6..][..n as usize * 6];
+    (words.as_chunks::<6>().0.iter()).map(|w| std::array::from_fn(|i| w[i].load(Relaxed)))
+}
+
+/// In check mode, whether the shader narrowed the job's records to the bytes `narrow` makes of them.
+fn narrowed_difference(made: &Made<Meshing>) -> Option<String> {
+    let memory = made.frame();
+    let words = &memory.words("host_jobs")[made.index * JOB..][..JOB];
+    let [solid, base, clear_at, narrow, out, len] =
+        [18, 20, 21, 49, 50, 51].map(|i| words[i].load(Relaxed));
+    if narrow == 0 || memory.words("host_wide").is_empty() {
+        return None;
+    }
+    let mut wide: Vec<_> = slots(memory, "host_wide", base, clear_at).collect();
+    let narrowed = mesher::narrow::narrow(&mut wide, solid as usize, &[]);
+    (!narrowed || !slots(memory, "host_arena", out, len).eq(wide.iter().copied())).then(|| {
+        format!("narrow layout of {solid} quads: {len} slots, the CPU's {} ({narrowed})", wide.len())
+    })
+}
+
 /// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers.
 fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh) -> SectionMesh {
     mesh.clear();
@@ -515,21 +551,18 @@ fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh
         mesh.deferred = true;
         return mesh;
     }
-    let slots = |at: u32, n: u32| {
-        let words = &memory.words("host_arena")[at as usize * 6..][..n as usize * 6];
-        (words.as_chunks::<6>().0.iter())
-            .map(|w| std::array::from_fn::<u32, 6, _>(|i| w[i].load(Relaxed)))
-    };
-    let (solid, clear, base, clear_at) = (job[18], job[19], job[20], job[21]);
+    let slots = |at, n| slots(memory, "host_arena", at, n);
+    let (solid, clear) = (job[18], job[19]);
+    let (narrow, out, len) = (job[49] != 0, job[50], job[51]);
     if solid > 0 {
-        mesh.packed.extend(slots(base, clear_at));
+        mesh.packed.extend(slots(out, len));
     }
     (mesh.translucent)
-        .extend(slots(base + clear_at, 4 * clear).map(bytemuck::cast::<_, mesher::TerrainVertex>));
+        .extend(slots(out + len, 4 * clear).map(bytemuck::cast::<_, mesher::TerrainVertex>));
     mesh.visibility = u64::from(job[2]) | u64::from(job[3]) << 32;
     let ends = std::array::from_fn(|i| job[4 + i]);
     let planes = std::array::from_fn(|i| f32::from_bits(job[24 + i]));
-    mesh.take_packed(solid, ends, planes);
+    mesh.take_packed(solid, ends, planes, narrow);
     if solid + clear > 0 {
         let at =
             |i: usize| glam::Vec3::from_array(std::array::from_fn(|k| f32::from_bits(job[i + k])));
@@ -672,7 +705,8 @@ pub(super) fn mesh_later(
                         sy,
                         recycled,
                     );
-                    let wrong = difference(&mesh(&made, at, SectionMesh::default()), &cpu);
+                    let wrong = difference(&mesh(&made, at, SectionMesh::default()), &cpu)
+                        .or_else(|| narrowed_difference(&made));
                     made.compared(wrong.map(|what| format!("section {x} {sy} {z}: wrong {what}")));
                     Finished::Meshed(x, sy, z, cpu, seq)
                 })),

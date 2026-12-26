@@ -743,8 +743,15 @@ impl SectionMesh {
             self.solid.len() / 4
         }
     }
-    /// Finishes a mesh whose `quads` solid quads came sorted and packed (`packed`), as `sort_solid` does.
-    pub(crate) fn take_packed(&mut self, quads: u32, ends: [u32; 14], planes: [f32; 7]) {
+    /// Finishes a mesh whose `quads` solid quads came sorted and packed (`packed`), as `sort_solid` does,
+    /// and already in the narrow layout when `narrowed`.
+    pub(crate) fn take_packed(
+        &mut self,
+        quads: u32,
+        ends: [u32; 14],
+        planes: [f32; 7],
+        narrowed: bool,
+    ) {
         self.pack_translucent();
         if quads == 0 {
             return;
@@ -758,9 +765,8 @@ impl SectionMesh {
                 &mut self.meshlets,
             );
         }
-        if narrow::narrowing() {
-            self.narrow = narrow::narrow(&mut self.packed, quads as usize, &[]);
-        }
+        self.narrow = narrowed
+            || narrow::narrowing() && narrow::narrow(&mut self.packed, quads as usize, &[]);
     }
 
     /// Retain geometry capacity after an upload, but none of its old contents.
