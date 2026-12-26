@@ -164,6 +164,7 @@ impl<W: Work> Batches<W> {
                 for done in left.drain(..).flat_map(|batch| batch.done) {
                     done(None);
                 }
+                horizon_threads::jobs::pool().notify();
                 parked.into_iter().for_each(|retry| retry());
             })?;
         Ok(Self {
@@ -384,12 +385,15 @@ impl<W: Work> Shared<W> {
                         index,
                     }));
                 }
+                // One wake-up for the batch: the worker that takes a job wakes the next while more wait.
+                horizon_threads::jobs::pool().notify();
                 Ok(())
             }
             other => {
                 self.counts.refused.fetch_add(count, Relaxed);
                 drop(lent);
                 batch.done.into_iter().for_each(|done| done(None));
+                horizon_threads::jobs::pool().notify();
                 other.map(|_| ())
             }
         }

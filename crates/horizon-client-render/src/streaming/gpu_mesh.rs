@@ -202,6 +202,9 @@ pub(super) struct Filling {
 pub(super) struct Meshing {
     /// Animated sprite layers by their bit in a job.
     animated: Vec<u16>,
+    /// Check mode: a mesh that was right is still the GPU's, so that the renderer's copy of it can be
+    /// compared too.
+    check: bool,
     /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
     ring: OnceLock<Option<Arc<Ring>>>,
 }
@@ -309,6 +312,7 @@ impl GpuMesher {
         let program = program(&mut tables, compare)?;
         let work = Meshing {
             animated: tables.animated,
+            check: compare,
             ring: OnceLock::new(),
         };
         Ok(Self {
@@ -602,6 +606,7 @@ fn mesh(
                     block: block.clone(),
                     at: out,
                     slots: len,
+                    expect: None,
                 });
             }
             _ => mesh.packed.extend(slots(out, len)),
@@ -755,15 +760,23 @@ pub(super) fn mesh_later(
                         sy,
                         recycled,
                     );
-                    let wrong = difference(&mesh(&made, at, true, SectionMesh::default()), &cpu)
-                        .or_else(|| narrowed_difference(&made));
+                    let read = mesh(&made, at, true, SectionMesh::default());
+                    let wrong = difference(&read, &cpu).or_else(|| narrowed_difference(&made));
+                    let right = wrong.is_none();
                     made.compared(wrong.map(|what| format!("section {x} {sy} {z}: wrong {what}")));
+                    if right && made.work().check {
+                        let mut taken = mesh(&made, at, false, SectionMesh::default());
+                        if let Some(shared) = &mut taken.shared {
+                            shared.expect = Some(bytemuck::cast_slice(&read.packed).into());
+                            return Finished::Meshed(x, sy, z, taken, seq);
+                        }
+                    }
                     Finished::Meshed(x, sy, z, cpu, seq)
                 })),
             };
-            // Its batch's memory is free for the next one when all of them are done.
+            // Its batch's memory is free for the next one when all of them are done. Whoever hands out a
+            // batch's results wakes a worker once for all of them.
             shared.queue.lock().unwrap().push(again(job).first());
-            horizon_threads::jobs::pool().notify();
         })
     };
     // Every frame in use: the job goes back in the queue once one is free.

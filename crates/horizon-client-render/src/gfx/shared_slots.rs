@@ -2,7 +2,13 @@
 //! (`mesher::SharedSlots`), and how long that memory is held.
 use crate::mesher::SharedSlots;
 use horizon_gpu_compute::{Block, Shared};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering::Relaxed},
+};
+
+/// A copy to read back in check mode: the buffer it lands in, and what it has to hold.
+type Readback = (wgpu::Buffer, Arc<[u8]>);
 
 #[derive(Default)]
 pub(super) struct SharedUploads {
@@ -11,6 +17,11 @@ pub(super) struct SharedUploads {
     /// What copies were recorded from since the last submission, and before it.
     recorded: Vec<Arc<Block>>,
     submitted: Vec<Arc<Block>>,
+    /// Check mode's copies of what was copied, not yet submitted.
+    unread: Vec<Readback>,
+    submitted_unread: Vec<Readback>,
+    /// Copies read back, and those that were wrong.
+    read: Arc<[AtomicU64; 2]>,
 }
 impl SharedUploads {
     /// Called as the recorded copies are taken to be submitted: what the submission before that one read
@@ -19,6 +30,15 @@ impl SharedUploads {
         let done = std::mem::replace(&mut self.submitted, std::mem::take(&mut self.recorded));
         if !done.is_empty() {
             queue.on_submitted_work_done(move || drop(done));
+        }
+        let submitted = std::mem::replace(&mut self.submitted_unread, std::mem::take(&mut self.unread));
+        for (buffer, expect) in submitted {
+            let (mapped, read) = (buffer.clone(), self.read.clone());
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+                if result.is_ok() {
+                    compare(&mapped.slice(..).get_mapped_range(), &expect, &read);
+                }
+            });
         }
     }
     /// The imported buffer of `block`, and where its bytes start: None where this device can't import it.
@@ -52,5 +72,31 @@ impl SharedUploads {
         } else {
             uploads.buffer(encoder, buffer, to, bytemuck::cast_slice(&mesh.read()));
         }
+        if let Some(expect) = &mesh.expect {
+            let back = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Horizon mesh copy check"),
+                size: bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(buffer, to, &back, 0, bytes);
+            self.unread.push((back, expect.clone()));
+        }
+    }
+}
+
+/// Logs a copy that does not hold what it has to, and how many were read back each time that doubled.
+fn compare(copied: &[u8], expect: &[u8], read: &[AtomicU64; 2]) {
+    let count = read[0].fetch_add(1, Relaxed) + 1;
+    if copied != expect && read[1].fetch_add(1, Relaxed) < 8 {
+        let at = copied.iter().zip(expect).position(|(a, b)| a != b);
+        log::error!(
+            "Horizon: the renderer's copy of a mesh is not the GPU's: {} bytes, the first difference at {at:?}",
+            expect.len()
+        );
+    }
+    if count.is_power_of_two() {
+        let wrong = read[1].load(Relaxed);
+        log::info!("Horizon: {count} mesh copies read back, {wrong} wrong");
     }
 }

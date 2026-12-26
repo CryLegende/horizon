@@ -628,6 +628,8 @@ pub struct SharedSlots {
     /// The first of them in the block, and how many.
     pub at: u32,
     pub slots: u32,
+    /// In check mode, the bytes the renderer's copy of them has to hold.
+    pub expect: Option<Arc<[u8]>>,
 }
 
 impl SharedSlots {
