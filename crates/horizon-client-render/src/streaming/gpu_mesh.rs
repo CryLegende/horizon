@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     chunk::{MIN_Y, Section},
+    ghost_blocks::DrawnRegion,
     graphics::LeafCullingMode,
     mesher::{self, ModelData, Region, SectionMesh, gpu_tables},
 };
@@ -531,7 +532,7 @@ pub(super) fn mesh_later(
     shared: &Arc<Shared>,
     context: &Arc<WorkerContext>,
     at: (i32, i32, i32),
-    region: &Arc<Region>,
+    region: &Arc<DrawnRegion>,
     model_data: &Arc<ModelData>,
     seq: u64,
     settings: &MeshSettings,
@@ -540,12 +541,14 @@ pub(super) fn mesh_later(
     let Some(gpu) = shared.gpu_mesher().filter(|gpu| gpu.is_open()) else {
         return false;
     };
-    if settings.on_cpu || !gpu.knows(context, settings, region, model_data) {
+    if settings.on_cpu || !gpu.knows(context, settings, region.drawn(), model_data) {
         return false;
     }
     let (x, sy, z) = at;
     if settings.defer {
-        let section = region[1][1].as_deref().map(|c| &c.sections[sy as usize]);
+        let section = region.drawn()[1][1]
+            .as_deref()
+            .map(|c| &c.sections[sy as usize]);
         if section.is_some_and(|s| context.tables.may_defer(s)) {
             return false;
         }
@@ -574,7 +577,7 @@ pub(super) fn mesh_later(
                         &settings,
                         &mut None,
                         &mut Default::default(),
-                        &region,
+                        region.drawn(),
                         &model_data,
                         sy,
                         recycled,
@@ -589,7 +592,7 @@ pub(super) fn mesh_later(
             horizon_threads::jobs::pool().notify();
         })
     };
-    gpu.add(at, region, done)
+    gpu.add(at, region.drawn(), done)
 }
 
 #[cfg(test)]
