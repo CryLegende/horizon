@@ -5,6 +5,7 @@
 //! that failed, and everything while the shaders are being compiled or after an error.
 use horizon_gpu_compute::{Error, Frame, Gpu, Kit, Program};
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -71,8 +72,13 @@ struct Batch<W: Work> {
     /// Workers that still write to the frame.
     writers: Arc<AtomicUsize>,
 }
+pub(super) type Retry = Box<dyn FnOnce() + Send>;
 struct State<W: Work> {
     filling: Option<Batch<W>>,
+    /// Full batches that wait for the thread.
+    ready: VecDeque<Batch<W>>,
+    /// Jobs that found every frame in use: each is called when one is free again.
+    parked: Vec<Retry>,
     free: Vec<Arc<Frame>>,
     /// Whether the program has its memory, and whether a job wants it to.
     awake: bool,
@@ -95,6 +101,8 @@ impl<W: Work> Shared<W> {
             work,
             state: Mutex::new(State {
                 filling: None,
+                ready: VecDeque::new(),
+                parked: Vec::new(),
                 free: Vec::new(),
                 awake: false,
                 wanted: false,
@@ -145,15 +153,18 @@ impl<W: Work> Batches<W> {
                     log::warn!("Horizon: no {} on the GPU: {why}", W::NAME);
                 }
                 its.open.store(false, Relaxed);
-                let left = {
+                let (mut left, parked) = {
                     let mut state = its.lock();
                     state.closed = true;
-                    state.filling.take()
+                    let mut left = std::mem::take(&mut state.ready);
+                    left.extend(state.filling.take());
+                    (left, std::mem::take(&mut state.parked))
                 };
                 its.changed.notify_all();
-                for done in left.into_iter().flat_map(|batch| batch.done) {
+                for done in left.drain(..).flat_map(|batch| batch.done) {
                     done(None);
                 }
+                parked.into_iter().for_each(|retry| retry());
             })?;
         Ok(Self {
             shared,
@@ -178,47 +189,51 @@ impl<W: Work> Batches<W> {
     }
     /// Adds a job to the batch being filled. `place` finds it a place there, or says None if there is no
     /// room; what it returns then writes the job to the frame, beside other workers. False if the CPU
-    /// must do the job; otherwise `done`'s function is called once.
+    /// must do the job; otherwise `done`'s function is called once, or, when every frame is in use,
+    /// `retry` is once one is free, to add it again.
     pub fn add<F: FnOnce()>(
         &self,
-        place: impl FnOnce(&mut W::Filling, &Arc<Frame>) -> Option<F>,
+        mut place: impl FnMut(&mut W::Filling, &Arc<Frame>) -> Option<F>,
         done: impl FnOnce() -> Done<W>,
-    ) -> bool {
-        let added = self.try_add(place, done);
-        if !added {
-            self.shared.counts.refused.fetch_add(1, Relaxed);
-        }
-        added
-    }
-    fn try_add<F: FnOnce()>(
-        &self,
-        place: impl FnOnce(&mut W::Filling, &Arc<Frame>) -> Option<F>,
-        done: impl FnOnce() -> Done<W>,
+        retry: impl FnOnce() -> Retry,
     ) -> bool {
         let shared = &*self.shared;
         let mut state = shared.lock();
         if state.closed {
             return false;
         }
-        if state.filling.is_none() {
-            let Some(frame) = state.free.pop() else {
+        let batch = state.filling.as_mut();
+        let mut write = batch.and_then(|b| place(&mut b.filling, &b.frame));
+        if write.is_none() {
+            // A new batch; the full one waits for the thread.
+            if let Some(frame) = state.free.pop() {
+                let full = state.filling.replace(Batch {
+                    frame,
+                    filling: W::Filling::default(),
+                    done: Vec::new(),
+                    writers: Arc::default(),
+                });
+                match full {
+                    Some(full) if !full.done.is_empty() => state.ready.push_back(full),
+                    Some(empty) => state.free.push(empty.frame),
+                    None => {}
+                }
+                let batch = state.filling.as_mut().expect("just made");
+                write = place(&mut batch.filling, &batch.frame);
+            } else {
                 if !state.awake && !state.wanted {
                     state.wanted = true;
                     shared.changed.notify_all();
                 }
-                return false;
-            };
-            state.filling = Some(Batch {
-                frame,
-                filling: W::Filling::default(),
-                done: Vec::new(),
-                writers: Arc::default(),
-            });
+                state.parked.push(retry());
+                return true;
+            }
         }
-        let batch = state.filling.as_mut().expect("just made");
-        let Some(write) = place(&mut batch.filling, &batch.frame) else {
+        let Some(write) = write else {
+            shared.counts.refused.fetch_add(1, Relaxed);
             return false;
         };
+        let batch = state.filling.as_mut().expect("placed in it");
         batch.done.push(done());
         batch.writers.fetch_add(1, Relaxed);
         let first = batch.done.len() == 1;
@@ -314,7 +329,8 @@ impl<W: Work> Shared<W> {
             if state.closed {
                 return Ok(None);
             }
-            if state.filling.as_ref().is_some_and(|b| !b.done.is_empty()) {
+            if !state.ready.is_empty() || state.filling.as_ref().is_some_and(|b| !b.done.is_empty())
+            {
                 break;
             }
             if state.wanted && !state.awake {
@@ -323,6 +339,10 @@ impl<W: Work> Shared<W> {
                 state = self.lock();
                 state.free = frames;
                 (state.awake, state.wanted) = (true, false);
+                let parked = std::mem::take(&mut state.parked);
+                drop(state);
+                parked.into_iter().for_each(|retry| retry());
+                state = self.lock();
                 continue;
             }
             let waited = self.changed.wait_timeout(state, IDLE);
@@ -336,7 +356,8 @@ impl<W: Work> Shared<W> {
                 kit.sleep();
             }
         }
-        let batch = state.filling.take().expect("a batch");
+        let batch = state.ready.pop_front().or_else(|| state.filling.take());
+        let batch = batch.expect("a batch");
         let writing = |_: &mut State<W>| batch.writers.load(Relaxed) != 0;
         drop(self.changed.wait_while(state, writing));
         Ok(Some(batch))
@@ -382,8 +403,13 @@ struct Lent<W: Work> {
 }
 impl<W: Work> Drop for Lent<W> {
     fn drop(&mut self) {
-        self.shared.lock().free.push(self.frame.clone());
+        let parked = {
+            let mut state = self.shared.lock();
+            state.free.push(self.frame.clone());
+            std::mem::take(&mut state.parked)
+        };
         self.shared.changed.notify_all();
+        parked.into_iter().for_each(|retry| retry());
     }
 }
 struct Results<W: Work> {

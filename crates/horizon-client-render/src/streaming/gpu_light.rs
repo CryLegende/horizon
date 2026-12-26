@@ -4,7 +4,7 @@
 //! another height.
 use super::{
     Done as Finished, Job, Queued, Shared,
-    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Work},
+    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
     chunk::{Chunk, FullLight, Light, NibbleRows},
@@ -340,6 +340,7 @@ impl GpuLight {
         (x, z): (i32, i32),
         region: &Region,
         done: impl FnOnce() -> Done<Lighting>,
+        retry: impl FnOnce() -> Retry,
     ) -> bool {
         let known = |c: &Option<Arc<Chunk>>| {
             c.as_ref()
@@ -384,7 +385,7 @@ impl GpuLight {
                 }
             })
         };
-        self.0.add(place, done)
+        self.0.add(place, done, retry)
     }
 }
 
@@ -437,5 +438,16 @@ pub(super) fn light_later(
             horizon_threads::jobs::pool().notify();
         })
     };
-    gpu.add((x, z), region, done)
+    // Every frame in use: the job goes back in the queue once one is free.
+    let retry = || -> Retry {
+        let (again, back) = (*again, Arc::downgrade(shared));
+        let region = region.clone();
+        Box::new(move || {
+            let Some(shared) = back.upgrade() else { return };
+            let job = Job::Light(x, z, Box::new(region), seq, true);
+            shared.queue.lock().unwrap().push(again(job).first());
+            horizon_threads::jobs::pool().notify();
+        })
+    };
+    gpu.add((x, z), region, done, retry)
 }

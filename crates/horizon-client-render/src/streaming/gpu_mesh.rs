@@ -4,7 +4,7 @@
 //! blocks look, and chunks of another height.
 use super::{
     Done as Finished, Job, MeshSettings, Queued, Shared, WorkerContext,
-    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Work},
+    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
     chunk::{MIN_Y, Section},
@@ -302,6 +302,7 @@ impl GpuMesher {
         (x, sy, z): (i32, i32, i32),
         region: &Region,
         done: impl FnOnce() -> Done<Meshing>,
+        retry: impl FnOnce() -> Retry,
     ) -> bool {
         // The sections around it, by their place next to it.
         let mut around: [Option<&Arc<Section>>; 27] = [None; 27];
@@ -368,7 +369,7 @@ impl GpuMesher {
                 }
             })
         };
-        self.batches.add(place, done)
+        self.batches.add(place, done, retry)
     }
 }
 
@@ -592,7 +593,18 @@ pub(super) fn mesh_later(
             horizon_threads::jobs::pool().notify();
         })
     };
-    gpu.add(at, region.drawn(), done)
+    // Every frame in use: the job goes back in the queue once one is free.
+    let retry = || -> Retry {
+        let (again, back) = (*again, Arc::downgrade(shared));
+        let (region, model_data, settings) = (region.clone(), model_data.clone(), settings.clone());
+        Box::new(move || {
+            let Some(shared) = back.upgrade() else { return };
+            let job = Job::Mesh(x, sy, z, region, model_data, seq, settings);
+            shared.queue.lock().unwrap().push(again(job).first());
+            horizon_threads::jobs::pool().notify();
+        })
+    };
+    gpu.add(at, region.drawn(), done, retry)
 }
 
 #[cfg(test)]
