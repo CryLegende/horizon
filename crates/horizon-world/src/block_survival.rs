@@ -1,14 +1,17 @@
 //! Initial block-survival rules over version-bound definitions and world queries.
 //! Unsupported definitions remain explicit; survival is not inferred from shape.
 use crate::{
-    block_collision::{BlockCollisionRegistry, CollisionQueryError, DynamicCollisionWorld},
+    block_collision::{
+        BlockCollisionRegistry, CollisionQueryError, DynamicCollisionWorld, ShulkerCollisionState,
+    },
     block_properties::{BlockPropertiesRegistry, BlockProperty, BoundBlockProperty},
     block_support::{BlockSupportRegistry, SupportQueryError, SupportType},
     compression::invalid,
-    fluid::{FluidKind, FluidState},
+    dynamic_support::DynamicSupportWorld,
+    fluid::{FluidKind, FluidState, FluidStateTable},
     registry::{BlockRegistry, BlockStateId},
 };
-use horizon_core::geometry::Direction;
+use horizon_core::geometry::{Direction, VoxelShape};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -1325,6 +1328,407 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 .supports_bamboo
                 .contains(&self.read(world, relative(position, Direction::Down))?)),
         }
+    }
+}
+/// Whether a state survives, as tests of the states around it: what the GPU
+/// decorator asks instead of [`BlockSurvivalRegistry::can_survive`].
+#[derive(Clone, Debug)]
+pub enum Condition {
+    /// The state at this offset is one of these.
+    At([i32; 3], Arc<BTreeSet<BlockStateId>>),
+    /// Every one holds; none of them is `true`.
+    All(Vec<Condition>),
+    /// One holds; none of them is `false`.
+    Any(Vec<Condition>),
+}
+/// Generation holds no block entities, so dynamic shapes are absent.
+struct NoEntities;
+impl DynamicSupportWorld for NoEntities {
+    type Error = std::convert::Infallible;
+    fn shulker_is_closed(&mut self, _: [i32; 3]) -> Result<Option<bool>, Self::Error> {
+        Ok(None)
+    }
+    fn moving_piston_shape(&mut self, _: [i32; 3]) -> Result<Option<VoxelShape>, Self::Error> {
+        Ok(None)
+    }
+}
+impl DynamicCollisionWorld for NoEntities {
+    fn shulker_collision_state(
+        &mut self,
+        _: [i32; 3],
+    ) -> Result<Option<ShulkerCollisionState>, Self::Error> {
+        Ok(None)
+    }
+}
+type States = Arc<BTreeSet<BlockStateId>>;
+/// Makes [`Condition`]s, keeping the sets that take a scan of every state.
+pub struct Conditions<'a, 'r> {
+    survival: &'a BlockSurvivalRegistry<'r>,
+    fluids: FluidStateTable,
+    sturdy: BTreeMap<(u8, u8), States>,
+    attach: BTreeMap<u8, States>,
+}
+impl<'a, 'r> Conditions<'a, 'r> {
+    pub fn new(survival: &'a BlockSurvivalRegistry<'r>) -> io::Result<Self> {
+        Ok(Self {
+            survival,
+            fluids: FluidStateTable::new(survival.registry)?,
+            sturdy: BTreeMap::new(),
+            attach: BTreeMap::new(),
+        })
+    }
+    fn fluid_of(&self, state: BlockStateId) -> FluidState {
+        self.fluids.get(state).unwrap_or(FluidState::EMPTY)
+    }
+    /// The states whose fluid is in the water tag.
+    pub fn water(&self) -> Arc<BTreeSet<BlockStateId>> {
+        self.fluid(0, false)
+    }
+    fn states(&self, mut keep: impl FnMut(BlockStateId) -> bool) -> States {
+        let states = 0..self.survival.registry.len() as u32;
+        Arc::new(states.map(BlockStateId).filter(|&s| keep(s)).collect())
+    }
+    /// The states whose face is sturdy.
+    pub fn sturdy(&mut self, face: Direction, kind: SupportType) -> States {
+        let key = (face as u8, kind as u8);
+        if let Some(states) = self.sturdy.get(&key) {
+            return states.clone();
+        }
+        let support = &self.survival.support;
+        let states = self.states(|s| {
+            support
+                .is_face_sturdy(&mut NoEntities, s, [0; 3], face, kind)
+                .unwrap_or(false)
+        });
+        self.sturdy.insert(key, states.clone());
+        states
+    }
+    /// The states a face attached in `direction` holds on to.
+    fn attach(&mut self, direction: Direction) -> States {
+        if let Some(states) = self.attach.get(&(direction as u8)) {
+            return states.clone();
+        }
+        let survival = self.survival;
+        let face = direction.opposite();
+        let sturdy = self.sturdy(face, SupportType::Full);
+        let states = self.states(|s| {
+            sturdy.contains(&s)
+                || survival
+                    .collision
+                    .collision_shape(&mut NoEntities, s, [0; 3])
+                    .is_ok_and(|shape| {
+                        SupportType::Full
+                            .is_supporting(&shape, face)
+                            .unwrap_or(false)
+                    })
+        });
+        self.attach.insert(direction as u8, states.clone());
+        states
+    }
+    fn fluid(&self, tag: usize, source: bool) -> States {
+        self.states(|s| {
+            let fluid = self.fluid_of(s);
+            (!source || fluid.is_source()) && self.survival.fluid_matches(tag, fluid)
+        })
+    }
+    fn support(
+        &mut self,
+        face: Direction,
+        kind: SupportType,
+        center_restriction: bool,
+    ) -> Condition {
+        let mut states = self.sturdy(face, kind);
+        if center_restriction && face == Direction::Down {
+            let unstable = &self.survival.unstable_bottom_center;
+            states = Arc::new(states.difference(unstable).copied().collect());
+        }
+        Condition::At(face.opposite().normal(), states)
+    }
+    /// `None` for a state without a rule here, which leaves it to the CPU. Mods'
+    /// survival hooks are not asked.
+    pub fn survival(&mut self, state: BlockStateId) -> Option<Condition> {
+        use Condition::{All, Any, At};
+        let survival = self.survival;
+        let registry = survival.registry;
+        let rule = (*survival.rules.get(state.0 as usize)?)?;
+        let property = |s: BlockStateId, key: &str, value: &str| {
+            registry
+                .state(s)
+                .unwrap()
+                .properties
+                .get(key)
+                .map(String::as_str)
+                == Some(value)
+        };
+        let same = |conditions: &Self| conditions.states(|s| survival.same_block(s, state));
+        let set = |states: &BTreeSet<BlockStateId>| Arc::new(states.clone());
+        let named = |conditions: &Self, names: &[&str]| {
+            conditions.states(|s| names.contains(&registry.state(s).unwrap().name.as_str()))
+        };
+        let below = Direction::Down.normal();
+        let above = Direction::Up.normal();
+        let here = [0; 3];
+        let horizontal = [
+            Direction::North,
+            Direction::East,
+            Direction::South,
+            Direction::West,
+        ];
+        let lower_half = |conditions: &Self| {
+            conditions.states(|s| survival.same_block(s, state) && property(s, "half", "lower"))
+        };
+        let not_air = |conditions: &Self| conditions.states(|s| !survival.is_air(s));
+        Some(match rule {
+            Rule::Always => All(Vec::new()),
+            Rule::Cactus => {
+                let mut all = Vec::new();
+                for direction in horizontal {
+                    let clear = self.states(|s| {
+                        !survival.solid.contains(s) && !survival.fluid_matches(4, self.fluid_of(s))
+                    });
+                    all.push(At(direction.normal(), clear));
+                }
+                let ground = self.states(|s| {
+                    survival.same_block(s, state) || survival.cactus_support.contains(&s)
+                });
+                all.push(At(below, ground));
+                all.push(At(above, self.states(|s| !survival.liquid.contains(s))));
+                All(all)
+            }
+            Rule::Path => At(
+                above,
+                self.states(|s| !survival.solid.contains(s) || survival.fence_gates.contains(&s)),
+            ),
+            Rule::Mushroom => self.support(Direction::Up, SupportType::Center, true),
+            Rule::Multiface(faces) => {
+                let mut all = Vec::new();
+                for direction in Direction::ALL {
+                    if faces & (1 << direction as u8) != 0 {
+                        all.push(At(direction.normal(), self.attach(direction)));
+                    }
+                }
+                if all.is_empty() { Any(all) } else { All(all) }
+            }
+            Rule::HangingMoss => Any(vec![
+                At(above, self.attach(Direction::Up)),
+                At(above, same(self)),
+            ]),
+            Rule::Vine(faces) => {
+                let mut any = Vec::new();
+                if faces & (1 << Direction::Up as u8) != 0 {
+                    any.push(At(above, self.attach(Direction::Down)));
+                }
+                for direction in horizontal {
+                    if faces & (1 << direction as u8) != 0 {
+                        any.push(At(direction.normal(), self.attach(direction)));
+                        let held = self.states(|s| {
+                            survival.same_block(s, state) && survival.face_property(s, direction)
+                        });
+                        any.push(At(above, held));
+                    }
+                }
+                Any(any)
+            }
+            Rule::SnowLayer => {
+                // `is_supporting` of the collision shape alone, without the support shape.
+                let collision = self.states(|s| {
+                    survival
+                        .collision
+                        .collision_shape(&mut NoEntities, s, [0; 3])
+                        .is_ok_and(|shape| {
+                            SupportType::Full
+                                .is_supporting(&shape, Direction::Up)
+                                .unwrap_or(false)
+                        })
+                        || survival.same_block(s, state) && property(s, "layers", "8")
+                });
+                At(
+                    below,
+                    self.states(|s| {
+                        !survival.no_snow.contains(&s)
+                            && (survival.snow_override.contains(&s) || collision.contains(&s))
+                    }),
+                )
+            }
+            Rule::SeaPickle => {
+                let sturdy = self.sturdy(Direction::Up, SupportType::Full);
+                let ground = self.states(|s| {
+                    sturdy.contains(&s)
+                        || survival
+                            .collision
+                            .collision_shape(&mut NoEntities, s, [0; 3])
+                            .is_ok_and(|shape| {
+                                shape.face_shape(Direction::Up).is_ok_and(|f| !f.is_empty())
+                            })
+                });
+                At(below, ground)
+            }
+            Rule::GrowingPlant {
+                head,
+                body,
+                direction,
+                kelp,
+            } => {
+                let sturdy = self.sturdy(direction, SupportType::Full);
+                let held = self.states(|s| {
+                    !(kelp && survival.no_kelp.contains(&s))
+                        && (survival.same_block(s, head)
+                            || survival.same_block(s, body)
+                            || sturdy.contains(&s))
+                });
+                At(direction.opposite().normal(), held)
+            }
+            Rule::MangrovePropagule(true) => At(above, set(&survival.hanging_mangrove)),
+            Rule::MangrovePropagule(false) => At(below, set(&survival.mangrove)),
+            Rule::Speleothem(direction) => {
+                let sturdy = self.sturdy(direction, SupportType::Full);
+                let tip = &registry.state(state)?.properties["vertical_direction"];
+                let held = self.states(|s| {
+                    sturdy.contains(&s)
+                        || survival.same_block(s, state) && property(s, "vertical_direction", tip)
+                });
+                At(direction.opposite().normal(), held)
+            }
+            Rule::PitcherCrop(true) => At(below, lower_half(self)),
+            // Generation reports no light.
+            Rule::PitcherCrop(false) | Rule::Crop => Any(Vec::new()),
+            Rule::SugarCane => {
+                let mut near = Vec::new();
+                for direction in horizontal {
+                    let at = relative(below, direction);
+                    near.push(At(at, self.fluid(3, false)));
+                    near.push(At(at, set(&survival.sugar_cane_adjacent)));
+                }
+                Any(vec![
+                    At(below, same(self)),
+                    All(vec![At(below, set(&survival.sugar_cane)), Any(near)]),
+                ])
+            }
+            Rule::LilyPad => {
+                let water = self.fluid(1, true);
+                let lily = &survival.lily_pad;
+                let ground = self.states(|s| water.contains(&s) || lily.contains(&s));
+                let dry = self.states(|s| self.fluid_of(s).kind() == FluidKind::Empty);
+                All(vec![At(below, ground), At(here, dry)])
+            }
+            Rule::Frogspawn => {
+                let water = self.fluid(2, true);
+                let ground = self.states(|s| water.contains(&s) || survival.frogspawn.contains(&s));
+                let dry = self.states(|s| self.fluid_of(s).kind() == FluidKind::Empty);
+                All(vec![At(below, ground), At(here, dry)])
+            }
+            Rule::SporeBlossom => {
+                let dry = self.states(|s| !survival.fluid_matches(0, self.fluid_of(s)));
+                All(vec![
+                    self.support(Direction::Down, SupportType::Center, true),
+                    At(here, dry),
+                ])
+            }
+            Rule::SmallDripleaf(true) => At(below, lower_half(self)),
+            Rule::SmallDripleaf(false) => {
+                let water = self.states(|s| self.fluid_of(s).kind() == FluidKind::Water);
+                Any(vec![
+                    At(below, set(&survival.small_dripleaf)),
+                    All(vec![At(here, water), At(below, set(&survival.vegetation))]),
+                ])
+            }
+            Rule::TallSeagrass(true) => At(below, lower_half(self)),
+            Rule::TallSeagrass(false) => {
+                let water = self.states(|s| {
+                    let fluid = self.fluid_of(s);
+                    survival.fluid_matches(0, fluid) && fluid.is_full()
+                });
+                let sturdy = self.sturdy(Direction::Up, SupportType::Full);
+                let ground = Arc::new(sturdy.difference(&survival.no_seagrass).copied().collect());
+                All(vec![At(below, ground), At(here, water)])
+            }
+            Rule::Seagrass => {
+                let sturdy = self.sturdy(Direction::Up, SupportType::Full);
+                At(
+                    below,
+                    Arc::new(sturdy.difference(&survival.no_seagrass).copied().collect()),
+                )
+            }
+            Rule::BigDripleaf => {
+                let mut ground = (*named(
+                    self,
+                    &["minecraft:big_dripleaf", "minecraft:big_dripleaf_stem"],
+                ))
+                .clone();
+                ground.extend(&survival.dripleaf);
+                At(below, Arc::new(ground))
+            }
+            Rule::BigDripleafStem => {
+                let mut ground = (*named(self, &["minecraft:big_dripleaf_stem"])).clone();
+                ground.extend(&survival.dripleaf);
+                All(vec![
+                    At(below, Arc::new(ground)),
+                    At(
+                        above,
+                        named(
+                            self,
+                            &["minecraft:big_dripleaf", "minecraft:big_dripleaf_stem"],
+                        ),
+                    ),
+                ])
+            }
+            Rule::Farmland => At(
+                above,
+                self.states(|s| {
+                    !survival.solid.contains(s) || survival.maintains_farmland.contains(&s)
+                }),
+            ),
+            Rule::Cocoa(direction) => At(direction.normal(), set(&survival.cocoa)),
+            Rule::DoublePlant(false) => At(below, set(&survival.vegetation)),
+            Rule::DoublePlant(true) => At(below, lower_half(self)),
+            Rule::Door(false) => self.support(Direction::Up, SupportType::Full, false),
+            Rule::Door(true) => At(below, same(self)),
+            Rule::TagBelow(index) => At(below, set(&survival.bound_tags[index])),
+            Rule::CactusFlower => {
+                let sturdy = self.sturdy(Direction::Up, SupportType::Center);
+                let ground =
+                    self.states(|s| survival.cactus_flower.contains(&s) || sturdy.contains(&s));
+                At(below, ground)
+            }
+            Rule::BubbleColumn => {
+                let ground = self.states(|s| {
+                    survival.same_block(s, state)
+                        || survival.bubble_up.contains(&s)
+                        || survival.bubble_down.contains(&s)
+                });
+                At(below, ground)
+            }
+            Rule::RedstoneWire => {
+                let sturdy = self.sturdy(Direction::Up, SupportType::Full);
+                let hopper = named(self, &["minecraft:hopper"]);
+                At(below, Arc::new(sturdy.union(&hopper).copied().collect()))
+            }
+            Rule::Solid(direction) => At(
+                direction.normal(),
+                self.states(|s| survival.solid.contains(s)),
+            ),
+            Rule::NonAirBelow | Rule::MossCarpet(true) => At(below, not_air(self)),
+            Rule::MossCarpet(false) => At(
+                below,
+                self.states(|s| survival.same_block(s, state) && property(s, "bottom", "true")),
+            ),
+            Rule::Support {
+                face,
+                kind,
+                center_restriction,
+            } => self.support(face, kind, center_restriction),
+            Rule::RigidOrCenterBelow => Any(vec![
+                self.support(Direction::Up, SupportType::Rigid, false),
+                self.support(Direction::Up, SupportType::Center, true),
+            ]),
+            Rule::SupportsBamboo => At(below, set(&survival.supports_bamboo)),
+            // Not asked in generation.
+            Rule::Fire
+            | Rule::Scaffolding
+            | Rule::PistonHead { .. }
+            | Rule::ChorusPlant
+            | Rule::ChorusFlower => return None,
+        })
     }
 }
 fn relative(position: [i32; 3], direction: Direction) -> [i32; 3] {

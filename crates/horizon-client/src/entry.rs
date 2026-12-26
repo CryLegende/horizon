@@ -221,6 +221,12 @@ pub fn start<G>(
     {
         log::warn!("Native data-load hooks already installed; keeping the first callbacks");
     }
+    horizon_world::native_worldgen_hooks::install_survival_hooked(|| {
+        use mod_api::HookId::{CanSurviveV2, CanSustainPlantV2, MayPlaceOnV2};
+        [CanSurviveV2, MayPlaceOnV2, CanSustainPlantV2]
+            .into_iter()
+            .any(mod_api::__private::has_part_hook)
+    });
     if horizon_world::native_worldgen_hooks::install(
         horizon_world::native_worldgen_hooks::NativeWorldgenHooks {
             alter_ground: crate::game::api_values::alter_ground,

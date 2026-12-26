@@ -26,6 +26,8 @@ pub enum Step {
         groups: Groups,
     },
     Copy(&'static str, &'static str),
+    /// Notes the GPU's clock: [`Kit::times`](crate::Kit::times) has the time between two of these.
+    Time,
     /// After everything else, a copy of `unit` bytes for each that word `word` of the output `counts` counts.
     CopyCounted {
         from: &'static str,

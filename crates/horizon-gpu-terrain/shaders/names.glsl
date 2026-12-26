@@ -50,8 +50,6 @@ layout(constant_id = 15) const float VEIN_CHANCE_1 = 0.0;
 #define K_ICEBERG_PILLAR_ROOF 8u
 
 // Doubles as their two words: GLSL has no f64 literal that is sure to be the nearest.
-#define SKEW f64(0xd0b09954u, 0x3fd76cf5u)
-#define UNSKEW f64(0x74df99c8u, 0x3fcb0cb1u)
 #define F64_0_05 f64(0x9999999au, 0x3fa99999u)
 #define F64_0_09 f64(0x70a3d70au, 0x3fb70a3du)
 #define F64_1_2 f64(0x33333333u, 0x3ff33333u)

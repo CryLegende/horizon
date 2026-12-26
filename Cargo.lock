@@ -2898,7 +2898,6 @@ dependencies = [
  "horizon-gpu-compute",
  "horizon-world",
  "log",
- "serde_json",
 ]
 
 [[package]]

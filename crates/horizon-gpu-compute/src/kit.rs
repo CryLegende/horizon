@@ -55,6 +55,9 @@ pub struct Kit {
     /// Every step up to the counted copies; then those.
     commands: [vk::CommandBuffer; 2],
     fence: vk::Fence,
+    /// A timestamp for each [`Step::Time`], and the last run's.
+    clock: vk::QueryPool,
+    clocks: Vec<u64>,
     awake: Option<Awake>,
 }
 
@@ -84,6 +87,8 @@ impl Kit {
             pool: vk::CommandPool::null(),
             commands: [vk::CommandBuffer::null(); 2],
             fence: vk::Fence::null(),
+            clock: vk::QueryPool::null(),
+            clocks: Vec::new(),
             awake: None,
         };
         kit.make()?;
@@ -97,6 +102,15 @@ impl Kit {
         // only ask for what `Gpu::able` checked.
         unsafe {
             self.fence = device.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            let times = self.program.steps.iter();
+            let times = times.filter(|s| matches!(s, Step::Time)).count();
+            if times > 0 {
+                let info = vk::QueryPoolCreateInfo::default()
+                    .query_type(vk::QueryType::TIMESTAMP)
+                    .query_count(times as u32);
+                self.clock = device.create_query_pool(&info, None)?;
+                self.clocks = vec![0; times];
+            }
             self.pool = device.create_command_pool(
                 &vk::CommandPoolCreateInfo::default()
                     .queue_family_index(self.gpu.family)
@@ -316,6 +330,10 @@ impl Kit {
                     device.cmd_copy_buffer(at, from.handle, buffer(name)?.handle, &[region]);
                 }
             }
+            if !self.clocks.is_empty() {
+                device.cmd_reset_query_pool(at, self.clock, 0, self.clocks.len() as u32);
+            }
+            let mut time = 0;
             let sets = [self.set];
             device.cmd_bind_descriptor_sets(at, compute, self.layout, 0, &sets, &[]);
             for step in &self.program.steps {
@@ -331,6 +349,11 @@ impl Kit {
                         device.cmd_copy_buffer(at, from.handle, to.handle, &[region]);
                     }
                     Step::CopyCounted { .. } => {}
+                    Step::Time => {
+                        let stage = vk::PipelineStageFlags::BOTTOM_OF_PIPE;
+                        device.cmd_write_timestamp(at, stage, self.clock, time);
+                        time += 1;
+                    }
                     Step::Run {
                         shader,
                         push,
@@ -375,9 +398,27 @@ impl Kit {
         elsewhere: &mut Elsewhere<'_>,
     ) -> Result<Vec<u64>, Error> {
         let done = self.steps(frame, used, elsewhere);
+        if done.is_ok() && !self.clocks.is_empty() {
+            // SAFETY: the run that wrote them was waited for.
+            unsafe {
+                self.gpu.device.get_query_pool_results(
+                    self.clock,
+                    0,
+                    &mut self.clocks,
+                    vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
+                )?;
+            }
+        }
         // An error counts as a failed try.
         self.settled |= done.is_err();
         done
+    }
+    /// Milliseconds between each two of the last run's [`Step::Time`].
+    pub fn times(&self) -> Vec<f64> {
+        let period = f64::from(self.gpu.limits.timestamp_period) / 1e6;
+        (self.clocks.windows(2))
+            .map(|w| w[1].saturating_sub(w[0]) as f64 * period)
+            .collect()
     }
     fn steps(
         &self,
@@ -452,6 +493,7 @@ impl Drop for Kit {
             device.destroy_descriptor_pool(self.sets, None);
             device.destroy_command_pool(self.pool, None);
             device.destroy_fence(self.fence, None);
+            device.destroy_query_pool(self.clock, None);
         }
     }
 }
