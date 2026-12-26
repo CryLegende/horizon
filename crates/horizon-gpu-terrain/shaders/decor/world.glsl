@@ -18,7 +18,7 @@ const uint WORLD_SURFACE_WG = 0u, WORLD_SURFACE = 1u, OCEAN_FLOOR_WG = 2u, OCEAN
 const uint MARKS_SELF = 1u << 8, MARKS_ABOVE = 1u << 9;
 const uint EVENT_POSTPROCESS = 0u, EVENT_BLOCK_TICK = 1u, EVENT_FLUID_TICK = 2u;
 const uint FAILED_OUTSIDE = 1u, FAILED_FULL_LOG = 2u, FAILED_CHAIN = 4u, FAILED_UNSUPPORTED = 8u;
-const uint KIND_REPLAY = 0u, KIND_SPRING = 1u, KIND_SYNTHETIC = 2u, KINDS = 3u;
+const uint KIND_REPLAY = 0u, KIND_SPRING = 1u, KIND_SYNTHETIC = 2u, KIND_SIMPLE_BLOCK = 3u, KINDS = 4u;
 
 // One placed feature (or anything replayed) of one centre chunk. Items are in decoration order, and so
 // are their logs.
@@ -45,6 +45,7 @@ layout(scalar, binding = 0) readonly buffer Level {
     uint shaded, replayed;          // items of either sort
     uint fixed_mask, moving_mask;   // the two version tables' sizes less one (rounds)
     uint leaves;                    // the synthetic kind's block
+    uint info_table;                // where the biome information noise's permutations start in `data`
 } level;
 layout(scalar, binding = 1) buffer Atlas { uint16_t atlas[]; };       // CHUNK_CELLS a chunk, (y << 8 | z << 4 | x)
 layout(scalar, binding = 2) buffer Counts { uint counts[]; };         // blocks not air, per section
@@ -60,6 +61,7 @@ layout(scalar, binding = 11) buffer LogCounts { uint log_count[]; };
 layout(scalar, binding = 12) buffer Events { Event events_[]; };
 layout(scalar, binding = 13) buffer EventCounts { uint event_count[]; };
 layout(scalar, binding = 14) buffer Failed { uint failed; };
+layout(scalar, binding = 15) readonly buffer Data { uint data[]; };  // the tables of every kind (`decor.rs`)
 layout(push_constant) uniform Push { uint first, count, spare, other; } push;
 
 uint item;  // the one this invocation runs

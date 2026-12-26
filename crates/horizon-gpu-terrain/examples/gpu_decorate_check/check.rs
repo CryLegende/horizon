@@ -11,6 +11,7 @@ use horizon_world::{
         generator::ProtoChunk,
     },
 };
+use std::collections::BTreeMap;
 use std::{collections::HashSet, path::Path};
 
 const CHUNK_CELLS: u32 = 98_304;
@@ -27,6 +28,29 @@ pub struct Options {
     pub runs: usize,
 }
 
+/// Whether the item runs in a shader: `--kind` names a shader or part of a feature's name.
+pub fn chosen(tables: &Tables, item: &ItemRecord, kind: &str) -> bool {
+    matches!(item.kind, ItemKind::Feature(id)
+        if tables.runs(id) && (item.name.contains(kind) || tables.shader(id) == kind))
+}
+
+/// The features of the items that no shader runs, and why.
+fn report_left(tables: &Tables, items: &[ItemRecord]) {
+    let mut left = BTreeMap::new();
+    for item in items {
+        if let ItemKind::Feature(id) = item.kind
+            && !tables.runs(id)
+        {
+            left.entry((tables.why(id), item.name.as_str()))
+                .and_modify(|n| *n += 1)
+                .or_insert(1);
+        }
+    }
+    for ((why, name), n) in left {
+        println!("on the CPU: {name}, {n} items: {why}");
+    }
+}
+
 /// The batch of a square: its terrain, with the items of the kind for shaders and the rest replayed.
 fn batch(
     level: &Level,
@@ -41,10 +65,7 @@ fn batch(
     let mut batch = Batch::new(backend, tables, first, square.width(), &chunks).expect("an atlas");
     let shaded: Vec<bool> = items
         .iter()
-        .map(|item| {
-            matches!(item.kind, ItemKind::Feature(id) if tables.runs(id))
-                && item.name.contains(&options.kind)
-        })
+        .map(|item| chosen(tables, item, &options.kind))
         .collect();
     let mut work: Vec<Item<'_>> = Vec::new();
     let mut trees = 0;
@@ -99,6 +120,7 @@ fn open(
 ) -> (Decorator, Batch, Vec<bool>, Vec<ProtoChunk>) {
     let parts = level.generator.decor_parts().expect("a level for the GPU");
     let tables = Tables::new(&parts).expect("tables");
+    report_left(&tables, items);
     let (mut batch, shaded, chunks) = batch(level, square, &tables, items, options, backend);
     batch.probe = options.runs > 1;
     let decorator = Decorator::open(cache, tables, &batch).expect("a GPU");

@@ -1,7 +1,8 @@
 //! What a level's decoration is made of, for the GPU decorator (`horizon-gpu-terrain`).
-use super::super::feature_graph::PlacedFeatureDefinition;
+use super::super::{block_feature::BoundTags, feature_graph::PlacedFeatureDefinition};
 use super::gpu::{HEIGHT, MIN_Y};
 use super::*;
+use crate::block_survival::BlockSurvivalRegistry;
 
 pub struct DecorParts<'a> {
     pub seed: i64,
@@ -21,6 +22,11 @@ pub struct DecorParts<'a> {
     pub void_air: BlockStateId,
     pub states: usize,
     pub data: &'a GeneratorData,
+    /// The block tags predicates name.
+    pub tags: &'a BoundTags,
+    /// `None` when survival is not the tables' to answer: a mod hooks it, or
+    /// there are none.
+    pub survival: Option<&'a BlockSurvivalRegistry<'static>>,
 }
 impl DecorParts<'_> {
     /// Whether a block counts for each of [`HeightmapType::ALL`].
@@ -70,6 +76,14 @@ where
             void_air: block("minecraft:void_air")?,
             states: self.data.registry.len(),
             data: &self.data,
+            tags: decoration.gpu_tags(),
+            survival: self
+                .data
+                .feature_resources
+                .as_ref()
+                .and_then(|r| r.blocks.as_ref())
+                .map(|blocks| &blocks.survival)
+                .filter(|_| !crate::native_worldgen_hooks::survival_hooked()),
         })
     }
 }

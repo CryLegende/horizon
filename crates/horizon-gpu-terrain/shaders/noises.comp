@@ -26,7 +26,7 @@ void main() {
         float value = 0.0;
         for (uint i = 0u; i < count; i++) {
             Row row = rows[first_row + i];
-            value += row.amplitude * perlin(row.table, along_x[i * 16u + at.x], level[i], along_z[i * 16u + at.y]);
+            value += row.amplitude * perlin(row.table * 256u, along_x[i * 16u + at.x], level[i], along_z[i * 16u + at.y]);
         }
         column_noises[(chunk * 256u + id) * COLUMN_NOISES + k] = value;
         barrier();

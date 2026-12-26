@@ -148,6 +148,7 @@ pub struct Level {
     pub generator: OverworldGenerator,
     /// What the synthetic items put.
     pub leaves: horizon_world::registry::BlockStateId,
+    pub registry: &'static BlockRegistry,
 }
 impl Level {
     pub fn open(resources: &str, seed: i64) -> Self {
@@ -158,7 +159,11 @@ impl Level {
         let leaves = registry
             .default_state("minecraft:oak_leaves")
             .expect("leaves");
-        Self { generator, leaves }
+        Self {
+            generator,
+            leaves,
+            registry,
+        }
     }
     /// The region's terrain, in [`Square::chunks`]' order.
     pub fn terrain(&self, square: &Square) -> Vec<ProtoChunk> {

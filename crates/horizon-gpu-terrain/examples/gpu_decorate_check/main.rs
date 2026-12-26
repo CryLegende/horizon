@@ -6,6 +6,8 @@
 //!     gpu_decorate_check <prepared game files> <cache folder> <seed> <first chunk x,z> <chunks a side>
 //!         [--kind spring] [--backend serial|rounds|replay] [--plant] [--only] [--synthetic 18] [--runs 9]
 //!
+//! `--kind` takes a shader's name or part of a feature's. It first asks the survival table and the
+//! CPU's registry the same questions.
 //! `--backend replay` needs no GPU: it rebuilds the chunks from the record alone. `--plant` changes
 //! one block the record writes, which must be reported.
 //!
@@ -14,8 +16,9 @@
 //! the two GPU backends).
 mod check;
 mod decorate;
+mod survival;
 
-use horizon_gpu_terrain::decor::Backend;
+use horizon_gpu_terrain::decor::{Backend, Tables};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,10 +55,14 @@ fn main() {
         items.iter().map(|i| i.writes.len()).sum::<usize>(),
         start.elapsed()
     );
+    let parts = level.generator.decor_parts().expect("a level for the GPU");
+    let survival = parts.survival.expect("block survival");
+    let mismatched = survival::check(survival, level.registry);
     if plant {
+        let tables = Tables::new(&parts).expect("tables");
         let write = items
             .iter_mut()
-            .filter(|item| !item.name.starts_with("minecraft:spring"))
+            .filter(|item| check::chosen(&tables, item, &kind))
             .find_map(|item| item.writes.first_mut())
             .expect("a write to change");
         write.state = write.old;
@@ -87,5 +94,6 @@ fn main() {
         )
     };
     println!("{}: {wrong} differences", name);
+    let wrong = wrong + mismatched;
     std::process::exit(i32::from(wrong > 0));
 }

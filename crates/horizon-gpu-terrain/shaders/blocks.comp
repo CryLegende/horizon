@@ -63,7 +63,7 @@ float stack_near(const uint first_, const uint count) {
     float value = 0.0;
     for (uint k = first_; k < first_ + count; k++) {
         Row row = rows[near_row(k)];
-        value += row.amplitude * perlin(row.table, near_axes[k * span + near_at.x], near_axes[k * span + near_at.y], near_axes[k * span + near_at.z]);
+        value += row.amplitude * perlin(row.table * 256u, near_axes[k * span + near_at.x], near_axes[k * span + near_at.y], near_axes[k * span + near_at.z]);
     }
     return value;
 }

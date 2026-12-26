@@ -348,6 +348,9 @@ impl Decoration {
             &self.postprocess_above,
         )
     }
+    pub(super) fn gpu_tags(&self) -> &super::block_feature::BoundTags {
+        &self.bindings.tags
+    }
     fn named_feature(&self, name: &str) -> Option<Arc<PlacedFeatureDefinition>> {
         let mut named = self.named.lock().unwrap();
         named

@@ -1,6 +1,8 @@
 //! Decoration on the GPU (`shaders/decor`): the blocks stay in an atlas in video memory, and each
 //! item, one placed feature of one chunk, runs as a shader against it. Kinds without a shader are
 //! replayed from what the CPU did. Not in the game yet: `examples/gpu_decorate_check` runs it.
+mod tables;
+
 use crate::Error;
 use horizon_core::{position::ChunkPos, random::XoroshiroRandom};
 use horizon_gpu_compute::{Gpu, Groups, Kit, Memory, Program, Step};
@@ -8,16 +10,12 @@ use horizon_world::{
     heightmap::HeightmapType,
     registry::BlockStateId,
     worldgen::{
-        anchor::WorldGenerationContext,
-        feature_graph::{FeatureDefinition, PlacedFeatureDefinition},
-        generator::{OverworldGenerator, ProtoChunk, decor::DecorParts},
-        height_provider::HeightProvider,
-        placement::PlacementModifier,
+        generator::{OverworldGenerator, ProtoChunk},
         terrain::BlockWrite,
-        value_provider::IntProvider,
     },
 };
 use std::{collections::HashMap, path::Path, sync::atomic::Ordering::Relaxed};
+pub use tables::Tables;
 
 const CHUNK_CELLS: usize = 98_304;
 const SECTIONS: usize = 24;
@@ -25,7 +23,8 @@ const MIN_Y: i32 = -64;
 const KIND_REPLAY: u32 = 0;
 const KIND_SPRING: u32 = 1;
 const KIND_SYNTHETIC: u32 = 2;
-const KINDS: usize = 3;
+const KIND_SIMPLE_BLOCK: u32 = 3;
+const KINDS: usize = 4;
 const EVENT_WORDS: usize = 5;
 const ITEM_WORDS: usize = 14;
 const CENTRE_WORDS: usize = 8;
@@ -33,8 +32,12 @@ const CENTRE_WORDS: usize = 8;
 const DISPATCH: usize = 40_000;
 /// Rounds recorded: one with nothing to run dispatches next to nothing.
 const ROUNDS: usize = 32;
-/// Words of `rounds.glsl`'s `Args` before its history.
-const ARGS_WORDS: usize = 23;
+// `rounds.glsl`'s `Args`, in words: a dispatch a kind, all shader items', the tables', then the items to run a
+// kind and the history.
+const SHADED_ARGS: u32 = KINDS as u32 * 4;
+const CLEAR_ARGS: u32 = SHADED_ARGS + 4;
+const DIRTY: usize = KINDS * 4 + 8;
+const ARGS_WORDS: usize = DIRTY + KINDS;
 
 macro_rules! shaders {
     ($($name:literal),*) => {
@@ -42,9 +45,10 @@ macro_rules! shaders {
     };
 }
 const SERIAL: [(&str, &[u8]); 1] = shaders!["serial"];
-const ROUNDS_SHADERS: [(&str, &[u8]); 9] = shaders![
+const ROUNDS_SHADERS: [(&str, &[u8]); 10] = shaders![
     "rounds_args",
     "spring",
+    "simple_block",
     "synthetic",
     "rounds_clear",
     "rounds_build",
@@ -70,7 +74,7 @@ const BIND: [&str; 30] = [
     "events",
     "event_counts",
     "failed",
-    "modifiers",
+    "data",
     "features",
     "allowed",
     "springs",
@@ -96,182 +100,6 @@ pub enum Backend {
     Serial,
     /// All at once, again and again until none reads what another changed since.
     Rounds,
-}
-
-/// What the shaders know of a level.
-pub struct Tables {
-    facts: Vec<u32>,
-    sets: Vec<u32>,
-    set_words: u32,
-    modifiers: Vec<[u32; 5]>,
-    /// By identity: first modifier, modifiers, kind, configuration.
-    features: Vec<[u32; 4]>,
-    allowed: Vec<u32>,
-    biome_words: u32,
-    springs: Vec<[u32; 7]>,
-    /// The most often a feature's chain can run it.
-    attempts: Vec<u32>,
-    air: [u32; 3],
-    biome_seed: i64,
-    feature_seed: i64,
-    states: usize,
-}
-
-struct Builder<'a> {
-    parts: &'a DecorParts<'a>,
-    context: WorldGenerationContext,
-    tables: Tables,
-}
-impl Builder<'_> {
-    fn set(&mut self, states: impl Iterator<Item = BlockStateId>) -> u32 {
-        let words = self.tables.set_words as usize;
-        let mut set = vec![0; words];
-        for state in states {
-            set[state.0 as usize / 32] |= 1 << (state.0 % 32);
-        }
-        let id = self.tables.sets.len() / words;
-        self.tables.sets.extend(set);
-        id as u32
-    }
-    /// A modifier's words and how many copies it can send on; `None` without a shader.
-    fn modifier(&self, modifier: &PlacementModifier) -> Option<([u32; 5], u32)> {
-        let words = |kind: u32, a: i32, b: i32, c: i32, d: i32| {
-            [kind, a as u32, b as u32, c as u32, d as u32]
-        };
-        Some(match modifier {
-            PlacementModifier::Count(count) => {
-                let (min, max) = match count {
-                    IntProvider::Constant(value) => (*value, *value),
-                    IntProvider::Uniform { min, max } => (*min, *max),
-                    _ => return None,
-                };
-                (words(0, min, max, 0, 0), u32::try_from(max).ok()?)
-            }
-            PlacementModifier::Rarity(chance) => (words(1, *chance, 0, 0, 0), 1),
-            PlacementModifier::InSquare => (words(2, 0, 0, 0, 0), 1),
-            PlacementModifier::HeightRange(height) => {
-                let at = |anchor: &horizon_world::worldgen::anchor::VerticalAnchor| {
-                    anchor.resolve(self.context)
-                };
-                let (provider, min, max, extra) = match height {
-                    HeightProvider::Constant(value) => (0, at(value), at(value), 0),
-                    HeightProvider::Uniform { min, max } => (1, at(min), at(max), 0),
-                    HeightProvider::Trapezoid { min, max, plateau } => {
-                        (2, at(min), at(max), *plateau)
-                    }
-                    HeightProvider::BiasedToBottom { min, max, inner } => {
-                        (3, at(min), at(max), *inner)
-                    }
-                    HeightProvider::VeryBiasedToBottom { min, max, inner } => {
-                        (4, at(min), at(max), *inner)
-                    }
-                    HeightProvider::Weighted(_) => return None,
-                };
-                (words(3, provider, min, max, extra), 1)
-            }
-            PlacementModifier::Biome => (words(4, 0, 0, 0, 0), 1),
-            _ => return None,
-        })
-    }
-    /// A feature's row: its chain and configuration, or left for the CPU.
-    fn feature(&mut self, placed: &PlacedFeatureDefinition) -> Option<([u32; 4], u32)> {
-        let modifiers: Vec<_> = placed
-            .placement
-            .iter()
-            .map(|m| self.modifier(m))
-            .collect::<Option<_>>()?;
-        // `CHAIN` in placement.glsl.
-        if modifiers.len() > 8 {
-            return None;
-        }
-        let (kind, config) = match &*placed.feature {
-            FeatureDefinition::Spring(spring) => {
-                let rule = spring.rule();
-                let valid = self.set(rule.valid.iter().copied());
-                let air = self.set(rule.air.into_iter());
-                self.tables.springs.push([
-                    rule.state.0,
-                    rule.fluid.tick_type_id(),
-                    u32::from(rule.requires_below),
-                    rule.rocks as u32,
-                    rule.holes as u32,
-                    valid,
-                    air,
-                ]);
-                (KIND_SPRING, self.tables.springs.len() as u32 - 1)
-            }
-            _ => return None,
-        };
-        let first = self.tables.modifiers.len() as u32;
-        let attempts = modifiers.iter().map(|m| m.1).product();
-        self.tables.modifiers.extend(modifiers.iter().map(|m| m.0));
-        Some(([first, modifiers.len() as u32, kind, config], attempts))
-    }
-}
-impl Tables {
-    pub fn new(parts: &DecorParts<'_>) -> Result<Self, Error> {
-        if parts.states > usize::from(u16::MAX) {
-            return Err("more block states than the atlas holds".into());
-        }
-        let air = [parts.air, parts.cave_air, parts.void_air].map(|s| s.0);
-        let facts = (0..parts.states as u32)
-            .map(|id| {
-                let id = BlockStateId(id);
-                let maps = parts.heightmaps(id);
-                let mut bits = (0..maps.len()).fold(0, |bits, i| bits | u32::from(maps[i]) << i);
-                bits |= u32::from(parts.postprocess_self.contains(&id)) << 8;
-                bits |= u32::from(parts.postprocess_above.contains(&id)) << 9;
-                bits
-            })
-            .collect();
-        let biome_words = parts.features.len().div_ceil(32).max(1);
-        let mut allowed = vec![0; parts.biome_features.len() * biome_words];
-        for (biome, bits) in parts.biome_features.iter().enumerate() {
-            for (i, &word) in bits.iter().enumerate() {
-                for (half, value) in [word as u32, (word >> 32) as u32].into_iter().enumerate() {
-                    if value != 0 {
-                        allowed[biome * biome_words + i * 2 + half] = value;
-                    }
-                }
-            }
-        }
-        let mut builder = Builder {
-            parts,
-            context: WorldGenerationContext::new(MIN_Y, 384, 63),
-            tables: Self {
-                facts,
-                sets: Vec::new(),
-                set_words: (parts.states.div_ceil(32)) as u32,
-                modifiers: Vec::new(),
-                features: Vec::new(),
-                allowed,
-                biome_words: biome_words as u32,
-                springs: Vec::new(),
-                attempts: Vec::new(),
-                air,
-                biome_seed: parts.biome_seed,
-                feature_seed: parts.feature_seed,
-                states: parts.states,
-            },
-        };
-        for feature in &builder.parts.features {
-            let (row, attempts) = feature
-                .and_then(|f| builder.feature(f))
-                .unwrap_or(([0, 0, KIND_REPLAY, 0], 0));
-            builder.tables.features.push(row);
-            builder.tables.attempts.push(attempts);
-        }
-        Ok(builder.tables)
-    }
-    /// Whether a shader runs the feature.
-    pub fn runs(&self, identity: u32) -> bool {
-        self.features
-            .get(identity as usize)
-            .is_some_and(|f| f[2] != KIND_REPLAY)
-    }
-    pub fn states(&self) -> usize {
-        self.states
-    }
 }
 
 /// An item of the batch, in decoration order.
@@ -434,9 +262,16 @@ impl Batch {
                     if !tables.runs(identity) {
                         return Err("a feature without a shader".into());
                     }
-                    let room = tables.attempts[identity as usize];
-                    let kind = tables.features[identity as usize][2];
-                    (kind, identity, room, room, room * 8 + 16, 0)
+                    let most = tables.bounds[identity as usize];
+                    let room = |n: u64, cap: u64| n.min(cap) as u32;
+                    (
+                        tables.kinds[identity as usize],
+                        identity,
+                        room(most.writes, 1024),
+                        room(most.events, 2048),
+                        room(most.reads.saturating_add(16), 4096),
+                        0,
+                    )
                 }
                 Work::Synthetic(leaves) => {
                     self.leaves = leaves.0;
@@ -491,7 +326,8 @@ impl Batch {
             let weight = match kind {
                 KIND_REPLAY => entries as usize,
                 KIND_SYNTHETIC => 2000,
-                _ => 200,
+                KIND_SPRING => 200,
+                _ => (log_room as usize * 4).max(200),
             };
             match self.dispatches.last_mut() {
                 Some(last) if self.weight + weight <= DISPATCH => {
@@ -567,12 +403,12 @@ impl Decorator {
             fixed - 1,
             moving - 1,
             batch.leaves,
+            tables.info_table,
         ])
         .collect();
         let full = vec![0; chunks as usize / 32 + 1];
         let bytes = |n: u32| (u64::from(n) * 4).max(16);
         let events = bytes(batch.events_room * EVENT_WORDS as u32);
-        let flat = |v: &[[u32; 5]]| v.iter().flatten().copied().collect::<Vec<_>>();
         let mut buffers = vec![
             ("level", Memory::Table(words(&level))),
             ("full", Memory::Table(words(&full))),
@@ -580,7 +416,7 @@ impl Decorator {
             ("sets", Memory::Table(words(&tables.sets))),
             ("biomes", Memory::Table(words(&batch.biomes))),
             ("items", Memory::Table(words(&batch.items))),
-            ("modifiers", Memory::Table(words(&flat(&tables.modifiers)))),
+            ("data", Memory::Table(words(&tables.data))),
             ("features", Memory::Table(words(&tables.features.concat()))),
             ("allowed", Memory::Table(words(&tables.allowed))),
             ("springs", Memory::Table(words(&tables.springs.concat()))),
@@ -647,17 +483,24 @@ impl Decorator {
                 steps.extend([
                     run("rounds_args", round, 0, direct(1)),
                     run("spring", 0, 0, indirect(4 * KIND_SPRING)),
+                    run("simple_block", 0, 0, indirect(4 * KIND_SIMPLE_BLOCK)),
                     run("synthetic", 0, 0, indirect(4 * KIND_SYNTHETIC)),
-                    run("rounds_clear", 1, 0, indirect(16)),
+                    run("rounds_clear", 1, 0, indirect(CLEAR_ARGS)),
                     run("rounds_diff", KIND_SPRING, 0, indirect(4 * KIND_SPRING)),
+                    run(
+                        "rounds_diff",
+                        KIND_SIMPLE_BLOCK,
+                        0,
+                        indirect(4 * KIND_SIMPLE_BLOCK),
+                    ),
                     run(
                         "rounds_diff",
                         KIND_SYNTHETIC,
                         0,
                         indirect(4 * KIND_SYNTHETIC),
                     ),
-                    run("rounds_build", 1, 0, indirect(12)),
-                    run("rounds_mark", 0, 0, indirect(12)),
+                    run("rounds_build", 1, 0, indirect(SHADED_ARGS)),
+                    run("rounds_mark", 0, 0, indirect(SHADED_ARGS)),
                     Step::Time,
                 ]);
             }
@@ -736,7 +579,7 @@ impl Decorator {
         let mut at = batch.items() * KINDS;
         for (kind, items) in batch.shaded.iter().enumerate() {
             lists[kind * batch.items()..][..items.len()].copy_from_slice(items);
-            args[20 + kind] = items.len() as u32;
+            args[DIRTY + kind] = items.len() as u32;
             lists[at..at + items.len()].copy_from_slice(items);
             at += items.len();
         }

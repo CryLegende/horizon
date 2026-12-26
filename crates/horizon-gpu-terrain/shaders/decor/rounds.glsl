@@ -10,10 +10,10 @@ layout(scalar, binding = 20) buffer ReadCounts { uint read_count[]; };
 layout(scalar, binding = 21) buffer Halves { uint half_[]; };            // which side of its log is current
 layout(scalar, binding = 22) buffer Lists { uint lists[]; };             // items to run, by kind; then all shader items, then replayed
 layout(scalar, binding = 23) buffer Args {
-    uvec4 run[3];      // indirect sizes, a kind; w: items
+    uvec4 run[KINDS];  // indirect sizes, a kind; w: items
     uvec4 shaded_args; // all shader items
     uvec4 clear_args;  // the moving tables
-    uint dirty[3];     // items the next round runs
+    uint dirty[KINDS]; // items the next round runs
     uint history[];    // items run, per round
 } args;
 layout(scalar, binding = 24) buffer Keys { uint keys[]; };    // the fixed table (replayed items), then the moving one

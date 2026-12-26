@@ -6,14 +6,23 @@ layout(local_size_x = 1) in;
 #include "world.glsl"
 #include "placement.glsl"
 #include "spring.glsl"
+#include "simple_block.glsl"
 #include "synthetic.glsl"
+
+bool place_leaf(inout Random r, uint kind, uint config, ivec3 p) {
+    if (kind == KIND_SPRING) return place_spring(r, config, p);
+    if (kind == KIND_SIMPLE_BLOCK) return place_simple_block(r, config, p);
+    atomicOr(failed, FAILED_UNSUPPORTED);
+    return false;
+}
 
 void main() {
     for (item = push.first; item < push.first + push.count; item++) {
         begin_item();
         switch (items[item].kind) {
         case KIND_REPLAY: replay(); break;
-        case KIND_SPRING: run_spring(); break;
+        case KIND_SPRING:
+        case KIND_SIMPLE_BLOCK: run_feature(); break;
         case KIND_SYNTHETIC: run_synthetic(); break;
         default: atomicOr(failed, FAILED_UNSUPPORTED); break;
         }

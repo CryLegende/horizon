@@ -104,6 +104,19 @@ pub fn install(hooks: NativeWorldgenHooks) -> Result<(), NativeWorldgenHooks> {
     HOOKS.set(hooks)
 }
 
+static SURVIVAL_HOOKED: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Says how to ask whether any mod's part answers a survival hook.
+pub fn install_survival_hooked(hooked: fn() -> bool) {
+    let _ = SURVIVAL_HOOKED.set(hooked);
+}
+
+/// Whether a mod may answer what survival's tables say: the GPU decorator then
+/// leaves that to the CPU.
+pub(crate) fn survival_hooked() -> bool {
+    SURVIVAL_HOOKED.get().is_some_and(|hooked| hooked())
+}
+
 /// Publish the server's context for the features it generates from now on,
 /// replacing the one before. Called where the server starts or reloads its
 /// resources.
