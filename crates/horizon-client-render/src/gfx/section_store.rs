@@ -192,7 +192,7 @@ impl Renderer {
             self.narrow_quads && !self.terrain_looks
         };
         let packed = self.packed_quads
-            && !mesh.packed.is_empty()
+            && (!mesh.packed.is_empty() || mesh.shared.is_some())
             && solid > 0
             && (!mesh.narrow || narrow_ok)
             && (!pack || mesh.narrow_sourced || mesh.packed_far);
@@ -201,7 +201,9 @@ impl Renderer {
         if solid > 0 && !packed && mesh.solid.is_empty() {
             return None;
         }
-        let solid_slots = if packed {
+        let solid_slots = if let Some(shared) = mesh.shared.as_ref().filter(|_| packed) {
+            u64::from(shared.slots)
+        } else if packed {
             mesh.packed.len() as u64
         } else {
             mesh.solid.len() as u64
@@ -395,6 +397,18 @@ impl Renderer {
                 );
             }
         }
+        if let Some(shared) = mesh.shared.as_ref().filter(|_| packed) {
+            self.uploaded_bytes += solid_slots * stride;
+            self.section_copy_bytes += solid_slots * stride;
+            self.shared_uploads.upload(
+                &self.device,
+                &mut self.section_uploads,
+                encoder,
+                self.arena.buffer(page),
+                start * stride,
+                shared,
+            );
+        }
         if self.section_copy_bytes >= SECTION_COPY_LIMIT
             && let Some(copies) = self.take_section_copies()
         {
@@ -448,6 +462,7 @@ impl Renderer {
     }
     /// The section copies recorded since the last submission, closed.
     pub(super) fn take_section_copies(&mut self) -> Option<wgpu::CommandBuffer> {
+        self.shared_uploads.rotate(&self.queue);
         let encoder = self.section_copies.take()?;
         self.section_copy_bytes = 0;
         self.section_uploads.finish(&encoder);
@@ -964,6 +979,7 @@ impl Renderer {
     /// alone: the world stays, and every buffer it fills again keeps its room.
     pub fn release_world_memory(&mut self, layout: crate::chunk::ColumnLayout) {
         self.clear_sections(layout);
+        self.shared_uploads = Default::default();
         // `Occlusion::clear` parks the graph it dropped in `spare`, and `shrink_to_fit`
         // leaves that and the queue at the peak view's size: a world that left has
         // neither. `clear_sections` replaces it this way only on a layout change.

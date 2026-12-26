@@ -33,11 +33,13 @@ pub struct Gpu {
     name: String,
     /// The device and its driver.
     identity: u64,
+    /// Whether it can export memory to another device.
+    pub(crate) exports: bool,
     pub(crate) limits: vk::PhysicalDeviceLimits,
 }
 
 pub(crate) struct Buffer {
-    gpu: Arc<Gpu>,
+    pub(crate) gpu: Arc<Gpu>,
     pub handle: vk::Buffer,
     memory: vk::DeviceMemory,
     pub size: u64,
@@ -210,9 +212,19 @@ impl Gpu {
                 vk::PhysicalDeviceVulkan11Features::default().storage_buffer16_bit_access(true);
             let mut twelve =
                 vk::PhysicalDeviceVulkan12Features::default().scalar_block_layout(true);
+            #[cfg(target_os = "linux")]
+            let exports = (instance.enumerate_device_extension_properties(physical)?.iter())
+                .any(|e| e.extension_name_as_c_str() == Ok(ash::khr::external_memory_fd::NAME));
+            #[cfg(not(target_os = "linux"))]
+            let exports = false;
+            #[cfg(target_os = "linux")]
+            let extensions = [ash::khr::external_memory_fd::NAME.as_ptr()];
+            #[cfg(not(target_os = "linux"))]
+            let extensions = [];
             let device = instance.create_device(
                 physical,
                 &vk::DeviceCreateInfo::default()
+                    .enabled_extension_names(&extensions[..usize::from(exports)])
                     .queue_create_infos(&queues)
                     .enabled_features(&features)
                     .push_next(&mut eleven)
@@ -249,6 +261,7 @@ impl Gpu {
                     .device_name_as_c_str()
                     .map_or_else(|_| "GPU".into(), |name| name.to_string_lossy().into_owned()),
                 identity,
+                exports,
                 limits: properties.limits,
             })
         }
@@ -379,6 +392,87 @@ impl Gpu {
             }
             Ok(buffer)
         }
+    }
+    /// The device and driver UUIDs of `physical`: the same for two views of one graphics card.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn identity_of(&self, instance: &ash::Instance, physical: vk::PhysicalDevice) -> [u8; 32] {
+        let mut ids = vk::PhysicalDeviceIDProperties::default();
+        let mut two = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
+        // SAFETY: a live instance and a physical device of it.
+        unsafe { instance.get_physical_device_properties2(physical, &mut two) };
+        let mut both = [0; 32];
+        both[..16].copy_from_slice(&ids.device_uuid);
+        both[16..].copy_from_slice(&ids.driver_uuid);
+        both
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn uuids(&self) -> [u8; 32] {
+        self.identity_of(&self.instance, self.physical)
+    }
+    /// A mapped buffer in system memory whose allocation another device can import; its length and
+    /// memory type.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn exported(self: &Arc<Self>, size: u64) -> Result<(Buffer, (u64, u32)), Error> {
+        let kind = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE
+            | vk::MemoryPropertyFlags::HOST_COHERENT
+            | vk::MemoryPropertyFlags::HOST_CACHED;
+        // SAFETY: as `buffer`.
+        unsafe {
+            let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(kind);
+            let info = vk::BufferCreateInfo::default()
+                .size(size)
+                .usage(vk::BufferUsageFlags::TRANSFER_DST)
+                .push_next(&mut external);
+            let mut buffer = Buffer {
+                gpu: self.clone(),
+                handle: self.device.create_buffer(&info, None)?,
+                memory: vk::DeviceMemory::null(),
+                size,
+                mapped: std::ptr::null_mut(),
+            };
+            let needs = self.device.get_buffer_memory_requirements(buffer.handle);
+            let types = self
+                .instance
+                .get_physical_device_memory_properties(self.physical);
+            let index = (types.memory_types_as_slice().iter().enumerate())
+                .position(|(i, t)| {
+                    needs.memory_type_bits >> i & 1 == 1 && t.property_flags.contains(wanted)
+                })
+                .ok_or("no such memory")? as u32;
+            let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(kind);
+            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle);
+            buffer.memory = self.device.allocate_memory(
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(needs.size)
+                    .memory_type_index(index)
+                    .push_next(&mut export)
+                    .push_next(&mut dedicated),
+                None,
+            )?;
+            self.device
+                .bind_buffer_memory(buffer.handle, buffer.memory, 0)?;
+            let flags = vk::MemoryMapFlags::empty();
+            buffer.mapped = self
+                .device
+                .map_memory(buffer.memory, 0, vk::WHOLE_SIZE, flags)?
+                .cast();
+            Ok((buffer, (needs.size, index)))
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn exported(self: &Arc<Self>, _size: u64) -> Result<(Buffer, (u64, u32)), Error> {
+        Err("this system can't share memory".into())
+    }
+    /// A new descriptor of `buffer`'s memory.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn export(&self, buffer: &Buffer) -> Result<std::os::fd::OwnedFd, Error> {
+        let loader = ash::khr::external_memory_fd::Device::new(&self.instance, &self.device);
+        let info = vk::MemoryGetFdInfoKHR::default()
+            .memory(buffer.memory)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
+        // SAFETY: the memory was allocated to be exported so, and the descriptor is ours alone.
+        unsafe { Ok(std::os::fd::FromRawFd::from_raw_fd(loader.get_memory_fd(&info)?)) }
     }
     /// Everything before is done, and seen by everything after and by the host.
     ///

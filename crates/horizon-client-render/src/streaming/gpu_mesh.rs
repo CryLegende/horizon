@@ -10,16 +10,16 @@ use crate::{
     chunk::{Light, MIN_Y, Section},
     ghost_blocks::DrawnRegion,
     graphics::LeafCullingMode,
-    mesher::{self, ModelData, Region, SectionMesh, gpu_tables},
+    mesher::{self, ModelData, Region, SectionMesh, SharedSlots, gpu_tables},
 };
 use horizon_core::{fast_hash::FxHashMap, paletted::PalettedContainer};
-use horizon_gpu_compute::{Error, Frame, Groups, Kit, Memory, Program, Step};
+use horizon_gpu_compute::{Block, Error, Frame, Groups, Kit, Memory, Program, Shared as Ring, Step};
 use horizon_optifine::better_grass::Mode as BetterGrass;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU32, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -202,11 +202,21 @@ pub(super) struct Filling {
 pub(super) struct Meshing {
     /// Animated sprite layers by their bit in a job.
     animated: Vec<u16>,
+    /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
+    ring: OnceLock<Option<Arc<Ring>>>,
+}
+/// The bytes of the meshes that may wait so: some 30 of the largest batches.
+const RING: u64 = 96 << 20;
+/// What a batch leaves besides its frame.
+pub(super) struct Meshed {
+    /// Block entities and lights by section: cell | kinds << 12, and state.
+    specials: HashMap<u32, Vec<[u32; 2]>>,
+    /// The meshes, when they are not in the frame.
+    block: Option<Arc<Block>>,
 }
 impl Work for Meshing {
     type Filling = Filling;
-    /// Block entities and lights by section: cell | kinds << 12, and state.
-    type Results = HashMap<u32, Vec<[u32; 2]>>;
+    type Results = Meshed;
     const NAME: &'static str = "meshing";
     const PROOF: u64 = 4096;
     fn run(
@@ -242,7 +252,19 @@ impl Work for Meshing {
             // `expand` writes the unpacked biomes after them.
             ("biomes", SLOTS as u64 * 4),
         ];
-        kit.run(memory, &used)?;
+        let ring = self.ring.get_or_init(|| {
+            (kit.gpu().shared(RING))
+                .map_err(|why| log::info!("Horizon: meshes pass through the CPU: {why}"))
+                .ok()
+        });
+        let mut block = None;
+        kit.run_into(memory, &used, &mut |name, bytes| {
+            if name == "host_arena" {
+                block = ring.as_ref().and_then(|ring| ring.alloc(bytes));
+                return block.clone();
+            }
+            None
+        })?;
         let counts = memory.words("host_counts");
         let errors = counts[10].load(Relaxed);
         if errors & 2 != 0 {
@@ -252,13 +274,13 @@ impl Work for Meshing {
             log::debug!("Horizon: a batch of {jobs} sections overflowed the GPU mesher's lists");
             return Ok(None);
         }
-        let mut specials: Self::Results = HashMap::new();
+        let mut specials: HashMap<u32, Vec<[u32; 2]>> = HashMap::new();
         let n = counts[1].load(Relaxed) as usize;
         for s in memory.words("host_specials")[..n * 3].as_chunks::<3>().0 {
             let [key, cell, state] = [0, 1, 2].map(|i: usize| s[i].load(Relaxed));
             specials.entry(key).or_default().push([cell, state]);
         }
-        Ok(Some(specials))
+        Ok(Some(Meshed { specials, block }))
     }
 }
 
@@ -284,6 +306,7 @@ impl GpuMesher {
         let program = program(&mut tables, compare)?;
         let work = Meshing {
             animated: tables.animated,
+            ring: OnceLock::new(),
         };
         Ok(Self {
             batches: Batches::open(work, program, folder, compare)?,
@@ -516,10 +539,18 @@ fn write_light(memory: &Frame, section: &Section, slot: usize) {
     );
 }
 
-/// `n` slots of six words from slot `at` of output `name`.
-fn slots(memory: &Frame, name: &str, at: u32, n: u32) -> impl Iterator<Item = [u32; 6]> {
-    let words = &memory.words(name)[at as usize * 6..][..n as usize * 6];
+/// `n` slots of six words from slot `at` of `words`.
+fn slots(words: &[AtomicU32], at: u32, n: u32) -> impl Iterator<Item = [u32; 6]> {
+    let words = &words[at as usize * 6..][..n as usize * 6];
     (words.as_chunks::<6>().0.iter()).map(|w| std::array::from_fn(|i| w[i].load(Relaxed)))
+}
+
+/// The words of a batch's finished meshes.
+fn arena(made: &Made<Meshing>) -> &[AtomicU32] {
+    match &made.more().block {
+        Some(block) => block.words(),
+        None => made.frame().words("host_arena"),
+    }
 }
 
 /// In check mode, whether the shader narrowed the job's records to the bytes `narrow` makes of them.
@@ -531,15 +562,21 @@ fn narrowed_difference(made: &Made<Meshing>) -> Option<String> {
     if narrow == 0 || memory.words("host_wide").is_empty() {
         return None;
     }
-    let mut wide: Vec<_> = slots(memory, "host_wide", base, clear_at).collect();
+    let mut wide: Vec<_> = slots(memory.words("host_wide"), base, clear_at).collect();
     let narrowed = mesher::narrow::narrow(&mut wide, solid as usize, &[]);
-    (!narrowed || !slots(memory, "host_arena", out, len).eq(wide.iter().copied())).then(|| {
+    (!narrowed || !slots(arena(made), out, len).eq(wide.iter().copied())).then(|| {
         format!("narrow layout of {solid} quads: {len} slots, the CPU's {} ({narrowed})", wide.len())
     })
 }
 
-/// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers.
-fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh) -> SectionMesh {
+/// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers. `copy`: its quads are copied into them,
+/// even where they could stay for the renderer's device to take.
+fn mesh(
+    made: &Made<Meshing>,
+    (x, sy, z): (i32, i32, i32),
+    copy: bool,
+    mut mesh: SectionMesh,
+) -> SectionMesh {
     mesh.clear();
     let memory = made.frame();
     let job: [u32; JOB] = {
@@ -551,11 +588,21 @@ fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh
         mesh.deferred = true;
         return mesh;
     }
-    let slots = |at, n| slots(memory, "host_arena", at, n);
+    let slots = |at, n| slots(arena(made), at, n);
     let (solid, clear) = (job[18], job[19]);
     let (narrow, out, len) = (job[49] != 0, job[50], job[51]);
     if solid > 0 {
-        mesh.packed.extend(slots(out, len));
+        match &made.more().block {
+            // The renderer takes wide records only as a copy, to narrow them.
+            Some(block) if narrow && !copy => {
+                mesh.shared = Some(SharedSlots {
+                    block: block.clone(),
+                    at: out,
+                    slots: len,
+                });
+            }
+            _ => mesh.packed.extend(slots(out, len)),
+        }
     }
     (mesh.translucent)
         .extend(slots(out + len, 4 * clear).map(bytemuck::cast::<_, mesher::TerrainVertex>));
@@ -576,7 +623,7 @@ fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh
         }
     }
     mesh.finish_sprite_layers();
-    let mut specials = made.more().get(&job[0]).cloned().unwrap_or_default();
+    let mut specials = made.more().specials.get(&job[0]).cloned().unwrap_or_default();
     specials.sort_unstable();
     // A section can be in a batch twice, with the same blocks (`GpuMesher::add`).
     specials.dedup();
@@ -693,7 +740,7 @@ pub(super) fn mesh_later(
                 Some(made) => Job::Meshed(Box::new(move |shared| {
                     let recycled = shared.meshes.lock().unwrap().take();
                     if !made.comparing(x, z) {
-                        return Finished::Meshed(x, sy, z, mesh(&made, at, recycled), seq);
+                        return Finished::Meshed(x, sy, z, mesh(&made, at, false, recycled), seq);
                     }
                     let cpu = super::mesh_section(
                         &context,
@@ -705,7 +752,7 @@ pub(super) fn mesh_later(
                         sy,
                         recycled,
                     );
-                    let wrong = difference(&mesh(&made, at, SectionMesh::default()), &cpu)
+                    let wrong = difference(&mesh(&made, at, true, SectionMesh::default()), &cpu)
                         .or_else(|| narrowed_difference(&made));
                     made.compared(wrong.map(|what| format!("section {x} {sy} {z}: wrong {what}")));
                     Finished::Meshed(x, sy, z, cpu, seq)

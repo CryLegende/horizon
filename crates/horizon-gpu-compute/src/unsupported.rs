@@ -10,6 +10,9 @@ impl Gpu {
     pub fn name(&self) -> &str {
         match self.0 {}
     }
+    pub fn shared(self: &Arc<Self>, _size: u64) -> Result<Arc<Shared>, Error> {
+        match self.0 {}
+    }
 }
 pub struct Frame(Infallible);
 impl Frame {
@@ -17,10 +20,43 @@ impl Frame {
         match self.0 {}
     }
 }
+pub struct Shared(Infallible);
+impl Shared {
+    pub fn alloc(self: &Arc<Self>, _bytes: u64) -> Option<Arc<Block>> {
+        match self.0 {}
+    }
+    pub fn import(self: &Arc<Self>, _device: &wgpu::Device) -> Option<wgpu::Buffer> {
+        match self.0 {}
+    }
+}
+pub struct Block(Infallible);
+impl Block {
+    pub fn shared(&self) -> &Arc<Shared> {
+        match self.0 {}
+    }
+    pub fn at(&self) -> u64 {
+        match self.0 {}
+    }
+    pub fn words(&self) -> &[AtomicU32] {
+        match self.0 {}
+    }
+}
+pub type Elsewhere<'a> = dyn FnMut(&str, u64) -> Option<Arc<Block>> + 'a;
 pub struct Kit(Infallible);
 impl Kit {
     pub fn open(_gpu: &Arc<Gpu>, _program: Program) -> Result<Self, Error> {
         Err("this system has no Vulkan".into())
+    }
+    pub fn gpu(&self) -> &Arc<Gpu> {
+        match self.0 {}
+    }
+    pub fn run_into(
+        &mut self,
+        _frame: &Frame,
+        _used: &[(&str, u64)],
+        _elsewhere: &mut Elsewhere<'_>,
+    ) -> Result<Vec<u64>, Error> {
+        match self.0 {}
     }
     pub fn wake(&mut self) -> Result<Vec<Arc<Frame>>, Error> {
         match self.0 {}
