@@ -28,7 +28,11 @@ layout(scalar, binding = 29) buffer Columns { uint columns[]; };
 
 const uint CUBES = 1536u, READ_COLUMN = 1u << 30, READ_SECTION = 1u << 31, NONE = 0xffffffffu;
 
-uint64_t own_cubes;  // of this run's changes, a bit for a cube's number modulo 64
+// This run's own changes, so that a read finds them without going through the log: a cell (+ 1) and its
+// state, and which sections of the 3x3 chunks have got a block.
+const uint OWN = 512u, OWN_MOST = 384u;
+uint own_cells[OWN], own_states[OWN], own_count;
+uint own_filled[7];
 uint reads_n;
 
 uint cube_of(uint cell) {
@@ -37,6 +41,32 @@ uint cube_of(uint cell) {
 }
 uint column_at(uint cell) { return cell / CHUNK_CELLS * 256u + (cell & 255u); }
 uint hash_of(uint cell) { return cell * 0x9e3779b1u ^ cell >> 15; }
+uint own_slot(uint cell) {
+    uint h = cell * 0x9e3779b1u >> 23;
+    while (own_cells[h] != 0u && own_cells[h] != cell + 1u) h = (h + 1u) & (OWN - 1u);
+    return h;
+}
+uint own_bit(uint section) {
+    uint chunk = section / SECTIONS;
+    ivec2 at = ivec2(int(chunk) % level.width, int(chunk) / level.width) + level.area - items[item].centre + 1;
+    return uint(at.y * 3 + at.x) * SECTIONS + section % SECTIONS;
+}
+void own_put(uint cell, uint state) {
+    uint h = own_slot(cell);
+    if (own_cells[h] == 0u) {
+        if (own_count == OWN_MOST) {
+            atomicOr(failed, FAILED_FULL_LOG);
+            return;
+        }
+        own_cells[h] = cell + 1u;
+        own_count++;
+    }
+    own_states[h] = state;
+    if (!is_air(state)) {
+        uint bit = own_bit(section_of(cell));
+        own_filled[bit >> 5] |= 1u << (bit & 31u);
+    }
+}
 void version_insert(uint base, uint mask, uint node) {
     uint key = log_[node].x + 1u, h = hash_of(log_[node].x) & mask;
     for (;;) {
@@ -65,9 +95,9 @@ uint latest(uint cell, uint bound) {
     return best;
 }
 
-uint noted[64];  // what was read lately, so each is listed about once
+uint noted[256];  // what was read lately, so each is listed about once
 void note_read(uint what) {
-    uint at = items[item].reads_first, lately = (what ^ what >> 6) & 63u;
+    uint at = items[item].reads_first, lately = what * 0x9e3779b1u >> 24;
     if (noted[lately] == what) return;
     noted[lately] = what;
     if (reads_n >= items[item].reads_room) {
@@ -80,9 +110,10 @@ void note_read(uint what) {
 uint state_at(uint cell) {
     uint cube = cube_of(cell);
     note_read(cube);
-    if ((own_cubes >> (cube & 63u) & 1UL) != 0UL)
-        for (uint i = log_count[log_count_at]; i > 0u; i--)
-            if (log_[log_at + i - 1u].x == cell) return log_[log_at + i - 1u].y & 0xffffu;
+    if (own_count != 0u) {
+        uint h = own_slot(cell);
+        if (own_cells[h] != 0u) return own_states[h];
+    }
     if ((cubes[cube * 3u] | cubes[cube * 3u + 1u]) != 0u) {
         uint best = latest(cell, items[item].log_first);
         if (best != 0u) return log_[best - 1u].y & 0xffffu;
@@ -95,9 +126,8 @@ bool section_filled(uint section) {
     note_read(section | READ_SECTION);
     uint bound = items[item].log_first;
     if (filled[section * 3u] < bound || filled[section * 3u + 1u] < bound) return true;
-    for (uint i = 0u; i < log_count[log_count_at]; i++)
-        if (section_of(log_[log_at + i].x) == section && !is_air(log_[log_at + i].y & 0xffffu)) return true;
-    return false;
+    uint bit = own_bit(section);
+    return (own_filled[bit >> 5] >> (bit & 31u) & 1u) != 0u;
 }
 uint block(ivec3 p) {
     if (p.y < MIN_Y || p.y > MAX_Y) return level.void_air;
@@ -136,7 +166,7 @@ bool set_block(ivec3 p, uint state, uint flags) {
         uint cell = cell_of(chunk, p), old = state_at(cell);
         if (old != state && !(state == level.air && !section_filled(section_of(cell)))) {
             log_write(cell, state);
-            own_cubes |= 1UL << (cube_of(cell) & 63u);
+            own_put(cell, state);
         }
     }
     mark_written(p, state, flags);
@@ -151,8 +181,10 @@ void begin_item() {
     events_count_at = item * 2u + side;
     log_count[log_count_at] = 0u;
     event_count[events_count_at] = 0u;
-    own_cubes = 0UL;
+    own_count = 0u;
+    for (uint i = 0u; i < OWN; i++) own_cells[i] = 0u;
+    for (int i = 0; i < 7; i++) own_filled[i] = 0u;
     reads_n = 0u;
-    for (int i = 0; i < 64; i++) noted[i] = NONE;
+    for (int i = 0; i < 256; i++) noted[i] = NONE;
 }
 void end_item() { read_count[item] = reads_n; }

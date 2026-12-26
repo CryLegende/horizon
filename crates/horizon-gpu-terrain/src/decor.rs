@@ -440,7 +440,7 @@ impl Batch {
                 }
                 Work::Synthetic(leaves) => {
                     self.leaves = leaves.0;
-                    (KIND_SYNTHETIC, u32::MAX, 250, 250, 400, 0)
+                    (KIND_SYNTHETIC, u32::MAX, 250, 250, 1200, 0)
                 }
                 Work::Replay(writes) => {
                     for write in writes {
