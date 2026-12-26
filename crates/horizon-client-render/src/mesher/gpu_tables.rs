@@ -204,6 +204,7 @@ pub fn export(
     tables: &MeshTables,
     catalog: &StateModels,
     biomes: &Biomes,
+    nether: bool,
 ) -> Result<Export, Error> {
     let states = tables.info.len();
     let animated: Vec<u16> = (0..OPAQUE_LAYER)
@@ -334,7 +335,7 @@ pub fn export(
             .map(|v| v.to_bits()),
     );
     let bits = |v: f32| v.to_bits();
-    let cardinal = |f| lighting::cardinal(false, f).to_bits();
+    let cardinal = |f| lighting::cardinal(nether, f).to_bits();
     let layer = |l: u16| u32::from(l) | index.get(&l).copied().unwrap_or(0) << 16;
     let directions = [D::Down, D::Up, D::North, D::South, D::West, D::East];
     let adjacency = lighting::adjacency_words();
@@ -363,7 +364,10 @@ pub fn export(
         ],
         lists: vec![
             ("shades", directions.map(cardinal).to_vec()),
-            ("fluid_shades", fluid::quantized_shades().map(bits).to_vec()),
+            (
+                "fluid_shades",
+                fluid::quantized_shades(nether).map(bits).to_vec(),
+            ),
             ("corners", adjacency.iter().map(|row| row[0]).collect()),
             (
                 "weights",

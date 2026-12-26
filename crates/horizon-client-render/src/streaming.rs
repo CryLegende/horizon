@@ -2249,7 +2249,7 @@ impl<G: ChunkGenerator> Jobs<G> {
                 return None;
             }
             Job::Light(x, z, region, seq, sky) => {
-                if sky && gpu_light::light_later(shared, light, (x, z), &region, seq, again) {
+                if gpu_light::light_later(shared, light, (x, z), &region, seq, sky, again) {
                     return None;
                 }
                 let scratch = light_scratch.get_or_insert_with(LightScratch::new);
@@ -2392,7 +2392,7 @@ impl Streaming {
     pub fn use_gpu(&mut self, folder: &std::path::Path, compare: bool) {
         self.gpu = Some((folder.into(), compare));
         self.mesh_on_gpu();
-        if !self.remote && self.sky_light {
+        if !self.remote {
             let tables = self.shared.context.read().unwrap().light.clone();
             match gpu_light::GpuLight::open(&tables, folder.into(), compare) {
                 Ok(gpu) => drop(self.shared.gpu_light.set(gpu)),
@@ -2406,8 +2406,9 @@ impl Streaming {
         };
         let context = self.shared.context.read().unwrap().clone();
         let mut gpu = None;
-        if self.mesh && !self.nether_shading {
-            match gpu_mesh::GpuMesher::open(&context, folder.clone(), *compare) {
+        if self.mesh {
+            let nether = self.nether_shading;
+            match gpu_mesh::GpuMesher::open(&context, nether, folder.clone(), *compare) {
                 Ok(new) => gpu = Some(Arc::new(new)),
                 Err(why) => log::info!("Horizon: no meshing on the GPU: {why}"),
             }

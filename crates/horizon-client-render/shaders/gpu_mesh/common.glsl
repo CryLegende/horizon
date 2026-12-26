@@ -121,8 +121,9 @@ layout(push_constant, scalar) uniform Push {
 // Directions in the game's order: down, up, north, south, west, east.
 const ivec3 NORMAL[6] = ivec3[](ivec3(0, -1, 0), ivec3(0, 1, 0), ivec3(0, 0, -1), ivec3(0, 0, 1), ivec3(-1, 0, 0),
                                 ivec3(1, 0, 0));
-#define HEIGHT 384
-#define MIN_Y (-64)
+// The level's height in blocks and its floor (`gpu_mesh.rs`).
+#define HEIGHT counts[60]
+#define MIN_Y int(counts[61])
 
 ivec3 origin_of(uint key) {
     return ivec3(key & 255u, key >> 16, key >> 8 & 255u) * 16;

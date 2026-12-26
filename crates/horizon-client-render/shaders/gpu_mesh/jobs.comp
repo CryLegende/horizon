@@ -55,7 +55,7 @@ void main() {
     // Solid and full of water, each 16 cells in the low and the high half.
     uvec2 mine_ = uvec2(solid, own.y);
     uvec2 down = y > 0u ? row(at, y - 1u, z) : section > 0u ? row(at - 1u, 15u, z) : uvec2(0u);
-    uvec2 up = y < 15u ? row(at, y + 1u, z) : section < 23u ? row(at + 1u, 0u, z) : uvec2(0u);
+    uvec2 up = y < 15u ? row(at, y + 1u, z) : section + 1u < HEIGHT / 16u ? row(at + 1u, 0u, z) : uvec2(0u);
     uvec2 north = z > 0u ? row(at, y, z - 1u) : row(at - uint(GRID) * 24u, y, 15u);
     uvec2 south = z < 15u ? row(at, y, z + 1u) : row(at + uint(GRID) * 24u, y, 0u);
     uvec2 west = mine_ << 1 | row(at - 24u, y, z) >> 15 & 1u;

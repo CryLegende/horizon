@@ -1,7 +1,7 @@
 //! The light of new columns on the GPU, many a batch (`gpu_batches`; docs/gpu-chunk-loading.md). A column's
 //! light is the one assignment `light_chunk` finds, whatever the order. The CPU lights what the shaders
 //! don't know: a mod's or pack's state that dampens light partly or shines by its place, and columns of
-//! another height.
+//! more than 24 sections.
 use super::{
     Done as Finished, Job, Queued, Shared,
     gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
@@ -21,6 +21,7 @@ use std::{
     },
 };
 
+/// The most sections a column; the Nether's and the End's have 16.
 const SECTIONS: usize = 24;
 const NONE: u32 = u32::MAX;
 /// Columns to keep in flight while the GPU lights.
@@ -100,7 +101,7 @@ fn program(tables: &LightTables) -> Result<Program, Error> {
             }),
             ("sections", Memory::Input(sections * 16)),
             ("data", Memory::Input(DATA)),
-            ("args", Memory::Input(100)),
+            ("args", Memory::Input(108)),
             ("slots", Memory::Input(slots * 4)),
             ("near", Memory::Input(COLUMNS as u64 * 40)),
             ("bits", Memory::Gpu(slots * 9 * SET)),
@@ -112,7 +113,7 @@ fn program(tables: &LightTables) -> Result<Program, Error> {
             ("mixed", Memory::Gpu(sections * 8)),
             ("head", Memory::Gpu(sections * 8)),
             ("packed", Memory::Gpu(u64::from(PACKED) * 4)),
-            ("host_args", Memory::Output(100)),
+            ("host_args", Memory::Output(108)),
             ("host_head", Memory::Output(sections * 8)),
             ("host_packed", Memory::Output(u64::from(PACKED) * 4)),
         ],
@@ -138,6 +139,8 @@ pub(super) struct Filling {
     wanted: Vec<(i32, i32)>,
     /// Words of `data` handed out.
     words: Arc<AtomicU32>,
+    /// Sections a column, and whether the sky lights them: the same for all of a batch.
+    level: (usize, bool),
 }
 pub(super) struct Lighting {
     tables: Arc<LightTables>,
@@ -155,6 +158,7 @@ impl Work for Lighting {
         memory: &Frame,
     ) -> Result<Option<Vec<u32>>, Error> {
         let n = batch.columns.len();
+        let (high, sky) = batch.level;
         let words = batch.words.load(Relaxed) as usize;
         if words > memory.words("data").len() {
             return Ok(None);
@@ -184,7 +188,7 @@ impl Work for Lighting {
                 at => Some(staged[at as usize]),
             };
             let (east, south) = (beside(5), beside(7));
-            for (sy, &[flags, at, palette]) in column.iter().enumerate() {
+            for (sy, &[flags, at, palette]) in column.iter().take(high).enumerate() {
                 // A face between two sections is kept by the lower one along its axis.
                 let shaped = flags
                     | column.get(sy + 1).map_or(0, |s| s[0])
@@ -192,7 +196,7 @@ impl Work for Lighting {
                     | south.map_or(0, |s| s[sy][0]);
                 let edges = if shaped & SHAPED != 0 { EDGES } else { 0 };
                 let flags = (flags & !SHAPED) | edges;
-                let id = c * SECTIONS + sy;
+                let id = c * high + sy;
                 let mut own = NONE;
                 if flags & (63 | EDGES | EMITS) != 0 {
                     if slot == SLOTS {
@@ -217,14 +221,15 @@ impl Work for Lighting {
             [part(1), 1, 1],
             [part(2), 1, 1],
             [count.div_ceil(8), 1, 1],
-            [(count * SECTIONS as u32).div_ceil(64), 1, 1],
+            [(count * high as u32).div_ceil(64), 1, 1],
         ];
         let to = memory.words("args");
-        for (to, value) in to.iter().zip(args.into_iter().flatten().chain([count])) {
+        let rest = [count, high as u32, u32::from(sky)];
+        for (to, value) in to.iter().zip(args.into_iter().flatten().chain(rest)) {
             to.store(value, Relaxed);
         }
         let used = [
-            ("sections", (n * SECTIONS * 16) as u64),
+            ("sections", (n * high * 16) as u64),
             ("data", words as u64 * 4),
             ("args", to.len() as u64 * 4),
             ("slots", slot as u64 * 4),
@@ -251,7 +256,10 @@ fn same_blocks(a: &Arc<Chunk>, b: &Arc<Chunk>) -> bool {
 fn stage(tables: &LightTables, chunk: &Chunk, data: &[AtomicU32], next: &AtomicU32) -> Staged {
     let (info, ..) = tables.gpu_tables();
     std::array::from_fn(|sy| {
-        let blocks = &chunk.sections[sy].blocks;
+        let Some(section) = chunk.sections.get(sy) else {
+            return [0; 3];
+        };
+        let blocks = &section.blocks;
         let bits = u32::from(blocks.bits());
         let of = |v: u32| {
             (if v & 15 < 15 { PASS } else { 0 })
@@ -291,7 +299,8 @@ fn light(made: &Made<Lighting>) -> Vec<Light> {
         }
         NibbleRows::from_layer(bytemuck::cast_ref(&layer))
     };
-    let head = &memory.words("host_head")[column as usize * SECTIONS * 2..][..SECTIONS * 2];
+    let high = memory.words("host_args")[25].load(Relaxed) as usize;
+    let head = &memory.words("host_head")[column as usize * high * 2..][..high * 2];
     (head.as_chunks::<2>().0.iter())
         .map(|[sky, block]| {
             let (sky, block) = (sky.load(Relaxed), block.load(Relaxed));
@@ -339,13 +348,21 @@ impl GpuLight {
         &self,
         (x, z): (i32, i32),
         region: &Region,
+        sky: bool,
         done: impl FnOnce() -> Done<Lighting>,
         retry: impl FnOnce() -> Retry,
     ) -> bool {
+        let Some(centre) = &region[1][1] else {
+            return false;
+        };
+        let (high, min_y) = (centre.sections.len(), centre.min_y());
         let known = |c: &Option<Arc<Chunk>>| {
             c.as_ref()
-                .is_some_and(|c| c.sections.len() == SECTIONS && c.min_y() == crate::chunk::MIN_Y)
+                .is_some_and(|c| c.sections.len() == high && c.min_y() == min_y)
         };
+        if high > SECTIONS {
+            return false;
+        }
         if !region.iter().flatten().all(known) {
             return false;
         }
@@ -360,9 +377,13 @@ impl GpuLight {
             let other = |(at, chunk): ((i32, i32), &Arc<Chunk>)| {
                 (batch.columns.get(&at)).is_some_and(|c| !same_blocks(&c.chunk, chunk))
             };
-            if batch.columns.len() + 9 > COLUMNS || around().any(other) {
+            if batch.columns.len() + 9 > COLUMNS
+                || (!batch.columns.is_empty() && batch.level != (high, sky))
+                || around().any(other)
+            {
                 return None;
             }
+            batch.level = (high, sky);
             let mut new = Vec::new();
             for (at, chunk) in around() {
                 let index = batch.columns.len() as u32;
@@ -397,6 +418,7 @@ pub(super) fn light_later(
     (x, z): (i32, i32),
     region: &Region,
     seq: u64,
+    sky: bool,
     again: &(impl Fn(Job) -> Queued + Copy + Send + 'static),
 ) -> bool {
     let Some(gpu) = shared.gpu_light.get() else {
@@ -415,7 +437,7 @@ pub(super) fn light_later(
                     light_chunk_with_scratch(
                         &borrow(&region),
                         &tables,
-                        true,
+                        sky,
                         &mut LightScratch::new(),
                         horizon_simd::Isa::detect(),
                     )
@@ -444,10 +466,10 @@ pub(super) fn light_later(
         let region = region.clone();
         Box::new(move || {
             let Some(shared) = back.upgrade() else { return };
-            let job = Job::Light(x, z, Box::new(region), seq, true);
+            let job = Job::Light(x, z, Box::new(region), seq, sky);
             shared.queue.lock().unwrap().push(again(job).first());
             horizon_threads::jobs::pool().notify();
         })
     };
-    gpu.add((x, z), region, done, retry)
+    gpu.add((x, z), region, sky, done, retry)
 }
