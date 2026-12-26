@@ -1481,6 +1481,11 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(ordered, expected);
         assert_eq!(ordered.len(), 3);
+        // Of some only, still in the map's order.
+        let some = map.fresh_keys_ordered_where(|c| c.x != 0);
+        let expected: Vec<Key> = ordered.into_iter().filter(|k| k.0 != 0).collect();
+        assert_eq!(some, expected);
+        assert_eq!(some.len(), 2);
     }
 
     #[test]
