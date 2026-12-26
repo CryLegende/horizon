@@ -13,6 +13,9 @@ biome, heightmap, light level and quad. It applies from the next world load.
 
 In single player the server's level makes and lights the chunks, and the client's meshes them.
 
+The shaders write and read sections in the layouts the CPU stores them in (palette and packed indices, block biomes),
+so a worker only copies words. A light or mesh job that finds every batch in use waits for one, rather than go to the CPU.
+
 ## What it needs
 
 `horizon-gpu-compute` opens a Vulkan device of its own, whatever the renderer draws with, and only uses a compute-only
