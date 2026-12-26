@@ -25,6 +25,9 @@ impl Kit {
     pub fn wake(&mut self) -> Result<Vec<Arc<Frame>>, Error> {
         match self.0 {}
     }
+    pub fn times(&self) -> Vec<f64> {
+        match self.0 {}
+    }
     pub fn sleep(&mut self) {
         match self.0 {}
     }
