@@ -2886,6 +2886,8 @@ name = "horizon-gpu-compute"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "log",
+ "wgpu",
 ]
 
 [[package]]
