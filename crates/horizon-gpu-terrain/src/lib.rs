@@ -52,13 +52,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One tile: its chunks' structures first, found by the workers that want chunks of it, then what
-/// the GPU made.
+/// Chunks of a tile that a worker prepares in one go: side by side, they ask for mostly the same
+/// structure starts.
+const RUN: usize = 4;
+
+/// One tile: its chunks' structures first, found by the workers that want chunks of it or of a later
+/// one, then what the GPU made.
 struct Job {
     corner: ChunkPos,
-    /// The next row of chunks to prepare, and how many are not done.
-    next_row: AtomicUsize,
-    rows_left: AtomicUsize,
+    /// The next run of chunks to prepare, and how many are not done.
+    next_run: AtomicUsize,
+    runs_left: AtomicUsize,
     prepared: Vec<Mutex<Option<Prepared>>>,
     untaken: AtomicUsize,
     /// Who waits for the tile; None once it is there.
@@ -122,7 +126,8 @@ pub struct GpuTerrain {
     shared: Arc<Shared>,
     jobs: Mutex<HashMap<(i32, i32), Arc<Job>>>,
     /// None once the level closes, which ends the thread.
-    send: Mutex<Option<mpsc::Sender<Arc<Job>>>>,
+    /// A tile to make, or None to take the GPU's memory before the first tile is ready for it.
+    send: Mutex<Option<mpsc::Sender<Option<Arc<Job>>>>>,
     thread: Option<JoinHandle<()>>,
     order: AtomicU64,
 }
@@ -136,7 +141,7 @@ impl GpuTerrain {
         compare: bool,
     ) -> Result<Self, Error> {
         let terrain = program::terrain(&generator.gpu_parts()?)?;
-        let (send, receive) = mpsc::channel::<Arc<Job>>();
+        let (send, receive) = mpsc::channel::<Option<Arc<Job>>>();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::Opening),
             changed: Condvar::new(),
@@ -151,7 +156,7 @@ impl GpuTerrain {
                     log::warn!("Horizon: no terrain on the GPU: {why}");
                 }
                 its.set(State::Broken);
-                for job in receive {
+                for job in receive.into_iter().flatten() {
                     job.finish(None);
                 }
             })?;
@@ -166,7 +171,7 @@ impl GpuTerrain {
     pub fn counts(&self) -> &Counts {
         &self.shared.counts
     }
-    fn send(&self, job: Arc<Job>) -> bool {
+    fn send(&self, job: Option<Arc<Job>>) -> bool {
         let send = lock(&self.send);
         send.as_ref().is_some_and(|send| send.send(job).is_ok())
     }
@@ -203,8 +208,8 @@ impl GpuTerrain {
         }
         let job = Arc::new(Job {
             corner: ChunkPos::new(key.0 * SIZE[0], key.1 * SIZE[1]),
-            next_row: AtomicUsize::new(0),
-            rows_left: AtomicUsize::new(SIZE[0] as usize),
+            next_run: AtomicUsize::new(0),
+            runs_left: AtomicUsize::new(CHUNKS / RUN),
             prepared: (0..CHUNKS).map(|_| Mutex::default()).collect(),
             untaken: AtomicUsize::new(CHUNKS),
             waiting: Mutex::new(Some(Vec::new())),
@@ -212,6 +217,8 @@ impl GpuTerrain {
             order: self.order.fetch_add(1, Relaxed),
         });
         jobs.insert(key, job.clone());
+        drop(jobs);
+        self.send(None);
         job
     }
     /// Forgets the finished tiles: chunks no one has asked for yet, past the edge of the view.
@@ -232,19 +239,10 @@ impl GpuTerrain {
             return false;
         }
         let job = self.job(place(pos).0);
-        let wide = SIZE[1] as usize;
-        loop {
-            let x = job.next_row.fetch_add(1, Relaxed);
-            if x >= SIZE[0] as usize {
-                break;
-            }
-            for z in 0..wide {
-                let at = ChunkPos::new(job.corner.x + x as i32, job.corner.z + z as i32);
-                *lock(&job.prepared[x * wide + z]) = worker.gpu_prepare(at);
-            }
-            if job.rows_left.fetch_sub(1, AcqRel) == 1 && !self.send(job.clone()) {
-                job.finish(None);
-            }
+        // The oldest tile first, which is the nearest one: a few tiles prepared side by side would
+        // all reach the GPU late.
+        while let Some(first) = self.unprepared(job.order) {
+            self.prepare(worker, &first);
         }
         match &mut *lock(&job.waiting) {
             Some(waiting) => {
@@ -252,6 +250,28 @@ impl GpuTerrain {
                 true
             }
             None => false,
+        }
+    }
+    /// The oldest tile up to `order` with chunks no one has started to prepare.
+    fn unprepared(&self, order: u64) -> Option<Arc<Job>> {
+        (lock(&self.jobs).values())
+            .filter(|job| job.order <= order && job.next_run.load(Relaxed) < CHUNKS / RUN)
+            .min_by_key(|job| job.order)
+            .cloned()
+    }
+    /// Prepares one run of the tile's chunks, if one is left, and sends the tile after its last.
+    fn prepare(&self, worker: &mut GeneratorWorker, job: &Arc<Job>) {
+        let run = job.next_run.fetch_add(1, Relaxed);
+        if run >= CHUNKS / RUN {
+            return;
+        }
+        for index in run * RUN..(run + 1) * RUN {
+            let (x, z) = (index / SIZE[1] as usize, index % SIZE[1] as usize);
+            let at = ChunkPos::new(job.corner.x + x as i32, job.corner.z + z as i32);
+            *lock(&job.prepared[index]) = worker.gpu_prepare(at);
+        }
+        if job.runs_left.fetch_sub(1, AcqRel) == 1 && !self.send(Some(job.clone())) {
+            job.finish(None);
         }
     }
     /// The chunk from its tile, or None for the CPU to make it.
@@ -334,7 +354,7 @@ fn work(
     folder: &std::path::Path,
     compare: bool,
     shared: &Shared,
-    jobs: &mpsc::Receiver<Arc<Job>>,
+    jobs: &mpsc::Receiver<Option<Arc<Job>>>,
 ) -> Result<(), Error> {
     let start = Instant::now();
     let Terrain {
@@ -370,7 +390,12 @@ fn work(
     };
     loop {
         let job = match jobs.recv_timeout(IDLE) {
-            Ok(job) => job,
+            Ok(Some(job)) => job,
+            // An error shows with the tile.
+            Ok(None) => {
+                let _ = kit.wake();
+                continue;
+            }
             Err(RecvTimeoutError::Timeout) => {
                 kit.sleep();
                 continue;
