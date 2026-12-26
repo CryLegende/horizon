@@ -35,8 +35,10 @@ impl SharedUploads {
         for (buffer, expect) in submitted {
             let (mapped, read) = (buffer.clone(), self.read.clone());
             buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-                if result.is_ok() {
-                    compare(&mapped.slice(..).get_mapped_range(), &expect, &read);
+                if result.is_ok()
+                    && let Ok(copied) = mapped.slice(..).get_mapped_range()
+                {
+                    compare(&copied, &expect, &read);
                 }
             });
         }
