@@ -4353,6 +4353,25 @@ fn slow_batch_feedback_only_paces_socket_guests() {
     }
 }
 
+/// Between two ticks what is ready goes to the game's own player, and to no one else.
+#[test]
+fn ready_chunks_go_between_ticks_to_the_games_own_player_only() {
+    let world = floor_at(0);
+    let socket = "127.0.0.1:25565".parse().unwrap();
+    for (address, left) in [(crate::lan::conn::MEMORY_ADDRESS, 0), (socket, 2)] {
+        let (mut hub, _rx) = hub_with_a_guest();
+        hub.ticks = 3;
+        hub.guests.update(0, |g| {
+            g.address = address;
+            g.loaded = true;
+            g.center = Some(g.view_chunk());
+            g.chunk_queue = vec![(0, 0), (-1, 0)];
+        });
+        hub.update_chunks_in(&world, None, true);
+        assert_eq!(hub.guests[0].chunk_queue.len(), left, "{address}");
+    }
+}
+
 /// A vanilla client gets vanilla's 64 a tick at most; Horizon's gets what it asks for once the rate has
 /// grown there, and asking for anything at all stays bounded.
 #[test]
