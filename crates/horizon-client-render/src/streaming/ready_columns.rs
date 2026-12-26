@@ -1,4 +1,4 @@
-//! Which proto chunks an update has to look at while a pregeneration band is held: those whose
+//! Which proto chunks an update has to look at: those whose
 //! finishing or decoration a change since the last look may have made possible.
 use super::{
     Band, ChunkMembershipDelta, DecorationWait, FxHashMap, FxHashSet, Proto, Ranges, Streaming,
@@ -15,9 +15,10 @@ pub(super) const DECORATED: i32 = 2;
 /// A chunk that can never be a proto again: the chunks held back by one it is beside.
 pub(super) const LOST: i32 = 3;
 
-/// The columns to look at. Only a level with a pregeneration band and all its ground to itself
-/// keeps track; for every other one, and after each change not followed here (the areas, a
-/// column that left, a dropped proto), an update looks at every proto chunk, as it did.
+/// The columns to look at. Only a level that decorates and has all its ground to itself keeps
+/// track; for every other one, and after each change not followed here (the areas, a column
+/// that left, a dropped proto), an update looks at every proto chunk. At a wide render distance
+/// that is tens of thousands of them, many times a tick.
 #[derive(Default)]
 pub(super) struct ReadyColumns {
     tracking: bool,
@@ -139,7 +140,7 @@ pub(super) fn present_protos<'a>(
 impl Streaming {
     /// Bring `ready` up to date before an update looks at it.
     pub(super) fn follow_ready_columns(&mut self, world: &World) {
-        let tracked = self.band.is_some()
+        let tracked = self.decorates
             && self.own.is_none()
             && self.lent.is_none()
             && !self.alias.is_some();
