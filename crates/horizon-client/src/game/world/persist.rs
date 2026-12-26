@@ -2537,6 +2537,9 @@ impl Game<'_> {
         });
         if remove {
             // Remove the live trees after their disk snapshots are complete.
+            // One index of who has which UUID and what rides what, for every root: a teleport at a
+            // long view distance unloads thousands, each of which would scan every entity.
+            let indexed = self.begin_save_index();
             let tree_ids: Vec<u32> = out
                 .values()
                 .flatten()
@@ -2545,6 +2548,7 @@ impl Game<'_> {
                 .filter(|id| Some(*id) != self.riding)
                 .flat_map(|id| self.passenger_tree(id))
                 .collect();
+            self.end_save_index(indexed);
             self.unload_removed_entities(keys);
             self.discard_passenger_entities(&tree_ids);
         }
