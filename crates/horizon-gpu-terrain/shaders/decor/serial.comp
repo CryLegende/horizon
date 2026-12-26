@@ -1,0 +1,21 @@
+// Items `push.first` to `push.first + push.count` in order, in one invocation. A further kind is an
+// include and a case here (and its own .comp for the rounds).
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 1) in;
+#include "world.glsl"
+#include "placement.glsl"
+#include "spring.glsl"
+#include "synthetic.glsl"
+
+void main() {
+    for (item = push.first; item < push.first + push.count; item++) {
+        begin_item();
+        switch (items[item].kind) {
+        case KIND_REPLAY: replay(); break;
+        case KIND_SPRING: run_spring(); break;
+        case KIND_SYNTHETIC: run_synthetic(); break;
+        default: atomicOr(failed, FAILED_UNSUPPORTED); break;
+        }
+    }
+}

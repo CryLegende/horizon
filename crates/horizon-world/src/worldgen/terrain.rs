@@ -164,6 +164,7 @@ pub struct TerrainChunk<'r, B: TerrainBlockStates> {
     block_ticks: ProtoChunkTicks,
     fluid_ticks: ProtoChunkTicks,
     /// The changes of blocks since [`Self::log_writes`], in order.
+    #[allow(clippy::box_collection, reason = "8 bytes in every chunk, not 24")]
     log: Option<Box<Vec<BlockWrite>>>,
 }
 /// One change of a block, as [`TerrainChunk::take_writes`] hands it out.

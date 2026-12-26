@@ -146,13 +146,19 @@ fn differs<T: PartialEq + ?Sized>(what: &str, a: &T, b: &T) -> Option<String> {
 
 pub struct Level {
     pub generator: OverworldGenerator,
+    /// What the synthetic items put.
+    pub leaves: horizon_world::registry::BlockStateId,
 }
 impl Level {
     pub fn open(resources: &str, seed: i64) -> Self {
         let resources = Path::new(resources);
-        let data = GeneratorData::load(&resources.join("worldgen"), registry(resources));
+        let registry = registry(resources);
+        let data = GeneratorData::load(&resources.join("worldgen"), registry);
         let generator = OverworldGenerator::new(data.expect("worldgen"), seed).expect("a level");
-        Self { generator }
+        let leaves = registry
+            .default_state("minecraft:oak_leaves")
+            .expect("leaves");
+        Self { generator, leaves }
     }
     /// The region's terrain, in [`Square::chunks`]' order.
     pub fn terrain(&self, square: &Square) -> Vec<ProtoChunk> {

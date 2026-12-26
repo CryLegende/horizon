@@ -1,0 +1,24 @@
+// Every shader item: whether an item before it changed something it read.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define BACKEND_ROUNDS
+layout(local_size_x = 32) in;
+#include "world.glsl"
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= level.shaded) return;
+    item = lists[KINDS * level.items + i];
+    uint first = items[item].reads_first;
+    for (uint r = first; r < first + read_count[item]; r++) {
+        uint what = reads[r], at = what & ~(READ_COLUMN | READ_SECTION);
+        uint changer = (what & READ_COLUMN) != 0u ? columns[at * 3u + 2u]
+                     : (what & READ_SECTION) != 0u ? filled[at * 3u + 2u]
+                                                   : cubes[at * 3u + 2u];
+        if (changer < item) {
+            uint kind = items[item].kind;
+            lists[kind * level.items + atomicAdd(args.dirty[kind], 1u)] = item;
+            return;
+        }
+    }
+}
