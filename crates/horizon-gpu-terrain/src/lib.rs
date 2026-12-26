@@ -10,7 +10,7 @@ mod rules;
 mod world;
 
 use horizon_core::position::ChunkPos;
-use horizon_gpu_compute::{Frame, Gpu, Kit};
+use horizon_gpu_compute::{Frame, Gpu, Kit, Step};
 use horizon_world::{
     registry::BlockStateId,
     worldgen::generator::{
@@ -18,7 +18,7 @@ use horizon_world::{
         gpu::{Level, Prepared, Tile},
     },
 };
-use program::{PIECES, SIZE, Terrain};
+use program::{PIECES, SIZE, SMALL, Terrain};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -61,6 +61,7 @@ const RUN: usize = 4;
 /// one, then what the GPU made.
 struct Job {
     corner: ChunkPos,
+    size: [i32; 2],
     /// The next run of chunks to prepare, and how many are not done.
     next_run: AtomicUsize,
     runs_left: AtomicUsize,
@@ -72,6 +73,21 @@ struct Job {
     order: u64,
 }
 impl Job {
+    fn chunks(&self) -> usize {
+        (self.size[0] * self.size[1]) as usize
+    }
+    /// The chunk's place in the tile, if it is one of its.
+    fn index(&self, pos: ChunkPos) -> Option<usize> {
+        let (x, z) = (pos.x - self.corner.x, pos.z - self.corner.z);
+        let inside = (0..self.size[0]).contains(&x) && (0..self.size[1]).contains(&z);
+        inside.then(|| (x * self.size[1] + z) as usize)
+    }
+    /// Whether `pos` is in the tile or at most a [`SIZE`] tile beside it.
+    fn near(&self, pos: ChunkPos) -> bool {
+        let gap = |at: i32, from: i32, size: i32| (from - at).max(at - (from + size - 1)).max(0);
+        gap(pos.x, self.corner.x, self.size[0]) <= SIZE[0]
+            && gap(pos.z, self.corner.z, self.size[1]) <= SIZE[1]
+    }
     fn finish(&self, tile: Option<Tile>) {
         let _ = self.tile.set(tile);
         let waiting = lock(&self.waiting).take();
@@ -144,7 +160,7 @@ pub fn shaders(generator: &OverworldGenerator) -> Result<Vec<(&'static str, Vec<
 /// The terrain of one level.
 pub struct GpuTerrain {
     shared: Arc<Shared>,
-    jobs: Mutex<HashMap<(i32, i32), Arc<Job>>>,
+    jobs: Mutex<HashMap<Key, Arc<Job>>>,
     /// None once the level closes, which ends the thread.
     /// A tile to make, or None to take the GPU's memory before the first tile is ready for it.
     send: Mutex<Option<mpsc::Sender<Option<Arc<Job>>>>>,
@@ -216,11 +232,19 @@ impl GpuTerrain {
             0
         }
     }
-    fn job(&self, key: (i32, i32)) -> Arc<Job> {
+    /// The tile to make `pos` with: a [`SMALL`] one around it where no tile is near, else its [`SIZE`] one.
+    fn job(&self, pos: ChunkPos) -> Arc<Job> {
         let mut jobs = lock(&self.jobs);
-        if let Some(job) = jobs.get(&key) {
-            return job.clone();
+        if let Some(job) = find(&jobs, pos) {
+            return job;
         }
+        let small = !jobs.values().any(|job| job.near(pos));
+        let (corner, size) = if small {
+            let corner = ChunkPos::new(pos.x - SMALL[0] / 2, pos.z - SMALL[1] / 2);
+            (corner, SMALL)
+        } else {
+            (big(pos), SIZE)
+        };
         if jobs.len() >= KEPT_TILES {
             let oldest = (jobs.iter())
                 .filter(|(_, job)| job.tile.get().is_some())
@@ -230,17 +254,19 @@ impl GpuTerrain {
                 jobs.remove(&oldest);
             }
         }
+        let chunks = (size[0] * size[1]) as usize;
         let job = Arc::new(Job {
-            corner: ChunkPos::new(key.0 * SIZE[0], key.1 * SIZE[1]),
+            corner,
+            size,
             next_run: AtomicUsize::new(0),
-            runs_left: AtomicUsize::new(CHUNKS / RUN),
-            prepared: (0..CHUNKS).map(|_| Mutex::default()).collect(),
-            untaken: AtomicUsize::new(CHUNKS),
+            runs_left: AtomicUsize::new(chunks / RUN),
+            prepared: (0..chunks).map(|_| Mutex::default()).collect(),
+            untaken: AtomicUsize::new(chunks),
             waiting: Mutex::new(Some(Vec::new())),
             tile: OnceLock::new(),
             order: self.order.fetch_add(1, Relaxed),
         });
-        jobs.insert(key, job.clone());
+        jobs.insert(key(&job), job.clone());
         drop(jobs);
         self.send(None);
         job
@@ -266,7 +292,7 @@ impl GpuTerrain {
             self.shared.wake();
             return false;
         }
-        let job = self.job(place(pos).0);
+        let job = self.job(pos);
         // The oldest tile first, which is the nearest one: a few tiles prepared side by side would
         // all reach the GPU late.
         while let Some(first) = self.unprepared(job.order) {
@@ -283,18 +309,18 @@ impl GpuTerrain {
     /// The oldest tile up to `order` with chunks no one has started to prepare.
     fn unprepared(&self, order: u64) -> Option<Arc<Job>> {
         (lock(&self.jobs).values())
-            .filter(|job| job.order <= order && job.next_run.load(Relaxed) < CHUNKS / RUN)
+            .filter(|job| job.order <= order && job.next_run.load(Relaxed) < job.chunks() / RUN)
             .min_by_key(|job| job.order)
             .cloned()
     }
     /// Prepares one run of the tile's chunks, if one is left, and sends the tile after its last.
     fn prepare(&self, worker: &mut GeneratorWorker, job: &Arc<Job>) {
         let run = job.next_run.fetch_add(1, Relaxed);
-        if run >= CHUNKS / RUN {
+        if run >= job.chunks() / RUN {
             return;
         }
         for index in run * RUN..(run + 1) * RUN {
-            let (x, z) = (index / SIZE[1] as usize, index % SIZE[1] as usize);
+            let (x, z) = (index / job.size[1] as usize, index % job.size[1] as usize);
             let at = ChunkPos::new(job.corner.x + x as i32, job.corner.z + z as i32);
             *lock(&job.prepared[index]) = worker.gpu_prepare(at);
         }
@@ -315,12 +341,12 @@ impl GpuTerrain {
         made
     }
     fn take(&self, worker: &mut GeneratorWorker, pos: ChunkPos) -> Option<ProtoChunk> {
-        let (key, index) = place(pos);
-        let job = lock(&self.jobs).get(&key).cloned()?;
+        let job = find(&lock(&self.jobs), pos)?;
+        let index = job.index(pos)?;
         let tile = job.tile.get()?;
         let prepared = lock(&job.prepared[index]).take()?;
         if job.untaken.fetch_sub(1, Relaxed) == 1 {
-            lock(&self.jobs).remove(&key);
+            lock(&self.jobs).remove(&key(&job));
         }
         let tile = tile.as_ref()?;
         tile.index(pos)?;
@@ -375,12 +401,23 @@ impl Drop for GpuTerrain {
         }
     }
 }
-/// The tile of a chunk, and the chunk's place in it.
-fn place(pos: ChunkPos) -> ((i32, i32), usize) {
+/// A tile by its corner and whether it is a [`SMALL`] one.
+type Key = (i32, i32, bool);
+fn key(job: &Job) -> Key {
+    (job.corner.x, job.corner.z, job.size == SMALL)
+}
+/// The corner of the [`SIZE`] tile of a chunk.
+fn big(pos: ChunkPos) -> ChunkPos {
     let [nx, nz] = SIZE;
-    let index = pos.x.rem_euclid(nx) * nz + pos.z.rem_euclid(nz);
-    let key = (pos.x.div_euclid(nx), pos.z.div_euclid(nz));
-    (key, index as usize)
+    ChunkPos::new(pos.x.div_euclid(nx) * nx, pos.z.div_euclid(nz) * nz)
+}
+/// The tile that has `pos`: a small one first, which was asked for before the big one over it.
+fn find(jobs: &HashMap<Key, Arc<Job>>, pos: ChunkPos) -> Option<Arc<Job>> {
+    let small = (jobs.values()).find(|job| job.size == SMALL && job.index(pos).is_some());
+    let corner = big(pos);
+    small
+        .or_else(|| jobs.get(&(corner.x, corner.z, false)))
+        .cloned()
 }
 
 /// Compiles the program and makes tiles until the level closes or something is wrong.
@@ -394,6 +431,7 @@ fn work(
     let start = Instant::now();
     let Terrain {
         program,
+        mut small,
         world,
         palette,
         level,
@@ -448,7 +486,9 @@ fn work(
         let start = Instant::now();
         let made = kit
             .wake()
-            .and_then(|frames| tile(&world, &palette, level, &mut kit, &frames[0], &job));
+            .and_then(|frames| {
+                tile(&world, &palette, level, &mut kit, &frames[0], &mut small, &job)
+            });
         counts.tiles.fetch_add(1, Relaxed);
         (counts.gpu_micros).fetch_add(start.elapsed().as_micros() as u64, Relaxed);
         match made {
@@ -468,6 +508,7 @@ fn tile(
     level: Level,
     kit: &mut Kit,
     frame: &Frame,
+    small: &mut Vec<Step>,
     job: &Job,
 ) -> Result<Option<Tile>, Error> {
     let (mut heads, mut pieces) = (Vec::new(), Vec::new());
@@ -489,7 +530,7 @@ fn tile(
     if pieces.len() as u64 * 4 > PIECES {
         return Ok(None);
     }
-    let [world, origins] = world.place(job.corner);
+    let [world, origins] = world.place(job.corner, job.size);
     let mut used = Vec::new();
     for (name, words) in [
         ("world", world),
@@ -502,7 +543,12 @@ fn tile(
         }
         used.push((name, words.len() as u64 * 4));
     }
-    let packed = kit.run(frame, &used)?[0] as usize / 4;
+    let sizes = if job.size == SMALL {
+        kit.run_steps(small, frame, &used)?
+    } else {
+        kit.run(frame, &used)?
+    };
+    let packed = sizes[0] as usize / 4;
     let read = |name: &str| -> Vec<u32> {
         frame
             .words(name)
@@ -522,7 +568,7 @@ fn tile(
     let words = &frame.words("host_packed")[..packed];
     Ok(Some(Tile {
         corner: job.corner,
-        size: SIZE,
+        size: job.size,
         level,
         palette: palette.clone(),
         info,

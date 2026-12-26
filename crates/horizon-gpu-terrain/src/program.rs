@@ -28,6 +28,9 @@ use std::{collections::HashMap, sync::Arc};
 
 /// Chunks along X and Z in a tile.
 pub const SIZE: [i32; 2] = [16, 16];
+/// The tile made first where no tile is near, so that the chunks around a player who just arrived don't
+/// wait for a whole one. Every buffer of [`SIZE`] holds it, and every shader takes its size from `world`.
+pub const SMALL: [i32; 2] = [8, 8];
 /// Bytes of structure pieces a tile may hold (32 each).
 pub const PIECES: u64 = 2 << 20;
 /// The depth intervals of the climate boxes that `names.glsl` has room for.
@@ -196,6 +199,8 @@ impl Modules {
 /// What a tile is made with.
 pub struct Terrain {
     pub program: Program,
+    /// The passes of a [`SMALL`] tile.
+    pub small: Vec<Step>,
     pub world: World,
     pub palette: Arc<[BlockStateId]>,
     pub level: Level,
@@ -509,16 +514,17 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         columns: graph.columns.len() as u32,
         lattices: graph.lattices.len() as u32,
         column_noises: column_noises.len() as u32,
-        near: near * (16 * (SIZE[0] + SIZE[1]) as u32 + 384),
+        near,
     };
     buffers.extend(memory(&counts, &room));
     let shaders = (SHADERS.into_iter()).map(|(name, _)| (name, modules.0[name].finish()));
     Ok(Terrain {
+        small: steps(&counts, SMALL),
         program: Program {
             shaders: shaders.collect(),
             buffers,
             bind: BIND.to_vec(),
-            steps: steps(&counts),
+            steps: steps(&counts, SIZE),
             frames: 1,
         },
         world,
@@ -654,13 +660,16 @@ struct Counts {
     near: u32,
 }
 /// Quart columns: with the climate's border, with the biomes' and with the zoom's.
-const fn quarts(border: u32) -> u32 {
-    (4 * SIZE[0] as u32 + border) * (4 * SIZE[1] as u32 + border)
+const fn quarts([x, z]: [i32; 2], border: u32) -> u32 {
+    (4 * x as u32 + border) * (4 * z as u32 + border)
 }
-const BORDERED: u32 = quarts(24);
-const CLIMATES: u32 = quarts(8);
-const BIOMES: u32 = quarts(2);
-const CELLS: u32 = 35 * (SIZE[0] as u32 + 2) * (SIZE[1] as u32 + 2);
+const fn cells([x, z]: [i32; 2]) -> u32 {
+    35 * (x as u32 + 2) * (z as u32 + 2)
+}
+/// Rows of a tile's near lattice, of `near` of them a side.
+const fn near_points(near: u32, [x, z]: [i32; 2]) -> u32 {
+    near * (16 * (x + z) as u32 + 384)
+}
 
 /// What comes back, and the buffer it comes back in.
 const COPIED: [(&str, &str); 6] = [
@@ -677,21 +686,22 @@ const PACKED_WORDS: usize = 12;
 fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
     let chunks = CHUNKS;
     let points: u64 = counts.points.iter().map(|v| u64::from(*v)).product();
+    let near = u64::from(near_points(counts.near, SIZE).max(1));
     let words = [
         (
             "axes",
             u64::from(3 * counts.rows * counts.points.iter().sum::<u32>()),
         ),
-        ("columns", u64::from(counts.columns * BORDERED)),
+        ("columns", u64::from(counts.columns * quarts(SIZE, 24))),
         ("lattice", u64::from(counts.lattices) * points),
         ("heads", chunks),
-        ("surface", u64::from(BORDERED)),
-        ("cells", u64::from(CELLS)),
+        ("surface", u64::from(quarts(SIZE, 24))),
+        ("cells", u64::from(cells(SIZE))),
         ("info", 2 * chunks),
         ("mask", 3072 * chunks),
         ("codes", 24576 * chunks),
-        ("biomes", 24 * u64::from(BIOMES)),
-        ("fiddles", 98 * u64::from(BIOMES)),
+        ("biomes", 24 * u64::from(quarts(SIZE, 2))),
+        ("fiddles", 98 * u64::from(quarts(SIZE, 2))),
         ("tops", 13 * 256 * chunks),
         ("result", 24576 * chunks),
         ("updates", 3072 * chunks),
@@ -702,10 +712,10 @@ fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
         ("path", 6 * 112 * u64::from(room.tunnels)),
         ("widths", 384 * u64::from(room.canyons)),
         ("checks", 4 * u64::from(room.tunnels)),
-        ("climates", (6 + 3 * DEPTHS as u64) * u64::from(CLIMATES)),
+        ("climates", (6 + 3 * DEPTHS as u64) * u64::from(quarts(SIZE, 8))),
         ("packed", u64::from(room.packed)),
         ("sections", 96 * chunks),
-        ("near_axes", 3 * u64::from(counts.near.max(1))),
+        ("near_axes", 3 * near),
         ("flat_heights", 256 * chunks),
         (
             "column_noises",
@@ -723,12 +733,19 @@ fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
 
 /// The passes in their order. None may hold the GPU for long, not even an idle one whose clocks are a
 /// twelfth of the full ones: big ones are cut into parts.
-fn steps(counts: &Counts) -> Vec<Step> {
-    let chunks = CHUNKS as u32;
+fn steps(counts: &Counts, size: [i32; 2]) -> Vec<Step> {
+    let chunks = (size[0] * size[1]) as u32;
+    let [bordered, climates, biomes] = [24, 8, 2].map(|border| quarts(size, border));
+    let near = near_points(counts.near, size);
+    let [across, up] = counts.cell;
+    let points = [
+        16 * size[0] as u32 / across + 1,
+        counts.points[1],
+        16 * size[1] as u32 / across + 1,
+    ];
     let mut out = Vec::new();
     let run = |shader, first: u32, groups| {
-        let [x, y, z] = counts.points;
-        let [across, up] = counts.cell;
+        let [x, y, z] = points;
         Step::Run {
             shader,
             push: vec![
@@ -741,7 +758,7 @@ fn steps(counts: &Counts) -> Vec<Step> {
                 across,
                 counts.rows,
                 first,
-                SIZE[1] as u32,
+                size[1] as u32,
             ],
             groups,
         }
@@ -758,28 +775,28 @@ fn steps(counts: &Counts) -> Vec<Step> {
         // The blocks above what the noise fills are air; no pass writes their codes.
         out.push(Step::Fill("codes", u32::from_ne_bytes([IS_AIR as u8; 4])));
     }
-    let coordinates: u32 = counts.points.iter().sum();
+    let coordinates: u32 = points.iter().sum();
     out.push(run(
         "axes",
         0,
         Groups::Direct([coordinates.div_ceil(64), counts.rows, 1]),
     ));
-    each(&mut out, "columns", BORDERED, 1 << 15, 64);
-    each(&mut out, "surface", BORDERED, BORDERED, 64);
+    each(&mut out, "columns", bordered, 1 << 15, 64);
+    each(&mut out, "surface", bordered, bordered, 64);
     if counts.aquifers {
-        each(&mut out, "cells", CELLS, 1 << 17, 64);
+        each(&mut out, "cells", cells(size), 1 << 17, 64);
     }
     each(&mut out, "info", chunks, chunks, 64);
-    each(&mut out, "near", counts.near, counts.near, 64);
+    each(&mut out, "near", near, near, 64);
     each(
         &mut out,
         "lattice",
-        counts.points.iter().product(),
+        points.iter().product(),
         1 << 19,
         64,
     );
     if counts.carvers {
-        let origins = (SIZE[0] + 16) as u32 * (SIZE[1] + 16) as u32;
+        let origins = (size[0] + 16) as u32 * (size[1] + 16) as u32;
         each(&mut out, "origins", origins, origins, 64);
         // The tunnels, and then those they split into.
         for round in 0..2 {
@@ -795,10 +812,10 @@ fn steps(counts: &Counts) -> Vec<Step> {
     }
     each(&mut out, "tops", chunks * 256, 1 << 18, 64);
     if counts.climate {
-        each(&mut out, "climate", CLIMATES, 1 << 15, 64);
+        each(&mut out, "climate", climates, 1 << 15, 64);
     }
-    each(&mut out, "biomes", BIOMES, 1 << 18, 64);
-    each(&mut out, "fiddles", BIOMES * 98, 1 << 22, 64);
+    each(&mut out, "biomes", biomes, 1 << 18, 64);
+    each(&mut out, "fiddles", biomes * 98, 1 << 22, 64);
     each(&mut out, "noises", chunks, 512, 1);
     each(&mut out, "walk", chunks * 256, 1 << 15, 64);
     each(&mut out, "flatten", chunks * 256, 1 << 18, 64);
