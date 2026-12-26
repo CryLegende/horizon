@@ -4,7 +4,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 layout(local_size_x = 16, local_size_y = 16) in;
-const uint LAYERS = 8u;
+const uint LAYERS = 12u;
 shared Entry along_x[16u * LAYERS], along_z[16u * LAYERS], level[LAYERS];
 // Generated: a noise's first row and how many it has, and what X and Z are scaled by.
 uvec2 noise_rows(const uint k) { return uvec2(k); }

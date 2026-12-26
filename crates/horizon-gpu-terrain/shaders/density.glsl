@@ -133,6 +133,31 @@ SPLINE(spline1, spline0)
 SPLINE(spline2, spline1)
 SPLINE(spline3, spline2)
 
+#include "simplex.glsl"
+// `DistanceToPointSampler`, Euclid's.
+float distance_to(const ivec3 p, const int x, const int y, const int z) {
+    float dx = float(x - p.x), dy = float(y - p.y), dz = float(z - p.z);
+    return float(sqrt(double(dx * dx + dy * dy + dz * dz)));
+}
+// `EndIslandSampler`: the tallest of the 25x25 islands around a column. Java's divisions truncate toward zero.
+float end_islands(const ivec3 p, const uint table) {
+    ivec2 at = ivec2(p.x / 8, p.z / 8), center = ivec2(at.x / 2, at.y / 2), local = at - center * 2;
+    float height_ = -100.0;
+    for (int ox = -12; ox <= 12; ox++) {
+        for (int oz = -12; oz <= 12; oz++) {
+            ivec2 island = center + ivec2(ox, oz);
+            if (int64_t(island.x) * int64_t(island.x) + int64_t(island.y) * int64_t(island.y) <= 4096L) continue;
+            if (less_equal(uintBitsToFloat(0xbf666666u), simplex(table, double(island.x), double(island.y)))) continue;
+            float size_ = float(abs(island.x)) * 3439.0 + float(abs(island.y)) * 147.0;
+            float scale = float(int(int64_t(size_) % 13L)) + 9.0;
+            float dx = float(local.x - ox * 2), dz = float(local.y - oz * 2);
+            float candidate = 100.0 - float(sqrt(double(dx * dx + dz * dz))) * scale;
+            height_ = java_max(height_, java_min(java_max(candidate, -100.0), 80.0));
+        }
+    }
+    return (height_ - 8.0) * 0.0078125;
+}
+
 // What only the generated functions call. A compiler drops what nothing calls, so the stubs they replace call `keep`.
 ivec3 on_the_floor(const ivec3 p) { return ivec3(p.x, 0, p.z); }
 float gradient(const int at, const int low, const int high, const int from, const float value, const float factor) {
@@ -162,7 +187,8 @@ void set_lattice(const uint k, const uint at, const uint points, const float v) 
 float keep(const ivec3 p) {
     float v = noise(0u, 0u, on_the_floor(p)) + scaled_noise(0u, 0u, p, 0.0lf, 0.0lf) + turned_noise(0u, 0u, p) + scaled_turned_noise(0u, 0u, p)
         + shifted_noise(0u, 0u, p, 0.0lf, 0.0lf, 0.0, 0.0, 0.0) + stack(0u, 0u) + gradient(axis_of(p, 0u), 0, 0, 0, 0.0, 0.0)
-        + spline0(0u, vec4(0.0)) + spline1(0u, vec4(0.0)) + spline2(0u, vec4(0.0)) + spline3(0u, vec4(0.0));
+        + spline0(0u, vec4(0.0)) + spline1(0u, vec4(0.0)) + spline2(0u, vec4(0.0)) + spline3(0u, vec4(0.0))
+        + end_islands(p, 0u) + distance_to(p, 0, 0, 0);
     v = choice(leaky(v, v), root_of(v), blend(v, v, v), column_value(0u, 0u), negate(absolute(v)));
     v = java_clamp(java_min(v, v), java_max(v, v), squeeze(v)) + bulk_min(v, v) + bulk_max(v, v) + divide(v, v);
     set_column(0u, 0u, v);

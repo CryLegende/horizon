@@ -73,6 +73,12 @@ pub enum SamplerShape<'a> {
         axes: [super::graph::UpscaleAxis; 3],
     },
     WorldField(WorldField),
+    /// The outer End's islands, a function of X and Z alone.
+    EndIslands(&'a crate::noise::SimplexNoise),
+    DistanceToPoint {
+        point: [i32; 3],
+        metric: super::DistanceMetric,
+    },
     BlendDensity(&'a Arc<dyn DensitySampler>),
     Spline {
         root: SplineChild,

@@ -1,8 +1,10 @@
 //! Makes a square of chunks on the GPU and on the CPU, compares them, and says how long each took.
 //!
-//!     gpu_terrain_check <prepared game files> <cache folder> <seed> <first tile x,z> <tiles a side>
+//!     gpu_terrain_check <prepared game files> <cache folder> <seed> <first tile x,z> <tiles a side> \
+//!         [overworld | the_nether | the_end] [--plant | --dump <folder>]
 //!
 //! A tile is 16x16 chunks. With `--dump <folder>` it only writes the level's shaders there, which needs no GPU.
+//! With `--plant` it changes a block of one of the GPU's chunks and fails unless that is reported.
 use horizon_core::{nbt::Tag, position::ChunkPos};
 use horizon_gpu_terrain::GpuTerrain;
 use horizon_world::{
@@ -49,11 +51,21 @@ fn main() {
     let [resources, folder, seed, corner, tiles, more @ ..] = &args[..] else {
         panic!("see the first lines of this example");
     };
+    let (dimension, more) = match more {
+        [first, rest @ ..] if !first.starts_with('-') => (first.as_str(), rest),
+        _ => ("overworld", more),
+    };
+    let plant = more.first().is_some_and(|flag| flag == "--plant");
     let resources = Path::new(resources);
     let data = GeneratorData::load(&resources.join("worldgen"), registry(resources));
     let seed = seed.parse().expect("a seed");
-    let generator = OverworldGenerator::new(data.expect("worldgen"), seed).expect("a level");
-    if let [_, dump] = more {
+    let dimension = format!("minecraft:{dimension}");
+    let data = data.expect("worldgen");
+    let generator = OverworldGenerator::for_dimension(data, seed, "minecraft:normal", &dimension)
+        .expect("a level");
+    if let [flag, dump] = more
+        && flag == "--dump"
+    {
         let start = Instant::now();
         let shaders = horizon_gpu_terrain::shaders(&generator).expect("a level for the GPU");
         println!("{} shaders in {:?}", shaders.len(), start.elapsed());
@@ -102,6 +114,11 @@ fn main() {
                         }
                         if compare || made.is_none() {
                             let cpu = worker.generate_proto(pos).expect("a chunk");
+                            let mut made = made;
+                            if let Some(made) = made.as_mut().filter(|_| plant && pos == chunks[0])
+                            {
+                                made.plant_difference();
+                            }
                             if let Some(what) = made.and_then(|made| cpu.first_difference(&made)) {
                                 println!("chunk {} {}: wrong {what}", pos.x, pos.z);
                                 wrong.fetch_add(1, Relaxed);
@@ -129,5 +146,6 @@ fn main() {
         counts.gpu_micros.load(Relaxed) as f64 / 1000.0 / counts.tiles.load(Relaxed).max(1) as f64,
         counts.wrong_chunks.load(Relaxed),
     );
-    assert_eq!(wrong as u64 + counts.wrong_chunks.load(Relaxed), 0);
+    let expected = u64::from(plant);
+    assert_eq!(wrong as u64 + counts.wrong_chunks.load(Relaxed), expected);
 }

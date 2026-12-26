@@ -16,7 +16,7 @@ bool exact_skip(uint id, int y) {
     double ny = (double(y) - 0.5lf - e.y) / e.vertical;
     if (nx * nx + nz * nz >= 1.0lf) return true;
     return e.canyon >= 0
-        ? (nx * nx + nz * nz) * widen(widths[uint(e.canyon) * 384u + uint(y + 63)]) + ny * ny / 6.0lf >= 1.0lf
+        ? (nx * nx + nz * nz) * widen(widths[uint(e.canyon) * 384u + uint(y - MIN_Y - 1)]) + ny * ny / 6.0lf >= 1.0lf
         : ny <= e.floor_ || nx * nx + ny * ny + nz * nz >= 1.0lf;
 }
 void main() {
@@ -37,10 +37,10 @@ void main() {
         uint word = 0u;
         for (int y = high; y > low; y--) {
             float ny = (float(y - low) - center) * along;
-            float sum = canyon >= 0 ? flat_ * widths[uint(canyon) * 384u + uint(y + 63)] + ny * ny * uintBitsToFloat(0x3e2aaaabu) : flat_ + ny * ny;
+            float sum = canyon >= 0 ? flat_ * widths[uint(canyon) * 384u + uint(y - MIN_Y - 1)] + ny * ny * uintBitsToFloat(0x3e2aaaabu) : flat_ + ny * ny;
             bool skip = sum > 1.0 || (canyon < 0 && ny < floor_);
             if (absolute(sum - 1.0) < CLOSE || flat_ > 1.0 - CLOSE || (canyon < 0 && absolute(ny - floor_) < CLOSE)) skip = exact_skip(id, y);
-            uint bit = uint(y + 64);
+            uint bit = uint(y - MIN_Y);
             if (!skip) word |= 1u << (bit & 31u);
             if ((bit & 31u) == 0u || y == low + 1) {
                 if (word != 0u) mask[base + (bit >> 5)] |= word;

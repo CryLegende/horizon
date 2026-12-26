@@ -18,7 +18,9 @@ use horizon_gpu_compute::{
 use horizon_world::{
     registry::BlockStateId,
     worldgen::{
-        aquifer::AquiferField, generator::gpu::Parts, material_condition::MaterialRule,
+        aquifer::AquiferField,
+        generator::gpu::{Biomes, Level, Parts},
+        material_condition::MaterialRule,
         router::RouterField,
     },
 };
@@ -30,8 +32,14 @@ pub const SIZE: [i32; 2] = [16, 16];
 pub const PIECES: u64 = 2 << 20;
 /// The depth intervals of the climate boxes that `names.glsl` has room for.
 const DEPTHS: usize = 4;
-/// The highest block of an ore vein plus one, there.
+/// The highest block of an ore vein plus one, in the Overworld.
 const VEIN_TOP: i32 = 51;
+/// The block rows a chunk has in the shaders' buffers, however many the level's noise fills.
+const ROWS: u32 = 384;
+/// `code.glsl`'s codes of what fills the room up to the sea level.
+const IS_AIR: u32 = 1;
+const IS_WATER: u32 = 2;
+const IS_LAVA: u32 = 3;
 
 macro_rules! shaders {
     ($($name:literal),* $(,)?) => {
@@ -190,6 +198,7 @@ pub struct Terrain {
     pub program: Program,
     pub world: World,
     pub palette: Arc<[BlockStateId]>,
+    pub level: Level,
 }
 
 /// The program for the level, or why its terrain can't be the GPU's.
@@ -202,15 +211,17 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
     }
     let router = |field| parts.router.get(field);
 
+    let level = parts.level;
     // The climate's columns come first (`C_OFFSET` and so on).
     let depth = graph.shape(router(RouterField::Depth))?;
-    let SamplerShape::Binary {
-        operation: BinaryOp::Add,
-        left: gradient,
-        right: offset,
-    } = *depth
-    else {
-        return Err("the biomes' depth is not a gradient and an offset".into());
+    let (gradient, offset) = match *depth {
+        SamplerShape::Binary {
+            operation: BinaryOp::Add,
+            left,
+            right,
+        } => (Some(left), right),
+        SamplerShape::Constant(0.0) => (None, router(RouterField::Depth)),
+        _ => return Err("the biomes' depth is not a gradient and an offset".into()),
     };
     let climate = [
         offset,
@@ -220,12 +231,19 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         router(RouterField::Erosion),
         router(RouterField::Ridges),
     ];
-    for (k, sampler) in climate.into_iter().enumerate() {
-        if graph.column(sampler)? != k as u32 {
-            return Err("two climate values are the same".into());
-        }
+    for sampler in climate {
+        graph.own_column(sampler)?;
     }
-    modules.density("biomes", "depth_gradient", &mut graph, Kind::Step, gradient)?;
+    match gradient {
+        Some(gradient) => {
+            modules.density("biomes", "depth_gradient", &mut graph, Kind::Step, gradient)?;
+        }
+        None => modules
+            .get("biomes")
+            .define("depth_gradient", |body, _| -> Result<_, Error> {
+                Ok(Some(body.float(0.0)))
+            })?,
+    }
 
     // Every block: this finds what is interpolated. The density's own corners come before the veins'.
     let density = router(RouterField::FinalDensity);
@@ -233,35 +251,36 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
     let density_lattices = graph.lattices.len();
     let mut found = Vec::new();
     veins(parts.rule, &mut found, true)?;
-    let [first, second] = &found[..] else {
-        return Err("there are not two ore veins".into());
+    let stone = palette.number(parts.default_block);
+    let mut vein_blocks = vec![stone];
+    if !found.is_empty() {
+        let [first, second] = &found[..] else {
+            return Err("there are not two ore veins".into());
+        };
+        if (1..3).any(|k| !Arc::ptr_eq(first.samplers[k], second.samplers[k])) {
+            return Err("the ore veins differ in more than their density".into());
+        }
+        for (name, sampler) in [
+            ("vein_density_0", first.samplers[0]),
+            ("vein_density_1", second.samplers[0]),
+            ("vein_richness", first.samplers[1]),
+            ("vein_gap", first.samplers[2]),
+        ] {
+            modules.density("blocks", name, &mut graph, Kind::Blocks, sampler)?;
+        }
+        modules.set("VEIN_CHANCE_0", Value::Float(first.chance))?;
+        modules.set("VEIN_CHANCE_1", Value::Float(second.chance))?;
+        for vein in [first, second] {
+            vein_blocks.extend(vein.blocks.map(|block| palette.number(block)));
+        }
+    }
+    let vein_top = if found.is_empty() {
+        level.min_y - 64
+    } else {
+        VEIN_TOP
     };
-    if (1..3).any(|k| !Arc::ptr_eq(first.samplers[k], second.samplers[k])) {
-        return Err("the ore veins differ in more than their density".into());
-    }
-    for (name, sampler) in [
-        ("vein_density_0", first.samplers[0]),
-        ("vein_density_1", second.samplers[0]),
-        ("vein_richness", first.samplers[1]),
-        ("vein_gap", first.samplers[2]),
-    ] {
-        modules.density("blocks", name, &mut graph, Kind::Blocks, sampler)?;
-    }
-    let barrier = parts.aquifer(AquiferField::Barrier);
-    modules.density("blocks", "barrier", &mut graph, Kind::Point, barrier)?;
-    modules.set("VEIN_CHANCE_0", Value::Float(first.chance))?;
-    modules.set("VEIN_CHANCE_1", Value::Float(second.chance))?;
-    let mut vein_blocks = vec![
-        palette.number(
-            parts
-                .data
-                .registry()
-                .default_state("minecraft:stone")
-                .ok_or("no stone")?,
-        ),
-    ];
-    for vein in [first, second] {
-        vein_blocks.extend(vein.blocks.map(|block| palette.number(block)));
+    if let Some(barrier) = parts.aquifer(AquiferField::Barrier) {
+        modules.density("blocks", "barrier", &mut graph, Kind::Point, barrier)?;
     }
 
     // The corners. Their noises have to have the first rows: only those have their axes worked out.
@@ -286,8 +305,19 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         })?;
     let table_rows = graph.row_count();
 
-    surface(&mut modules, &mut graph, parts)?;
-    aquifer(&mut modules, &mut graph, parts)?;
+    let aquifers = parts.aquifer(AquiferField::Barrier).is_some();
+    let surface_level = if aquifers {
+        surface(&mut modules, &mut graph, parts)?;
+        aquifer(&mut modules, &mut graph, parts)?;
+        None
+    } else {
+        // Without aquifers only the surface rules read it.
+        let level = graph.unwrapped(router(RouterField::ChunkSurfaceLevel))?;
+        let SamplerShape::Constant(value) = *graph.shape(level)? else {
+            return Err("a surface that is searched for without aquifers".into());
+        };
+        Some(value.floor() as i32)
+    };
 
     let mut rules = Rules::new(&mut graph, parts, &mut palette, vein_blocks)?;
     rules.write(modules.get("walk"))?;
@@ -307,20 +337,26 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
     modules.table("noise_scale", &scales.collect::<Vec<_>>())?;
 
     let near_rows = graph.near_rows()?;
-    modules.table(
-        "near_row",
-        &near_rows.iter().copied().map(one).collect::<Vec<_>>(),
-    )?;
-    let scales = graph
-        .near
-        .iter()
-        .map(|near| near.scale.map(Value::Double).to_vec());
-    modules.table("near_scale", &scales.collect::<Vec<_>>())?;
+    let mut rows: Vec<_> = near_rows.iter().copied().map(one).collect();
+    let mut scales: Vec<_> = (graph.near.iter())
+        .map(|near| near.scale.map(Value::Double).to_vec())
+        .collect();
+    if rows.is_empty() {
+        // Nothing reads them, but a list has an entry.
+        rows.push(one(0));
+        scales.push([0.0; 3].map(Value::Double).to_vec());
+    }
+    modules.table("near_row", &rows)?;
+    modules.table("near_scale", &scales)?;
 
-    let climate = Climate::new(parts)?;
-    if climate.depths.len() != DEPTHS {
+    let mut climate = Climate::new(parts)?;
+    if climate.depths.len() > DEPTHS {
         return Err("the biomes have other depths".into());
     }
+    // Intervals without a box are never the nearest.
+    climate.depths.resize(DEPTHS, [0; 2]);
+    let end = *climate.starts.last().expect("the first one's start");
+    climate.starts.resize(DEPTHS + 1, end);
     modules.table(
         "depth_start",
         &climate.starts.iter().copied().map(one).collect::<Vec<_>>(),
@@ -376,7 +412,59 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
     }
     let room = Room::new();
     let near = graph.near.len() as u32;
+    let world = World::new(parts, &mut palette, SIZE)?;
+    let [caves, canyons] = world.carvers;
+    let cell = graph.cell.ok_or("a density that is not interpolated")?;
+    let [cell_xz, cell_y] = [cell[0], cell[1]];
+    let fluid = if parts.default_fluid
+        == parts
+            .data
+            .registry()
+            .default_state("minecraft:air")
+            .ok_or("no air")?
+    {
+        IS_AIR
+    } else if parts.default_fluid
+        == parts
+            .data
+            .registry()
+            .default_state("minecraft:water")
+            .ok_or("no water")?
+    {
+        IS_WATER
+    } else {
+        IS_LAVA
+    };
+    let end = match parts.biomes {
+        Biomes::End(ids) => Some(ids),
+        Biomes::Climate(_) => None,
+    };
     for (name, value) in [
+        ("MIN_Y", level.min_y),
+        ("SEA_LEVEL", level.sea_level),
+        ("CELL_XZ", cell_xz),
+        ("CELL_Y", cell_y),
+        ("VEIN_TOP", vein_top),
+        ("SURFACE_LEVEL", surface_level.unwrap_or(0)),
+    ] {
+        modules.set(name, Value::Int(value))?;
+    }
+    for (name, value) in [
+        ("AQUIFERS", aquifers),
+        ("LEGACY", level.legacy),
+        ("END_BIOMES", end.is_some()),
+    ] {
+        modules.set(name, Value::Bool(value))?;
+    }
+    for (i, id) in end.into_iter().flatten().enumerate() {
+        modules.set(&format!("B_END_{i}"), Value::Uint(id.0))?;
+    }
+    for (name, value) in [
+        ("NOISE_HEIGHT", level.noise_height as u32),
+        ("QUARTS", level.height as u32 / 4),
+        ("FLUID", fluid),
+        ("CAVES", caves),
+        ("CANYONS", canyons),
         ("COLUMNS", graph.columns.len() as u32),
         ("LATTICES", graph.lattices.len() as u32),
         ("COLUMN_NOISES", column_noises.len() as u32),
@@ -389,7 +477,6 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
     ] {
         modules.set(name, Value::Uint(value))?;
     }
-    let world = World::new(parts, &mut palette, SIZE)?;
     let words = |values: &[f32]| values.iter().flat_map(|v| v.to_le_bytes()).collect();
     let [rows, permutations, spline_nodes, spline_points] = graph.buffers();
     let mut buffers = vec![
@@ -405,7 +492,19 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         ("beards", Memory::Input(48 * CHUNKS)),
         ("pieces", Memory::Input(PIECES)),
     ];
+    let points = [
+        (16 * SIZE[0] / cell_xz) as u32 + 1,
+        (level.noise_height / cell_y) as u32 + 1,
+        (16 * SIZE[1] / cell_xz) as u32 + 1,
+    ];
     let counts = Counts {
+        points,
+        cell: [cell_xz as u32, cell_y as u32],
+        noise_height: level.noise_height as u32,
+        sections: level.height as u32 / 16,
+        aquifers,
+        carvers: caves + canyons > 0,
+        climate: end.is_none(),
         rows: table_rows,
         columns: graph.columns.len() as u32,
         lattices: graph.lattices.len() as u32,
@@ -424,6 +523,7 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         },
         world,
         palette: palette.blocks(),
+        level,
     })
 }
 
@@ -451,7 +551,7 @@ fn surface<'a>(
     parts: &Parts<'a>,
 ) -> Result<(), Error> {
     let other = "the surface is not searched for as in the Overworld";
-    let search = graph.unwrapped(parts.aquifer(AquiferField::SurfaceLevel))?;
+    let search = graph.unwrapped(parts.aquifer(AquiferField::SurfaceLevel).ok_or(other)?)?;
     let shape = graph.shape(search)?;
     let SamplerShape::Surface {
         density,
@@ -490,11 +590,12 @@ fn aquifer<'a>(
     parts: &Parts<'a>,
 ) -> Result<(), Error> {
     let other = "the aquifers are not the Overworld's";
+    let field = |field| parts.aquifer(field).ok_or(other);
     let SamplerShape::Binary {
         operation: BinaryOp::Minimum { .. },
         left: exclusion_a,
         right,
-    } = *graph.shape(parts.aquifer(AquiferField::Exclusion))?
+    } = *graph.shape(field(AquiferField::Exclusion)?)?
     else {
         return Err(other.into());
     };
@@ -508,9 +609,9 @@ fn aquifer<'a>(
     for (name, sampler) in [
         ("exclusion_a", exclusion_a),
         ("exclusion_b", exclusion_b),
-        ("floodedness", parts.aquifer(AquiferField::Floodedness)),
-        ("spread", parts.aquifer(AquiferField::Spread)),
-        ("lava", parts.aquifer(AquiferField::Lava)),
+        ("floodedness", field(AquiferField::Floodedness)?),
+        ("spread", field(AquiferField::Spread)?),
+        ("lava", field(AquiferField::Lava)?),
     ] {
         modules.density("cells", name, graph, Kind::Point, sampler)?;
     }
@@ -537,14 +638,21 @@ impl Room {
     }
 }
 struct Counts {
+    /// The density's corners in a tile, and the blocks between them across and up.
+    points: [u32; 3],
+    cell: [u32; 2],
+    noise_height: u32,
+    /// The level's sections.
+    sections: u32,
+    aquifers: bool,
+    carvers: bool,
+    climate: bool,
     rows: u32,
     columns: u32,
     lattices: u32,
     column_noises: u32,
     near: u32,
 }
-/// The density's corners in a tile.
-const POINTS: [u32; 3] = [4 * SIZE[0] as u32 + 1, 49, 4 * SIZE[1] as u32 + 1];
 /// Quart columns: with the climate's border, with the biomes' and with the zoom's.
 const fn quarts(border: u32) -> u32 {
     (4 * SIZE[0] as u32 + border) * (4 * SIZE[1] as u32 + border)
@@ -568,11 +676,11 @@ const PACKED_WORDS: usize = 12;
 
 fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
     let chunks = CHUNKS;
-    let points: u64 = POINTS.iter().map(|v| u64::from(*v)).product();
+    let points: u64 = counts.points.iter().map(|v| u64::from(*v)).product();
     let words = [
         (
             "axes",
-            u64::from(3 * counts.rows * POINTS.iter().sum::<u32>()),
+            u64::from(3 * counts.rows * counts.points.iter().sum::<u32>()),
         ),
         ("columns", u64::from(counts.columns * BORDERED)),
         ("lattice", u64::from(counts.lattices) * points),
@@ -597,7 +705,7 @@ fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
         ("climates", (6 + 3 * DEPTHS as u64) * u64::from(CLIMATES)),
         ("packed", u64::from(room.packed)),
         ("sections", 96 * chunks),
-        ("near_axes", 3 * u64::from(counts.near)),
+        ("near_axes", 3 * u64::from(counts.near.max(1))),
         ("flat_heights", 256 * chunks),
         (
             "column_noises",
@@ -619,22 +727,38 @@ fn steps(counts: &Counts) -> Vec<Step> {
     let chunks = CHUNKS as u32;
     let mut out = Vec::new();
     let run = |shader, first: u32, groups| {
-        let [x, y, z] = POINTS;
+        let [x, y, z] = counts.points;
+        let [across, up] = counts.cell;
         Step::Run {
             shader,
-            push: vec![x, y, z, 1, 4, 8, 4, counts.rows, first, SIZE[1] as u32],
+            push: vec![
+                x,
+                y,
+                z,
+                1,
+                across,
+                up,
+                across,
+                counts.rows,
+                first,
+                SIZE[1] as u32,
+            ],
             groups,
         }
     };
     // One invocation an item, at most `step` items at once.
     let each = |out: &mut Vec<Step>, shader, items: u32, step: u32, local: u32| {
-        for first in (0..items).step_by(step as usize) {
+        for first in (0..items).step_by((step as usize).max(1)) {
             let groups = step.min(items - first).div_ceil(local);
             out.push(run(shader, first, Groups::Direct([groups, 1, 1])));
         }
     };
     out.extend(["counts", "mask", "heads"].map(|name| Step::Fill(name, 0)));
-    let coordinates: u32 = POINTS.iter().sum();
+    if counts.noise_height < ROWS {
+        // The blocks above what the noise fills are air; no pass writes their codes.
+        out.push(Step::Fill("codes", u32::from_ne_bytes([IS_AIR as u8; 4])));
+    }
+    let coordinates: u32 = counts.points.iter().sum();
     out.push(run(
         "axes",
         0,
@@ -642,31 +766,44 @@ fn steps(counts: &Counts) -> Vec<Step> {
     ));
     each(&mut out, "columns", BORDERED, 1 << 15, 64);
     each(&mut out, "surface", BORDERED, BORDERED, 64);
-    each(&mut out, "cells", CELLS, 1 << 17, 64);
+    if counts.aquifers {
+        each(&mut out, "cells", CELLS, 1 << 17, 64);
+    }
     each(&mut out, "info", chunks, chunks, 64);
     each(&mut out, "near", counts.near, counts.near, 64);
-    each(&mut out, "lattice", POINTS.iter().product(), 1 << 19, 64);
-    let origins = (SIZE[0] + 16) as u32 * (SIZE[1] + 16) as u32;
-    each(&mut out, "origins", origins, origins, 64);
-    // The tunnels, and then those they split into.
-    for round in 0..2 {
-        out.push(run("args", round, Groups::Direct([1; 3])));
-        out.push(run("tunnels", 0, Groups::Indirect("counts", 0)));
+    each(
+        &mut out,
+        "lattice",
+        counts.points.iter().product(),
+        1 << 19,
+        64,
+    );
+    if counts.carvers {
+        let origins = (SIZE[0] + 16) as u32 * (SIZE[1] + 16) as u32;
+        each(&mut out, "origins", origins, origins, 64);
+        // The tunnels, and then those they split into.
+        for round in 0..2 {
+            out.push(run("args", round, Groups::Direct([1; 3])));
+            out.push(run("tunnels", 0, Groups::Indirect("counts", 0)));
+        }
+        each(&mut out, "ellipsoids", chunks, 256, 1);
     }
-    each(&mut out, "ellipsoids", chunks, 256, 1);
     for first in (0..chunks).step_by(128) {
-        let groups = [768, (chunks - first).min(128), 1];
+        // A workgroup is 4x8x4 blocks.
+        let groups = [16 * counts.noise_height / 8, (chunks - first).min(128), 1];
         out.push(run("blocks", first, Groups::Direct(groups)));
     }
     each(&mut out, "tops", chunks * 256, 1 << 18, 64);
-    each(&mut out, "climate", CLIMATES, 1 << 15, 64);
+    if counts.climate {
+        each(&mut out, "climate", CLIMATES, 1 << 15, 64);
+    }
     each(&mut out, "biomes", BIOMES, 1 << 18, 64);
     each(&mut out, "fiddles", BIOMES * 98, 1 << 22, 64);
     each(&mut out, "noises", chunks, 512, 1);
     each(&mut out, "walk", chunks * 256, 1 << 15, 64);
     each(&mut out, "flatten", chunks * 256, 1 << 18, 64);
     for first in (0..chunks).step_by(1024) {
-        let groups = [24, (chunks - first).min(1024), 1];
+        let groups = [counts.sections, (chunks - first).min(1024), 1];
         out.push(run("pack", first, Groups::Direct(groups)));
     }
     let [copied @ .., (packed, host_packed)] = COPIED;

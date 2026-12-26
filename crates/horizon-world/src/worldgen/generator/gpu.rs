@@ -1,31 +1,97 @@
-//! Overworld terrain that a GPU makes (`horizon-gpu-terrain`): what a level's terrain is made of
+//! Terrain that a GPU makes (`horizon-gpu-terrain`): what a level's terrain is made of
 //! ([`Parts`]), what the CPU finds out about a chunk before ([`Prepared`]), and the proto chunk
 //! [`GeneratorWorker::generate_proto`] would have made, from what the GPU gave back ([`Tile`]).
 use super::super::{
-    aquifer::AquiferField, biome_chunk::{BlockBiomeChunk, bake_block_biomes}, biome_temperature::TemperatureModifier,
-    blending::HEIGHT_BLENDING_RANGE_CHUNKS, climate::ParameterPoint, router::RouterSamplers,
+    aquifer::AquiferField,
+    biome_chunk::{BlockBiomeChunk, bake_block_biomes},
+    biome_temperature::TemperatureModifier,
+    blending::HEIGHT_BLENDING_RANGE_CHUNKS,
+    climate::ParameterPoint,
+    router::RouterSamplers,
 };
 use super::*;
 use crate::{chunk::BlockSection, heightmap::Heightmap};
 use horizon_core::density::{Beardifier, StructureBounds, TerrainAdjustment};
 
+/// The sections a chunk has in the shaders' buffers, however many the level has.
 const SECTIONS: usize = 24;
-pub const MIN_Y: i32 = -64;
-pub const HEIGHT: i32 = 384;
-pub const SEA_LEVEL: i32 = 63;
+/// The quarts a column has there.
+const QUARTS: usize = SECTIONS * 4;
+
+/// The shape of a level's terrain: one of vanilla's three.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Level {
+    pub min_y: i32,
+    /// Blocks from `min_y` the noise fills, and that the level has.
+    pub noise_height: i32,
+    pub height: i32,
+    pub sea_level: i32,
+    /// The level's randoms are `java.util.Random`'s.
+    pub legacy: bool,
+}
+impl Level {
+    /// The level of each dimension, with its stone and its fluid.
+    const VANILLA: [(&'static str, Level, &'static str, &'static str); 3] = [
+        (
+            "minecraft:overworld",
+            Level {
+                min_y: -64,
+                noise_height: 384,
+                height: 384,
+                sea_level: 63,
+                legacy: false,
+            },
+            "minecraft:stone",
+            "minecraft:water",
+        ),
+        (
+            "minecraft:the_nether",
+            Level {
+                min_y: 0,
+                noise_height: 128,
+                height: 256,
+                sea_level: 32,
+                legacy: true,
+            },
+            "minecraft:netherrack",
+            "minecraft:lava",
+        ),
+        (
+            "minecraft:the_end",
+            Level {
+                min_y: 0,
+                noise_height: 128,
+                height: 256,
+                sea_level: 0,
+                legacy: true,
+            },
+            "minecraft:end_stone",
+            "minecraft:air",
+        ),
+    ];
+}
+/// How the level's biomes are found.
+pub enum Biomes {
+    /// The climate boxes in the order the CPU's search finds them, and their biomes.
+    Climate(Vec<(ParameterPoint, BiomeId)>),
+    /// The End's: the middle, highlands, midlands, small islands and barrens.
+    End([BiomeId; 5]),
+}
 
 /// A level's terrain as its generator has it: everything that decides what block goes where.
 pub struct Parts<'a> {
     pub seed: i64,
+    pub level: Level,
+    pub default_block: BlockStateId,
+    pub default_fluid: BlockStateId,
     pub router: &'a RouterSamplers,
-    aquifer: &'a [Arc<dyn DensitySampler>; 6],
+    aquifer: Option<&'a [Arc<dyn DensitySampler>; 6]>,
     pub rule: &'a MaterialRule,
     /// The surface rules' noises by name.
     pub noises: &'a BTreeMap<String, Arc<dyn Noise>>,
     /// The badlands' terracotta, from the bottom up.
     pub bands: &'a [BlockStateId],
-    /// The climate boxes in the order the CPU's search finds them, and their biomes.
-    pub climate: Vec<(ParameterPoint, BiomeId)>,
+    pub biomes: Biomes,
     /// Every biome of the level has these.
     pub carvers: &'a [Arc<WorldCarver>],
     pub data: &'a GeneratorData,
@@ -40,8 +106,9 @@ pub struct BlockFacts {
     pub fluid: bool,
 }
 impl<'a> Parts<'a> {
-    pub fn aquifer(&self, field: AquiferField) -> &'a Arc<dyn DensitySampler> {
-        &self.aquifer[field as usize]
+    /// None where fluids only fill up to the sea level.
+    pub fn aquifer(&self, field: AquiferField) -> Option<&'a Arc<dyn DensitySampler>> {
+        self.aquifer.map(|aquifer| &aquifer[field as usize])
     }
     pub fn block(&self, id: BlockStateId) -> BlockFacts {
         let state = self.data.states.get(id);
@@ -112,6 +179,7 @@ pub struct Prepared {
 pub struct Tile {
     pub corner: ChunkPos,
     pub size: [i32; 2],
+    pub level: Level,
     /// The blocks its palettes number.
     pub palette: Arc<[BlockStateId]>,
     /// Two words a chunk; the second is not 0 where the CPU has to make it.
@@ -221,9 +289,9 @@ impl Tile {
     fn biome(&self, quart: [i32; 3]) -> BiomeId {
         let x = quart[0] - self.corner.x * 4 + 1;
         let z = quart[2] - self.corner.z * 4 + 1;
-        let y = (quart[1] - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1) as usize;
+        let y = (quart[1] - (self.level.min_y >> 2)).clamp(0, self.level.height / 4 - 1) as usize;
         let column = (x * (4 * self.size[1] + 2) + z) as usize;
-        BiomeId(self.biomes[column * SECTIONS + y / 4] >> (y % 4 * 8) & 255)
+        BiomeId(self.biomes[column * QUARTS / 4 + y / 4] >> (y % 4 * 8) & 255)
     }
 }
 
@@ -235,53 +303,78 @@ where
     pub(super) fn gpu_level(&self) -> Result<Parts<'_>, String> {
         let settings = &self.settings;
         let block = |name| self.data.registry.default_state(name);
-        let why = if self.flat.is_some() || self.mod_terrain.is_some() {
-            "its terrain is not noise"
-        } else if self.coordinate_map.is_some() {
-            "a mod maps its coordinates"
-        } else if (self.dimension.as_deref()).is_some_and(|d| d != "minecraft:overworld")
-            || settings.legacy
-            || [settings.noise_min_y, settings.level_min_y] != [MIN_Y; 2]
-            || [settings.noise_height, settings.level_height] != [HEIGHT; 2]
-            || settings.sea_level != SEA_LEVEL
-            || block("minecraft:stone") != Some(settings.default_block)
-            || block("minecraft:water") != Some(settings.default_fluid)
-        {
-            "it is not the Overworld"
-        } else {
-            ""
-        };
-        if !why.is_empty() {
-            return Err(why.into());
+        if self.flat.is_some() || self.mod_terrain.is_some() {
+            return Err("its terrain is not noise".into());
         }
-        let aquifer = self.aquifer.as_ref().ok_or("it has no aquifers")?;
-        let ResolvedBiomeSource::MultiNoise(source) = &self.source else {
-            return Err("its biomes are not vanilla's noise".into());
-        };
-        let entries = source.parameters().entries();
-        let climate = (source.parameters().leaf_order().into_iter())
-            .map(|leaf| {
-                let (point, biome) = &entries[leaf];
-                let id = self.data.biome_id(biome).ok_or("an unknown biome")?;
-                Ok((*point, id))
+        if self.coordinate_map.is_some() {
+            return Err("a mod maps its coordinates".into());
+        }
+        let dimension = self.dimension.as_deref().unwrap_or("minecraft:overworld");
+        let level = Level::VANILLA
+            .iter()
+            .find(|(name, level, stone, fluid)| {
+                *name == dimension
+                    && settings.legacy == level.legacy
+                    && [settings.noise_min_y, settings.level_min_y] == [level.min_y; 2]
+                    && [settings.noise_height, settings.level_height]
+                        == [level.noise_height, level.height]
+                    && settings.sea_level == level.sea_level
+                    && block(stone) == Some(settings.default_block)
+                    && block(fluid) == Some(settings.default_fluid)
             })
-            .collect::<Result<Vec<_>, &str>>()?;
+            .map(|found| found.1)
+            .ok_or("its shape is not a vanilla dimension's")?;
+        let id = |name: &str| self.data.biome_id(name).ok_or("an unknown biome");
+        let biomes = match &self.source {
+            ResolvedBiomeSource::MultiNoise(source) => {
+                let entries = source.parameters().entries();
+                let climate = (source.parameters().leaf_order().into_iter())
+                    .map(|leaf| Ok((entries[leaf].0, id(&entries[leaf].1)?)))
+                    .collect::<Result<Vec<_>, &str>>()?;
+                Biomes::Climate(climate)
+            }
+            ResolvedBiomeSource::End(end) => {
+                // Else the CPU builds its surface in another order.
+                let mut rule = &self.rule;
+                while let MaterialRule::Reference(next) = rule {
+                    rule = next;
+                }
+                if !matches!(rule, MaterialRule::Block(state) if *state == settings.default_block) {
+                    return Err("its surface rules are not the End's".into());
+                }
+                Biomes::End([
+                    id(&end.center)?,
+                    id(&end.highlands)?,
+                    id(&end.midlands)?,
+                    id(&end.islands)?,
+                    id(&end.barrens)?,
+                ])
+            }
+            _ => return Err("its biomes are not vanilla's noise".into()),
+        };
         let carvers = |id: BiomeId| &self.data.biome_carvers[id.0 as usize][..];
-        let first = carvers(climate.first().ok_or("no biomes")?.1);
+        let all: Vec<BiomeId> = match &biomes {
+            Biomes::Climate(climate) => climate.iter().map(|(_, id)| *id).collect(),
+            Biomes::End(ids) => ids.to_vec(),
+        };
+        let first = carvers(*all.first().ok_or("no biomes")?);
         let same = |other: &[Arc<WorldCarver>]| {
             other.len() == first.len() && other.iter().zip(first).all(|(a, b)| Arc::ptr_eq(a, b))
         };
-        if !climate.iter().all(|(_, id)| same(carvers(*id))) {
+        if !all.iter().all(|id| same(carvers(*id))) {
             return Err("its biomes have different caves".into());
         }
         Ok(Parts {
             seed: self.seed,
+            level,
+            default_block: settings.default_block,
+            default_fluid: settings.default_fluid,
             router: &self.router,
-            aquifer,
+            aquifer: self.aquifer.as_ref(),
             rule: &self.rule,
             noises: &self.noises,
             bands: self.surface.bands().states(),
-            climate,
+            biomes,
             carvers: first,
             data: &self.data,
         })
@@ -329,10 +422,12 @@ where
             .index(pos)
             .ok_or_else(|| stage("gpu")("not in the tile"))?;
         let data = &self.data;
+        let Level { min_y, height, .. } = tile.level;
+        let count = height as usize / 16;
         let mut biomes =
-            BiomeChunk::new(pos, MIN_Y, HEIGHT, BiomeId(0)).map_err(stage("biomes"))?;
-        let quart = [pos.x * 4, MIN_Y >> 2, pos.z * 4];
-        for section in 0..SECTIONS {
+            BiomeChunk::new(pos, min_y, height, BiomeId(0)).map_err(stage("biomes"))?;
+        let quart = [pos.x * 4, min_y >> 2, pos.z * 4];
+        for section in 0..count {
             let values = std::array::from_fn(|i| {
                 let i = i as i32;
                 tile.biome([
@@ -345,22 +440,22 @@ where
         }
         let biomes = Arc::new(biomes);
         self.biome_cache.insert((pos.x, pos.z), biomes.clone());
-        let mut sections = Vec::with_capacity(SECTIONS);
-        let mut non_air = Vec::with_capacity(SECTIONS);
-        let mut updates = Vec::with_capacity(SECTIONS);
-        let mut baked = Vec::with_capacity(SECTIONS);
-        for section in 0..SECTIONS {
+        let mut sections = Vec::with_capacity(count);
+        let mut non_air = Vec::with_capacity(count);
+        let mut updates = Vec::with_capacity(count);
+        let mut baked = Vec::with_capacity(count);
+        for section in 0..count {
             let made = tile.section(data.registry, index, section)?;
             sections.push(made.blocks);
             non_air.push(made.non_air);
             updates.push(made.updates);
             baked.extend(made.biomes);
         }
-        let baked_biomes = if baked.len() == SECTIONS {
-            BlockBiomeChunk::from_baked(pos, MIN_Y, HEIGHT, baked.into_iter())
+        let baked_biomes = if baked.len() == count {
+            BlockBiomeChunk::from_baked(pos, min_y, height, baked.into_iter())
         } else {
             let seed = obfuscate_seed(self.seed);
-            bake_block_biomes(pos, MIN_Y, HEIGHT, seed, |q| tile.biome(q))
+            bake_block_biomes(pos, min_y, height, seed, |q| tile.biome(q))
                 .map_err(stage("biomes"))?
         };
         let columns = &tile.heights[index * 256..][..256];
@@ -376,11 +471,11 @@ where
             let heights: [u32; 256] =
                 std::array::from_fn(|i| columns[(i & 15) * 16 + (i >> 4)] >> (map * 10) & 1023);
             heightmaps[kind as usize] = Some(
-                Heightmap::from_heights(kind, MIN_Y, HEIGHT, &heights)
+                Heightmap::from_heights(kind, min_y, height, &heights)
                     .map_err(stage("heightmaps"))?,
             );
         }
-        let mut terrain = TerrainChunk::new(pos, MIN_Y, HEIGHT, data.registry, data.states.clone())
+        let mut terrain = TerrainChunk::new(pos, min_y, height, data.registry, data.states.clone())
             .map_err(stage("noise"))?;
         terrain.fill_with(sections, non_air, heightmaps, updates);
         terrain.set_generation_stage(PreLightChunkStage::Terrain);
@@ -424,6 +519,21 @@ impl GeneratorWorker {
     }
 }
 impl ProtoChunk {
+    /// Changes a block, to see that a check reports it.
+    pub fn plant_difference(&mut self) {
+        let pos = self.position();
+        let (x, y, z) = (pos.x * 16, self.terrain.min_y(), pos.z * 16);
+        let block = |name| self.data.registry.default_state(name);
+        let (stone, air) = (block("minecraft:stone"), block("minecraft:air"));
+        let other = if Some(self.block(x, y, z)) == stone {
+            air
+        } else {
+            stone
+        };
+        if let Some(other) = other {
+            let _ = self.terrain.set_block_raw(x, y, z, other);
+        }
+    }
     /// What of this new chunk's terrain, biomes or structures is not the same in `other`.
     pub fn first_difference(&self, other: &Self) -> Option<String> {
         let pos = self.position();
@@ -431,19 +541,25 @@ impl ProtoChunk {
             return Some("position".into());
         }
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (pos.x * 16 + x, pos.z * 16 + z))) {
-            for y in MIN_Y..MIN_Y + HEIGHT {
+            let (min_y, height) = (self.terrain.min_y(), self.terrain.height());
+            for y in min_y..min_y + height {
                 if self.block(x, y, z) != other.block(x, y, z) {
                     return Some(format!("block at {x} {y} {z}"));
                 }
             }
         }
-        let sections = (0..SECTIONS).map(|s| (self.terrain.section(s), other.terrain.section(s)));
+        let count = self.terrain.height() as usize / 16;
+        let sections = (0..count).map(|s| (self.terrain.section(s), other.terrain.section(s)));
         for (section, (a, b)) in sections.enumerate() {
             if a.map(BlockSection::state_counts) != b.map(BlockSection::state_counts) {
                 return Some(format!("block counts of section {section}"));
             }
         }
-        if self.terrain.filled_sections().ne(other.terrain.filled_sections()) {
+        if self
+            .terrain
+            .filled_sections()
+            .ne(other.terrain.filled_sections())
+        {
             return Some("filled sections".into());
         }
         for kind in HeightmapType::ALL {

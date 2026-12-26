@@ -21,12 +21,12 @@ void cave(inout Legacy r, Cave c, ivec2 origin) {
         double x = double(origin.x * 16 + next_int_bound(r, 16));
         double y = double(next_between(r, c.y.x, c.y.y));
         double z = double(origin.y * 16 + next_int_bound(r, 16));
-        double horizontal = widen(uniform_float(r, c.horizontal));
-        double vertical = widen(uniform_float(r, c.vertical));
-        double floor_ = widen(uniform_float(r, c.floor_));
+        double horizontal = widen(sample_float(r, c.horizontal, (c.drawn & 1u) != 0u));
+        double vertical = widen(sample_float(r, c.vertical, (c.drawn & 2u) != 0u));
+        double floor_ = widen(sample_float(r, c.floor_, (c.drawn & 4u) != 0u));
         int count_tunnels = 1;
         if (next_int_bound(r, 4) == 0) {
-            double multiplier = widen(uniform_float(r, c.room));
+            double multiplier = widen(sample_float(r, c.room, (c.drawn & 8u) != 0u));
             float thickness = 1.0 + next_float(r) * 6.0;
             double radius = 1.5lf + widen(table_sin(HALF_PI32) * thickness);
             dvec3 at = dvec3(x + 1.0lf, y, z);
@@ -40,11 +40,11 @@ void cave(inout Legacy r, Cave c, ivec2 origin) {
         for (int i = 0; i < count_tunnels; i++) {
             Tunnel t;
             t.x = x; t.y = y; t.z = z;
-            t.horizontal = horizontal; t.vertical = vertical; t.floor_ = floor_; t.scale = 1.0lf;
+            t.horizontal = horizontal; t.vertical = vertical; t.floor_ = floor_; t.scale = widen(c.start_vertical);
             t.yaw = next_float(r) * TAU32;
             t.pitch = (next_float(r) - 0.5) * 0.25;
             t.thickness = trapezoid(r, c.thickness);
-            if (next_int_bound(r, 10) == 0) {  // weird_thickness_bias
+            if (c.weird && next_int_bound(r, 10) == 0) {
                 float a = next_float(r);
                 float b = next_float(r);
                 t.thickness *= a * b * 3.0 + 1.0;
@@ -94,15 +94,16 @@ void main() {
     uint at = gl_GlobalInvocationID.x + first, wide = uint(chunks_nz + 16);
     if (at >= uint(chunks_nx + 16) * wide) return;
     ivec2 origin = ivec2(chunk_x - 8 + int(at / wide), chunk_z - 8 + int(at % wide));
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < int(CAVES + CANYONS); i++) {
         int64_t seed = world_seed + int64_t(i);
         Legacy r = legacy(uint64_t(seed));
         int64_t mx = next_long(r);
         int64_t mz = next_long(r);
         r = legacy(uint64_t((int64_t(origin.x) * mx) ^ (int64_t(origin.y) * mz) ^ seed));
         float chance = next_float(r);
-        if (!less_equal(chance, number(uint(i) * 16u))) continue;
-        if (i < 2) cave(r, cave_numbers(uint(i) * 16u), origin);
+        bool is_cave = i < int(CAVES);
+        if (!less_equal(chance, number(is_cave ? uint(i) * 16u : 32u))) continue;
+        if (is_cave) cave(r, cave_numbers(uint(i) * 16u), origin);
         else canyon(r, canyon_numbers(), origin);
     }
 }

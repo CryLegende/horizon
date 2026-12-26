@@ -1,17 +1,24 @@
 //! The surface rules as shader code: `rule` of `walk.comp`, which is asked for every solid block.
-use crate::{Error, density::Graph, world::Palette};
+use crate::{
+    Error,
+    density::Graph,
+    world::{Palette, gradients},
+};
 use horizon_core::noise::Noise;
 use horizon_gpu_compute::spirv::{Body, Id, Module};
 use horizon_world::worldgen::{
     anchor::WorldGenerationContext,
-    generator::gpu::{HEIGHT, MIN_Y, Parts, SEA_LEVEL},
+    generator::gpu::{Level, Parts},
     material_condition::{MaterialCondition, MaterialRule},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
 /// The answer that no rule has one.
 const NONE: u32 = 255;
-pub const CONTEXT: WorldGenerationContext = WorldGenerationContext::new(MIN_Y, HEIGHT, SEA_LEVEL);
+/// What the rules' and the carvers' heights count from.
+pub const fn context(level: Level) -> WorldGenerationContext {
+    WorldGenerationContext::new(level.min_y, level.noise_height, level.sea_level)
+}
 
 /// The surface's 2D noises that `walk.comp` itself asks for, in its order (`K_SURFACE` and so on), and what
 /// X and Z are scaled by.
@@ -27,7 +34,7 @@ const COLUMN_NOISES: [(&str, f64); 9] = [
     ("minecraft:iceberg_pillar_roof", 1.17),
 ];
 /// The most layers of a noise that `noises.comp` has room for.
-const MOST_LAYERS: u32 = 8;
+const MOST_LAYERS: u32 = 12;
 
 /// The closest `f32` that isn't below (or above) `value`: comparing `f32`s with it decides as the CPU's
 /// `f64`s do.
@@ -224,13 +231,14 @@ impl<'g, 'a> Rules<'g, 'a> {
                 true_at_and_below,
                 false_at_and_above,
             } => {
-                let name = match random_name.as_str() {
-                    "minecraft:bedrock_floor" => "bedrock_gradient",
-                    "minecraft:deepslate" => "deepslate_gradient",
-                    _ => return Err(format!("no random for {random_name}").into()),
+                let names = gradients(self.parts.level);
+                let name = match names.iter().position(|name| name == random_name) {
+                    Some(0) => "first_gradient",
+                    Some(_) => "second_gradient",
+                    None => return Err(format!("no random for {random_name}").into()),
                 };
                 let range = [true_at_and_below, false_at_and_above]
-                    .map(|anchor| body.int(anchor.resolve(CONTEXT)));
+                    .map(|anchor| body.int(anchor.resolve(context(self.parts.level))));
                 body.call(name, &range)?
             }
             MaterialCondition::YAbove {
@@ -238,8 +246,11 @@ impl<'g, 'a> Rules<'g, 'a> {
                 surface_depth_multiplier,
                 add_stone_depth,
             } => {
-                let [anchor, times] =
-                    [anchor.resolve(CONTEXT), *surface_depth_multiplier].map(|v| body.int(v));
+                let [anchor, times] = [
+                    anchor.resolve(context(self.parts.level)),
+                    *surface_depth_multiplier,
+                ]
+                .map(|v| body.int(v));
                 let stone = body.bool(*add_stone_depth);
                 body.call("y_above", &[anchor, times, stone])?
             }

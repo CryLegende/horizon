@@ -19,9 +19,16 @@ int secondary_depth(double range) { return to_i32(0.0lf + ((widen(column_noise(K
 bool on_gradient(uint64_t random[2], int low, int high) {
     if (p.y <= low) return true;
     if (p.y >= high) return false;
-    Xoroshiro r = random_at(random, p);
+    float drawn;
+    if (LEGACY) {
+        Legacy r = legacy_at(random, p);
+        drawn = next_float(r);
+    } else {
+        Xoroshiro r = random_at(random, p);
+        drawn = next_float(r);
+    }
     double chance = 1.0lf + ((double(p.y) - double(low)) / (double(high) - double(low))) * -1.0lf;
-    return widen(next_float(r)) < chance;
+    return widen(drawn) < chance;
 }
 uint band() {
     int bands_offset = floor_i32(widen(column_noise(K_CLAY_BANDS_OFFSET) * 4.0) + 0.5lf);
@@ -37,8 +44,8 @@ float solid_noise;  // the 3D noise that biome's rules read (`solid_noise_rows`)
 bool is_biome(const uint biome) { return here == biome; }
 bool noise_between(const uint k, const float low, const float high) { return within(column_noise(k), low, high); }
 bool solid_noise_between(const float low, const float high) { return within(solid_noise, low, high); }
-bool bedrock_gradient(const int low, const int high) { return on_gradient(bedrock_random, low, high); }
-bool deepslate_gradient(const int low, const int high) { return on_gradient(deepslate_random, low, high); }
+bool first_gradient(const int low, const int high) { return on_gradient(bedrock_random, low, high); }
+bool second_gradient(const int low, const int high) { return on_gradient(deepslate_random, low, high); }
 bool y_above(const int anchor, const int multiplier, const bool add_stone) {
     return p.y + (add_stone ? above : 0) >= anchor + surface_depth * multiplier;
 }
@@ -55,8 +62,8 @@ bool is_vein(const uint first_) { return ore >= first_ && ore < first_ + 3u; }
 uint vein_blocks(const uint k) { return k; }  // generated: the palette's number of each of `vein`'s
 uint vein_block() { return vein_blocks(ore); }
 uint keep_rule() {
-    return uint(is_biome(0u)) + uint(noise_between(0u, 0.0, 0.0)) + uint(solid_noise_between(0.0, 0.0)) + uint(bedrock_gradient(0, 0))
-        + uint(deepslate_gradient(0, 0)) + uint(y_above(0, 0, false)) + uint(above_water(0, 0, false)) + uint(stone_depth(false, 0, false, 0.0lf))
+    return uint(is_biome(0u)) + uint(noise_between(0u, 0.0, 0.0)) + uint(solid_noise_between(0.0, 0.0)) + uint(first_gradient(0, 0))
+        + uint(second_gradient(0, 0)) + uint(y_above(0, 0, false)) + uint(above_water(0, 0, false)) + uint(stone_depth(false, 0, false, 0.0lf))
         + uint(above_preliminary_surface()) + uint(is_steep()) + uint(is_hole()) + uint(is_vein(0u)) + vein_block() + band();
 }
 // Generated.
@@ -123,8 +130,15 @@ void main() {
     gradient_x = column_top(min(at.x + 1, 15), at.y) - column_top(max(at.x - 1, 0), at.y);
     gradient_z = column_top(at.x, min(at.y + 1, 15)) - column_top(at.x, max(at.y - 1, 0));
 
-    Xoroshiro r = random_at(root, p);
-    surface_depth = to_i32((widen(column_noise(K_SURFACE)) * 2.75lf + 3.0lf) + next_double(r) * 0.25lf);
+    double drawn;
+    if (LEGACY) {
+        Legacy r = legacy_at(root, p);
+        drawn = next_double(r);
+    } else {
+        Xoroshiro r = random_at(root, p);
+        drawn = next_double(r);
+    }
+    surface_depth = to_i32((widen(column_noise(K_SURFACE)) * 2.75lf + 3.0lf) + drawn * 0.25lf);
     // The interpolated surface level: whole numbers and sixteenths, so f32 holds every step.
     vec2 part = vec2(at) * 0.0625;
     float near = level_at(place.x * 4, place.y * 4) * (1.0 - part.x) + level_at(place.x * 4 + 4, place.y * 4) * part.x;
@@ -166,7 +180,7 @@ void main() {
                 }
                 above++;
                 below = i - ceiling + 1;
-                p.y = i - 64;
+                p.y = i + MIN_Y;
                 ore = c / 36u;
                 here = biome_at(local, i);
                 uvec2 of = solid_noise_rows();
@@ -200,7 +214,7 @@ void main() {
                     above = 0;
                     water = NO_WATER;
                 } else {
-                    if (water == NO_WATER) water = i - 63;
+                    if (water == NO_WATER) water = i + MIN_Y + 1;
                     block = there == IS_WATER || there == UPDATE_WATER ? WATER : LAVA;
                     mark = there >= UPDATE_WATER;
                 }
@@ -219,5 +233,5 @@ void main() {
             update = 0u;
         }
     }
-    if (top_biome == B_FROZEN_OCEAN || top_biome == B_DEEP_FROZEN_OCEAN) iceberg(top_biome, old_top + 1 - 64);
+    if (top_biome == B_FROZEN_OCEAN || top_biome == B_DEEP_FROZEN_OCEAN) iceberg(top_biome, old_top + 1 + MIN_Y);
 }

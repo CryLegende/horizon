@@ -27,7 +27,7 @@ void corners(uint section, ivec2 quart) {
         for (int z = 0; z < 6; z++) {
             uint column = biome_column(quart.x - 1 + x, quart.y - 1 + z) * 24u;
             for (int y = 0; y < 6; y++) {
-                int qy = clamp(int(section) * 4 - 1 + y, 0, 95);
+                int qy = clamp(int(section) * 4 - 1 + y, 0, int(QUARTS) - 1);
                 uint biome = biomes[column + uint(qy >> 2)] >> ((qy & 3) * 8) & 255u;
                 uint k = 0u;
                 while (k < near_count && near[k] != biome) k++;

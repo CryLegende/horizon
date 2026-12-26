@@ -8,7 +8,7 @@ void main() {
     uint at = gl_GlobalInvocationID.x + first, wide = uint(4 * chunks_nz + 2);
     if (at >= 98u * wide * uint(4 * chunks_nx + 2)) return;
     uint column = at / 98u;
-    ivec3 q = ivec3(chunk_x * 4 - 1 + int(column / wide), int(at % 98u) - 17, chunk_z * 4 - 1 + int(column % wide));
+    ivec3 q = ivec3(chunk_x * 4 - 1 + int(column / wide), int(at % 98u) + (MIN_Y >> 2) - 1, chunk_z * 4 - 1 + int(column % wide));
     int64_t mixed = zoom_seed;
     for (int i = 0; i < 6; i++) mixed = next(int64_t(q[i % 3]), mixed);
     uint word = 0u;

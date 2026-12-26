@@ -13,6 +13,6 @@ void main() {
     Row row = rows[near_row(k)];
     dvec3 scale = near_scale(k);
     if (i < xs) near_axes[at] = coordinate(double(chunk_x * 16 + int(i)) * scale.x * row.scale_xz, row.offset_x, 0.0lf);
-    else if (i < xs + 384u) near_axes[at] = coordinate(double(int(i - xs) - 64) * scale.y * row.scale_y, row.offset_y, row.fudge);
+    else if (i < xs + 384u) near_axes[at] = coordinate(double(int(i - xs) + MIN_Y) * scale.y * row.scale_y, row.offset_y, row.fudge);
     else near_axes[at] = coordinate(double(chunk_z * 16 + int(i - xs - 384u)) * scale.z * row.scale_xz, row.offset_z, 0.0lf);
 }
