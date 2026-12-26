@@ -597,7 +597,11 @@ pub(super) fn mesh_later(
     let Some(gpu) = shared.gpu_mesher().filter(|gpu| gpu.is_open()) else {
         return false;
     };
-    if settings.on_cpu || !gpu.knows(context, settings, region.drawn(), model_data) {
+    if settings.on_cpu {
+        return false;
+    }
+    if !gpu.knows(context, settings, region.drawn(), model_data) {
+        gpu.batches.turned_away();
         return false;
     }
     let (x, sy, z) = at;

@@ -59,6 +59,8 @@ pub struct Counts {
     pub batches: AtomicU64,
     /// Jobs the shaders know, but no batch had room or theirs failed.
     pub refused: AtomicU64,
+    /// Jobs the shaders don't know, left to the CPU ([`Batches::turned_away`]).
+    pub unknown: AtomicU64,
     /// Results that were compared, and those that were not the CPU's.
     pub compared: AtomicU64,
     pub wrong: AtomicU64,
@@ -179,6 +181,13 @@ impl<W: Work> Batches<W> {
     }
     pub fn is_open(&self) -> bool {
         self.shared.open.load(Relaxed)
+    }
+    /// Counts a job the shaders don't know, and logs the count each time it has doubled.
+    pub fn turned_away(&self) {
+        let count = self.shared.counts.unknown.fetch_add(1, Relaxed) + 1;
+        if count.is_power_of_two() {
+            log::info!("Horizon: {count} {} jobs left to the CPU", W::NAME);
+        }
     }
     /// Waits until the GPU is open; false if it can't be used.
     pub fn wait(&self) -> bool {

@@ -360,10 +360,8 @@ impl GpuLight {
             c.as_ref()
                 .is_some_and(|c| c.sections.len() == high && c.min_y() == min_y)
         };
-        if high > SECTIONS {
-            return false;
-        }
-        if !region.iter().flatten().all(known) {
+        if high > SECTIONS || !region.iter().flatten().all(known) {
+            self.0.turned_away();
             return false;
         }
         let around = || {
