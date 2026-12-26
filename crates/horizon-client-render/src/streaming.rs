@@ -1609,8 +1609,6 @@ pub struct Streaming {
     immediate_scratch: MeshScratch,
     /// Frames left before nearby sections are meshed synchronously again (`NEARBY_COOLDOWN_FRAMES`).
     nearby_cooldown: immediate_mesh::NearbyCooldown,
-    /// The areas at the last [`Self::areas_changed`].
-    seen_areas: ((i32, i32), i32, Vec<((i32, i32), i32)>),
 }
 /// Snapshot only after a scan found no missing candidates. Public range fields
 /// and `World::chunks` can change without going through Streaming, so compare
@@ -2604,7 +2602,6 @@ impl Streaming {
             forced_cover: None,
             mesh: true,
             gpu: None,
-            seen_areas: Default::default(),
             mesh_wave: Default::default(),
             band: None,
             band_ranked: None,
@@ -3414,16 +3411,6 @@ impl Streaming {
             || self.chunks_in_flight()
             || !self.meshing.is_empty()
             || self.pending() != 0
-    }
-    /// Whether the areas to hold are not those of the last call: a teleport's new view has nothing
-    /// in flight yet, and need not wait for a tick to be asked for.
-    pub fn areas_changed(&mut self) -> bool {
-        let seen = &mut self.seen_areas;
-        let same = seen.0 == self.center && seen.1 == self.radius && seen.2 == self.extra;
-        if !same {
-            *seen = (self.center, self.radius, self.extra.clone());
-        }
-        !same
     }
     /// Whether the workers have finished something the next update takes in.
     pub fn has_results(&self) -> bool {
