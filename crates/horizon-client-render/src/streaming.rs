@@ -2400,6 +2400,13 @@ impl Streaming {
             }
         }
     }
+    /// The level's face shading, which a client may learn after [`Streaming::use_gpu`]: the GPU's
+    /// mesher shades by the one it was opened with.
+    pub fn set_nether_shading(&mut self, nether: bool) {
+        if std::mem::replace(&mut self.nether_shading, nether) != nether {
+            self.mesh_on_gpu();
+        }
+    }
     fn mesh_on_gpu(&self) {
         let Some((folder, compare)) = &self.gpu else {
             return;
