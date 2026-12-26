@@ -55,31 +55,15 @@ python3 tools/gpu_shaders.py --check    # whether each .spv is made of its sourc
 
 ## Check and measure
 
-Both need a GPU and the prepared game files.
-
-```sh
-# terrain alone against the CPU: seed, first chunk, tiles a side
-cargo run --release -p horizon-gpu-terrain --example gpu_terrain_check -- <game files> <cache folder> 42 0,0 4
-# a whole load without a window: --compare checks every step, without --gpu it is the CPU's time
-cargo run --release -p horizon-client-lib --features game-allocator --example world_load_bench -- \
-    <game files> --seed 1234 --radius 32 --gpu <cache folder> --compare
-```
-
-Both runs of the bench print a checksum of the blocks and the light, which must be the same.
+In the real game only. `HORIZON_CHECK_GPU_CHUNKS=1` compares everything the GPU makes with the CPU's and logs what
+differs; load times come from the game after a teleport to fresh terrain.
 
 ## Decoration (not in the game yet)
 
 `horizon-gpu-terrain/src/decor.rs` runs decoration against an atlas of chunks. An **item** is one placed feature of
 one chunk, with its own seed; items run as if one after another, in decoration order. So far springs and `simple_block` (with the selectors that
 choose among them) have shaders, and
-every other item is replayed from what the CPU did. `examples/gpu_decorate_check` compares each item's changes and
-requests, then the blocks and heightmaps, with the CPU's:
-
-```sh
-# game files, cache folder, seed, first chunk, chunks a side
-cargo run --profile fast -p horizon-gpu-terrain --example gpu_decorate_check -- <game files> <cache> 1234 0,0 16 \
-    --backend rounds          # or serial; --plant changes one block, which must be reported
-```
+every other item is replayed from what the CPU did. The game's check mode compares the result with the CPU's.
 
 A feature's source (`shaders/decor/spring.glsl`) sees only `world.glsl`: `block`, `set_block`, `height`, `biome`,
 `event`, the random and the per-state facts. It is compiled twice: the **serial** backend runs one item after another;
