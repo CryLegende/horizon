@@ -263,6 +263,9 @@ impl Game<'_> {
         // time. Keep the spawn search's requests in every pass, including
         // the next tick's update. Otherwise the first pass consumes them
         // and the second can evict chunks a joining player still needs.
+        // A player's view that moved in this tick has nothing in flight yet.
+        let mut moved = self.streaming.areas_changed();
+        let mut sent = Instant::now();
         let areas = self.streaming.extra.len();
         let mut waiting = std::mem::take(&mut self.spawn_wait);
         self.streaming.extra.extend(
@@ -274,15 +277,25 @@ impl Game<'_> {
         let players = !paused;
         let viewed = self.viewed_level(self.dim).is_some();
         while self.pregen_runs_here()
-            || ((players || viewed || !self.streaming.forced.is_empty()) && self.streaming.busy())
+            || ((players || viewed || !self.streaming.forced.is_empty())
+                && (moved || self.streaming.busy()))
         {
             let now = Instant::now();
             if now >= until {
                 break;
             }
-            self.streaming
-                .wait((until - now).min(Duration::from_millis(5)));
+            if !std::mem::take(&mut moved) {
+                self.streaming
+                    .wait((until - now).min(Duration::from_millis(5)));
+            }
             self.update_world();
+            // The player's own chunks go as they are ready, not only once a tick.
+            if players && sent.elapsed() >= Duration::from_millis(10) {
+                sent = Instant::now();
+                if let Some(host) = self.lan.as_mut() {
+                    host.hub.send_ready_chunks(&self.world, &self.streaming);
+                }
+            }
         }
         self.streaming.extra.truncate(areas);
         waiting.append(&mut self.spawn_wait);
