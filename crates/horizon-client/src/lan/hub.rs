@@ -4828,7 +4828,11 @@ impl Hub {
             .iter()
             .enumerate()
             // Between ticks only the front of the queue, nearest first, where the ready ones are.
-            .take(if between { BETWEEN_TICKS_LOOKS } else { usize::MAX })
+            .take(if between {
+                BETWEEN_TICKS_LOOKS
+            } else {
+                usize::MAX
+            })
             .filter_map(|(idx, key)| Some((idx, &**world.chunks.get(key)?)))
             .filter(|(_, c)| ready(c))
             .take(if rules.is_some() {

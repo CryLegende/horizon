@@ -4348,7 +4348,9 @@ fn slow_batch_feedback_only_paces_socket_guests() {
             &mut world,
             S::ChunkBatchReceived(play::ChunkBatchReceived { chunks_per_tick }),
         );
-        let batch = hub.next_batch(0, &world, None, false).expect("ack frees a batch");
+        let batch = hub
+            .next_batch(0, &world, None, false)
+            .expect("ack frees a batch");
         assert_eq!(batch.near.len(), expected, "{address}");
     }
 }
@@ -4436,7 +4438,9 @@ fn the_memory_connection_is_sent_128_chunks_a_tick() {
             hub.guests.update(0, |g| g.chunk_queue.push((x, z)));
         }
         hub.guests.update(0, |g| g.batch_quota = 0.0);
-        let batch = hub.next_batch(0, &world, None, false).expect("a batch is due");
+        let batch = hub
+            .next_batch(0, &world, None, false)
+            .expect("a batch is due");
         assert_eq!(batch.near.len(), expected, "{address}");
     }
 }

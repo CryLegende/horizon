@@ -140,10 +140,8 @@ pub(super) fn present_protos<'a>(
 impl Streaming {
     /// Bring `ready` up to date before an update looks at it.
     pub(super) fn follow_ready_columns(&mut self, world: &World) {
-        let tracked = self.decorates
-            && self.own.is_none()
-            && self.lent.is_none()
-            && !self.alias.is_some();
+        let tracked =
+            self.decorates && self.own.is_none() && self.lent.is_none() && !self.alias.is_some();
         if !tracked {
             self.ready.stop();
             return;

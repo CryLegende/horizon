@@ -275,8 +275,7 @@ impl Game<'_> {
         let players = !paused;
         let viewed = self.viewed_level(self.dim).is_some();
         while self.pregen_runs_here()
-            || ((players || viewed || !self.streaming.forced.is_empty())
-                && self.streaming.busy())
+            || ((players || viewed || !self.streaming.forced.is_empty()) && self.streaming.busy())
         {
             let now = Instant::now();
             if now >= until {
