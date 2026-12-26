@@ -39,6 +39,8 @@ const GRID: i32 = 128;
 const JOBS: usize = 512;
 const SLOTS: usize = 2048;
 const MIXED: usize = 512;
+/// The most words a section's palette and indices take.
+const PACKED: usize = 2304;
 /// The lists whose length the shaders find out, in their order in the push constants, with their room and
 /// the bytes of an entry. A batch that needs more is meshed by the CPU.
 const LISTS: [(&str, u32, u64); 10] = [
@@ -82,7 +84,7 @@ impl Wave {
 fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
     let mut shaders = Vec::new();
     for (name, spirv) in super::gpu_batches::shaders!(
-        "gpu_mesh", "scan", "start", "args", "jobs", "cells", "tint", "shade", "layout", "cubes",
+        "gpu_mesh", "expand", "scan", "start", "args", "jobs", "cells", "tint", "shade", "layout", "cubes",
         "others", "clears"
     ) {
         shaders.push((name, tables.finish(spirv)?));
@@ -113,7 +115,9 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
             Memory::Input(8 + (GRID * GRID * SECTIONS) as u64 * 4),
         ),
         ("keys", Memory::Input(jobs * 4)),
-        ("blocks", Memory::Input(slots * 8192)),
+        ("blocks", Memory::Gpu(slots * 8192)),
+        ("packs", Memory::Input(slots * 8)),
+        ("packed", Memory::Input(slots * PACKED as u64 * 4)),
         ("light", Memory::Input(slots * 4096)),
         ("biomes", Memory::Input(slots * 4 + MIXED as u64 * 8192)),
         ("rows", Memory::Gpu(slots * 2048)),
@@ -133,10 +137,11 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
             "blocks", "light", "biomes", "hot", "cold", "choices", "models", "faces", "joins",
             "colors", "math", "rows", "counts", "jobs", "active", "slices", "sliced", "cubes",
             "others", "clears", "tintwork", "tints", "specials", "centres", "arena", "shaded",
-            "layers", "slots", "keys",
+            "layers", "slots", "keys", "packs", "packed",
         ],
         // `run` fills the arguments 0 (a group a job), 6 (a group a slot) and 7 (one group).
         steps: vec![
+            run("expand", 6, 0),
             run("scan", 6, 0),
             run("start", 0, 0),
             run("args", 7, 0),
@@ -168,6 +173,8 @@ pub(super) struct Filling {
     placed: FxHashMap<u32, usize>,
     slots: FxHashMap<usize, u32>,
     mixed: usize,
+    /// Words of `packed` handed out.
+    packed: usize,
     keys: Vec<u32>,
 }
 pub(super) struct Meshing {
@@ -203,7 +210,8 @@ impl Work for Meshing {
             ("counts", all("counts")),
             ("slots", all("slots")),
             ("keys", u64::from(jobs) * 4),
-            ("blocks", u64::from(slots) * 8192),
+            ("packs", u64::from(slots) * 8),
+            ("packed", batch.packed as u64 * 4),
             ("light", u64::from(slots) * 4096),
             ("biomes", SLOTS as u64 * 4 + batch.mixed as u64 * 8192),
         ];
@@ -342,7 +350,7 @@ impl GpuMesher {
             if around.iter().enumerate().any(other) {
                 return None;
             }
-            let mut new: Vec<(&Section, usize, Option<usize>)> = Vec::new();
+            let mut new: Vec<(&Section, usize, Option<usize>, usize)> = Vec::new();
             for (i, section) in around.iter().enumerate() {
                 let Some(section) = section else { continue };
                 if batch.placed.insert(place(i), id(section)).is_some() {
@@ -355,7 +363,8 @@ impl GpuMesher {
                         batch.mixed += 1;
                         batch.mixed - 1
                     });
-                    new.push((section, slot as usize, pool));
+                    new.push((section, slot as usize, pool, batch.packed));
+                    batch.packed += packed_words(section);
                 }
                 memory.words("slots")[2 + place(i) as usize].store(slot, Relaxed);
             }
@@ -364,8 +373,8 @@ impl GpuMesher {
             batch.keys.push(key);
             let memory = memory.clone();
             Some(move || {
-                for (section, slot, pool) in new {
-                    fill(&memory, section, slot, pool);
+                for (section, slot, pool, at) in new {
+                    fill(&memory, section, slot, pool, at);
                 }
             })
         };
@@ -373,25 +382,41 @@ impl GpuMesher {
     }
 }
 
-/// A section's blocks, light and biomes, to slot `slot`.
-fn fill(memory: &Frame, section: &Section, slot: usize, pool: Option<usize>) {
+/// The words of `packed` a section's blocks take.
+fn packed_words(section: &Section) -> usize {
+    match section.blocks.bits() {
+        0 => 0,
+        bits => {
+            let palette = section.blocks.palette().map_or(0, <[u32]>::len);
+            palette + 4096usize.div_ceil(64 / usize::from(bits)) * 2
+        }
+    }
+}
+
+/// A section's blocks, light and biomes, to slot `slot`; its blocks as they are stored to `packed` from
+/// `at`, for `expand.comp`.
+fn fill(memory: &Frame, section: &Section, slot: usize, pool: Option<usize>, at: usize) {
     let store = |to: &[AtomicU32], from: &mut dyn Iterator<Item = u32>| {
         for (to, from) in to.iter().zip(from) {
             to.store(from, Relaxed);
         }
     };
-    let blocks = &memory.words("blocks")[slot * 2048..][..2048];
-    match section.blocks.uniform() {
-        Some(id) => store(blocks, &mut std::iter::repeat_n(id | id << 16, 2048)),
-        None => {
-            let mut ids = [0u32; 4096];
-            section.unpack(&mut ids);
-            store(
-                blocks,
-                &mut ids.as_chunks::<2>().0.iter().map(|[a, b]| a | b << 16),
-            );
-        }
-    }
+    let bits = section.blocks.bits();
+    let head = if bits == 0 {
+        [section.blocks.get(0), 0]
+    } else {
+        let palette = section.blocks.palette().unwrap_or_default();
+        let words = section.blocks.words_cow();
+        let to = &memory.words("packed")[at..at + packed_words(section)];
+        let (to_palette, to_words) = to.split_at(palette.len());
+        store(to_palette, &mut palette.iter().copied());
+        store(
+            to_words,
+            &mut words.iter().flat_map(|&w| [w as u32, (w >> 32) as u32]),
+        );
+        [at as u32, u32::from(bits) | (palette.len() as u32) << 8]
+    };
+    store(&memory.words("packs")[slot * 2..][..2], &mut head.into_iter());
     let mut light = [0u8; 4096];
     section.light.copy_run(0, &mut light);
     store(

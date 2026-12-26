@@ -1,0 +1,33 @@
+// One slot: its blocks' states from the section's palette and packed indices, as its container holds them.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 256) in;
+// Per slot: where its data starts in `packed_`, and the bits of an index | the palette's entries << 8. No bits:
+// the first word is the one state. No entries: an index is the state. The data: the palette, then the indices,
+// `64 / bits` in each 64-bit word, low half first.
+READ(29, packs);
+READ(30, packed_);
+
+uint bits, entries, start;
+uint state(uint i) {
+    uint per = 64u / bits, at = start + entries + i / per * 2u, shift = i % per * bits;
+    uint index;
+    if (shift >= 32u) index = packed_[at + 1u] >> (shift - 32u);
+    else {
+        index = packed_[at] >> shift;
+        if (shift + bits > 32u) index |= packed_[at + 1u] << (32u - shift);
+    }
+    index &= (1u << bits) - 1u;
+    return entries == 0u ? index : packed_[start + index];
+}
+
+void main() {
+    uint slot = gl_WorkGroupID.y * 256u + gl_WorkGroupID.x;
+    if (slot >= counts[N_USED]) return;
+    start = packs[slot * 2u];
+    bits = packs[slot * 2u + 1u] & 255u;
+    entries = packs[slot * 2u + 1u] >> 8;
+    for (uint w = gl_LocalInvocationIndex; w < 2048u; w += 256u)
+        blocks[slot * 2048u + w] = bits == 0u ? start | start << 16 : state(2u * w) | state(2u * w + 1u) << 16;
+}

@@ -10,7 +10,7 @@
 
 #define BUFFER(n, name) layout(scalar, set = 0, binding = n) buffer B##n { uint name[]; }
 #define READ(n, name) layout(scalar, set = 0, binding = n) readonly buffer B##n { uint name[]; }
-READ(0, blocks);   // u16 states: slot, y z x
+BUFFER(0, blocks);  // u16 states: slot, y z x; `expand` writes them
 READ(1, lights);   // u8: sky << 4 | block, the same order
 READ(2, biomes);   // a word a slot: bit 31 | its one biome, or where its u16 a block start
 READ(3, hot);      // a word a state
