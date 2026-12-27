@@ -216,7 +216,7 @@ fn indices_below(words: &[u64], bits: u32, len: usize) -> bool {
         sides
             .iter()
             .fold(over, |over, &(shift, fields, add, carry)| {
-                over | ((word >> shift & fields) + add & carry)
+                over | (((word >> shift & fields) + add) & carry)
             })
     });
     over == 0
