@@ -12,7 +12,7 @@ void main() {
     uint end = p.start + p.len;
     for (uint i = p.start; i < end;) {
         uint found = best[i], len = found >> 16, token;
-        if (len > 0u && len < 32u && i + 1u < end && best[i + 1u] >> 16 > len) len = 0u;
+        if (len > 0u && len < 128u && i + 1u < end && best[i + 1u] >> 16 > len) len = 0u;
         if (len == 0u) {
             token = byte_at(i);
             hist[row + token]++;

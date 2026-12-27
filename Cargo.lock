@@ -2896,6 +2896,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-gpu-deflate"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "horizon-gpu-compute",
+ "log",
+]
+
+[[package]]
 name = "horizon-gpu-terrain"
 version = "0.1.0"
 dependencies = [

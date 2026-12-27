@@ -3,7 +3,7 @@
 #include "common.glsl"
 // A lane a byte: the longest match among the newest places of its hash. Dispatched (32, pieces).
 layout(local_size_x = 256) in;
-const uint OWN = 4u;
+const uint OWN = 8u;
 uint at, most, first, len = 0u, dist = 0u;
 void candidate(uint c) {
     if (load4(c) != first || (len > 0u && byte_at(c + len) != byte_at(at + len))) return;

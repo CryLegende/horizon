@@ -212,7 +212,7 @@ impl Deflater {
         for (input, stream) in inputs.iter().zip(&made) {
             let Some(stream) = stream else { continue };
             self.made += 1;
-            if !(self.compare || !self.kit.proven() || self.made % SAMPLE == 0) {
+            if !(self.compare || !self.kit.proven() || self.made.is_multiple_of(SAMPLE)) {
                 continue;
             }
             let mut read = Vec::with_capacity(input.len());
@@ -303,7 +303,7 @@ impl Deflater {
                 b = (b + a * n as u64 + sum(1)) % 65521;
                 a = (a + sum(0)) % 65521;
             }
-            plans.push(fits.then(|| Plan {
+            plans.push(fits.then_some(Plan {
                 word: words,
                 header,
                 end,
