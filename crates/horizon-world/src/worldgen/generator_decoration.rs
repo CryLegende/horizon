@@ -332,7 +332,7 @@ impl Decoration {
     }
     /// The features by identity, each biome's, and the states that mark for post-processing
     /// their own place or the one above (`generator::decor`).
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "borrowed tables, unpacked by one caller")]
     pub(super) fn gpu_features(
         &self,
     ) -> (
