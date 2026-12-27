@@ -181,6 +181,32 @@ impl Kit {
         Ok(())
     }
 
+    /// The same program again, with buffers and a queue of its own, to run beside this one. The two share the
+    /// program's proof, and opening the second is no new try at it.
+    pub fn twin(&self) -> Result<Self, Error> {
+        let mut kit = Self {
+            gpu: self.gpu.clone(),
+            program: self.program.clone(),
+            fingerprint: self.fingerprint,
+            proven: self.proven,
+            settled: self.proven,
+            queue: self.gpu.queue(),
+            shaders: Vec::new(),
+            set_layout: vk::DescriptorSetLayout::null(),
+            layout: vk::PipelineLayout::null(),
+            sets: vk::DescriptorPool::null(),
+            set: vk::DescriptorSet::null(),
+            pool: vk::CommandPool::null(),
+            commands: [vk::CommandBuffer::null(); 2],
+            fence: vk::Fence::null(),
+            clock: vk::QueryPool::null(),
+            clocks: Vec::new(),
+            awake: None,
+        };
+        kit.make()?;
+        Ok(kit)
+    }
+
     pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }

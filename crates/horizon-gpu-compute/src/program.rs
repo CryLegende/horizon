@@ -1,6 +1,7 @@
 //! What a [`Kit`](crate::Kit) runs.
 
 /// A buffer's place and contents.
+#[derive(Clone)]
 pub enum Memory {
     /// The GPU's own, of this many bytes.
     Gpu(u64),
@@ -17,6 +18,7 @@ pub enum Groups {
     /// The three words from word `1` of this buffer.
     Indirect(&'static str, u32),
 }
+#[derive(Clone)]
 pub enum Step {
     Fill(&'static str, u32),
     Run {
@@ -38,6 +40,7 @@ pub enum Step {
     },
 }
 /// Shaders over buffers. Every shader sees the buffers of `bind`, in this order.
+#[derive(Clone)]
 pub struct Program {
     pub shaders: Vec<(&'static str, Vec<u32>)>,
     pub buffers: Vec<(&'static str, Memory)>,

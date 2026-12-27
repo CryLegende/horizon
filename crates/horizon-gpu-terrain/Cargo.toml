@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Makes the Overworld's terrain on a GPU, block for block as the CPU does"
 
 [dependencies]
+crossbeam-channel = "0.5"
 horizon-core = { path = "../horizon-core" }
 horizon-gpu-compute = { path = "../horizon-gpu-compute" }
 horizon-world = { path = "../horizon-world" }

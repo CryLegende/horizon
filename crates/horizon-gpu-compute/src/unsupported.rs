@@ -50,6 +50,9 @@ impl Kit {
     pub fn gpu(&self) -> &Arc<Gpu> {
         match self.0 {}
     }
+    pub fn twin(&self) -> Result<Self, Error> {
+        match self.0 {}
+    }
     pub fn run_into(
         &mut self,
         _frame: &Frame,

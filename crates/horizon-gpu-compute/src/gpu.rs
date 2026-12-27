@@ -13,7 +13,7 @@ use std::{
 /// Less video memory than this is left to the renderer.
 const MEMORY: u64 = 6 << 30;
 /// Programs that run at once each want a queue.
-const QUEUES: u32 = 3;
+const QUEUES: u32 = 8;
 /// Starts of a program that ended neither well nor with an error before it is refused: the driver or the
 /// game crashed.
 const TRIES: u32 = 3;

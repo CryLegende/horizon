@@ -8,6 +8,7 @@ mod program;
 mod rules;
 mod world;
 
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use horizon_core::position::ChunkPos;
 use horizon_gpu_compute::{Frame, Gpu, Kit, Step};
 use horizon_world::{
@@ -27,7 +28,6 @@ use std::{
             AtomicBool, AtomicU64, AtomicUsize,
             Ordering::{AcqRel, Relaxed},
         },
-        mpsc::{self, RecvTimeoutError},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -177,7 +177,7 @@ struct Tiles {
     jobs: Mutex<HashMap<Key, Arc<Job>>>,
     /// None once the level closes, which ends the thread.
     /// A tile to make, or None to take the GPU's memory before the first tile is ready for it.
-    send: Mutex<Option<mpsc::Sender<Option<Arc<Job>>>>>,
+    send: Mutex<Option<Sender<Option<Arc<Job>>>>>,
     order: AtomicU64,
     ahead: Mutex<Ahead>,
     more: Condvar,
@@ -361,7 +361,7 @@ impl GpuTerrain {
         compare: bool,
     ) -> Result<Self, Error> {
         let terrain = program::terrain(&generator.gpu_parts()?)?;
-        let (send, receive) = mpsc::channel::<Option<Arc<Job>>>();
+        let (send, receive) = crossbeam_channel::unbounded::<Option<Arc<Job>>>();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::Asleep),
             changed: Condvar::new(),
@@ -596,12 +596,12 @@ fn work(
     folder: &std::path::Path,
     compare: bool,
     shared: &Shared,
-    jobs: &mpsc::Receiver<Option<Arc<Job>>>,
+    jobs: &Receiver<Option<Arc<Job>>>,
 ) -> Result<(), Error> {
     let start = Instant::now();
     let Terrain {
         program,
-        mut small,
+        small,
         world,
         palette,
         level,
@@ -620,6 +620,41 @@ fn work(
         }
     );
     shared.set(State::Open);
+    let make = |kit, small| {
+        let made = make_tiles(&world, &palette, level, kit, small, compare, shared, jobs);
+        if let Err(why) = made {
+            log::warn!("Horizon: no terrain on the GPU: {why}");
+            shared.set(State::Broken);
+        }
+    };
+    std::thread::scope(|scope| {
+        // Two tiles at once: a tile's passes wait for each other, so one alone leaves the GPU part idle.
+        let second = kit.twin().and_then(|twin| {
+            let (small, make) = (small.clone(), &make);
+            let thread = std::thread::Builder::new().name("gpu terrain".into());
+            thread.spawn_scoped(scope, move || make(twin, small))?;
+            Ok(())
+        });
+        if let Err(why) = second {
+            log::warn!("Horizon: one terrain tile at a time: {why}");
+        }
+        make(kit, small);
+    });
+    Ok(())
+}
+
+/// Makes the tiles asked for with `kit`, until there are no more to come.
+#[allow(clippy::too_many_arguments)]
+fn make_tiles(
+    world: &World,
+    palette: &Arc<[BlockStateId]>,
+    level: Level,
+    mut kit: Kit,
+    mut small: Vec<Step>,
+    compare: bool,
+    shared: &Shared,
+    jobs: &Receiver<Option<Arc<Job>>>,
+) -> Result<(), Error> {
     let counts = &shared.counts;
     let settle = |kit: &mut Kit| {
         if counts.wrong_chunks.load(Relaxed) > 0 {
@@ -659,7 +694,7 @@ fn work(
         let start = Instant::now();
         let made = kit.wake().and_then(|frames| {
             tile(
-                &world, &palette, level, &mut kit, &frames[0], &mut small, &job,
+                world, palette, level, &mut kit, &frames[0], &mut small, &job,
             )
         });
         counts.tiles.fetch_add(1, Relaxed);
