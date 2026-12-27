@@ -809,15 +809,6 @@ impl<'r> BlockSection<'r> {
                 + free_bytes,
         ]
     }
-    /// How many of each block it holds, by block.
-    pub(crate) fn state_counts(&self) -> Vec<(BlockStateId, u16)> {
-        let mut counts: Vec<_> = (self.palette.iter().copied())
-            .zip(self.counts.iter().copied())
-            .filter(|&(_, count)| count != 0)
-            .collect();
-        counts.sort_unstable();
-        counts
-    }
     /// Bits per block of its packed storage, 0 for a single-state section.
     pub fn storage_bits(&self) -> u8 {
         self.storage.as_ref().map_or(0, |s| s.bits())

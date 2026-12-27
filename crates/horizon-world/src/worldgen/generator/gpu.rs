@@ -534,10 +534,15 @@ impl ProtoChunk {
                 }
             }
         }
+        let counts = |section: &BlockSection| {
+            let mut counts: Vec<_> = section.state_counts().collect();
+            counts.sort_unstable();
+            counts
+        };
         let count = self.terrain.height() as usize / 16;
         let sections = (0..count).map(|s| (self.terrain.section(s), other.terrain.section(s)));
         for (section, (a, b)) in sections.enumerate() {
-            if a.map(BlockSection::state_counts) != b.map(BlockSection::state_counts) {
+            if a.map(counts) != b.map(counts) {
                 return Some(format!("block counts of section {section}"));
             }
         }
