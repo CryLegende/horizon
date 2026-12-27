@@ -8110,6 +8110,7 @@ impl Renderer {
             if has_section_copies {
                 self.section_copy_bytes = 0;
                 self.section_uploads.finish(&encoder);
+                self.shared_uploads.take();
             }
             self.queue.submit([encoder.finish()]);
         } else if let Some(copies) = self.take_section_copies() {
@@ -8239,6 +8240,7 @@ impl Renderer {
         self.land_frame();
         // Waiting for the previous frame (offscreen: at most two on the GPU), not work.
         let landed = landing.elapsed();
+        self.shared_uploads.release(&self.queue);
         self.queue.take_waited();
         // The last frame, landed now, given up on the submit thread or not (#13624).
         if self.queue.copies_lost() {

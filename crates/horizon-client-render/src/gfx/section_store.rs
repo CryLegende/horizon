@@ -462,8 +462,8 @@ impl Renderer {
     }
     /// The section copies recorded since the last submission, closed.
     pub(super) fn take_section_copies(&mut self) -> Option<wgpu::CommandBuffer> {
-        self.shared_uploads.rotate(&self.queue);
         let encoder = self.section_copies.take()?;
+        self.shared_uploads.take();
         self.section_copy_bytes = 0;
         self.section_uploads.finish(&encoder);
         Some(encoder.finish())

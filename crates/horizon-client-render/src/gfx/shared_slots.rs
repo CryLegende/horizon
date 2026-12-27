@@ -14,25 +14,31 @@ type Readback = (wgpu::Buffer, Arc<[u8]>);
 pub(super) struct SharedUploads {
     /// The shared buffer this device has imported, or could not.
     imported: Option<(Arc<Shared>, Option<wgpu::Buffer>)>,
-    /// What copies were recorded from since the last submission, and before it.
+    /// What copies were recorded from that are still being recorded, and those handed to a submission.
     recorded: Vec<Arc<Block>>,
-    submitted: Vec<Arc<Block>>,
-    /// Check mode's copies of what was copied, not yet submitted.
+    taken: Vec<Arc<Block>>,
+    /// The same for check mode's copies of what was copied.
     unread: Vec<Readback>,
-    submitted_unread: Vec<Readback>,
+    taken_unread: Vec<Readback>,
     /// Copies read back, and those that were wrong.
     read: Arc<[AtomicU64; 2]>,
 }
 impl SharedUploads {
-    /// Called as the recorded copies are taken to be submitted: what the submission before that one read
-    /// is free once the device is done.
-    pub fn rotate(&mut self, queue: &wgpu::Queue) {
-        let done = std::mem::replace(&mut self.submitted, std::mem::take(&mut self.recorded));
-        if !done.is_empty() {
+    /// The recorded copies are being handed to a submission.
+    pub fn take(&mut self) {
+        self.taken.append(&mut self.recorded);
+        self.taken_unread.append(&mut self.unread);
+    }
+    /// Called once the frame before is submitted, and so everything taken until then is: what it read is
+    /// free once the device is done.
+    ///
+    /// Reaching into `queue` waits for the submit thread, so a frame with nothing to release must not.
+    pub fn release(&mut self, queue: &super::submit::Queue) {
+        if !self.taken.is_empty() {
+            let done = std::mem::take(&mut self.taken);
             queue.on_submitted_work_done(move || drop(done));
         }
-        let submitted = std::mem::replace(&mut self.submitted_unread, std::mem::take(&mut self.unread));
-        for (buffer, expect) in submitted {
+        for (buffer, expect) in self.taken_unread.drain(..) {
             let (mapped, read) = (buffer.clone(), self.read.clone());
             buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
                 if result.is_ok()
