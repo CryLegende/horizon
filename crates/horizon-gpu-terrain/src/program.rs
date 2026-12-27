@@ -712,7 +712,10 @@ fn memory(counts: &Counts, room: &Room) -> Vec<(&'static str, Memory)> {
         ("path", 6 * 112 * u64::from(room.tunnels)),
         ("widths", 384 * u64::from(room.canyons)),
         ("checks", 4 * u64::from(room.tunnels)),
-        ("climates", (6 + 3 * DEPTHS as u64) * u64::from(quarts(SIZE, 8))),
+        (
+            "climates",
+            (6 + 3 * DEPTHS as u64) * u64::from(quarts(SIZE, 8)),
+        ),
         ("packed", u64::from(room.packed)),
         ("sections", 96 * chunks),
         ("near_axes", 3 * near),
@@ -788,13 +791,7 @@ fn steps(counts: &Counts, size: [i32; 2]) -> Vec<Step> {
     }
     each(&mut out, "info", chunks, chunks, 64);
     each(&mut out, "near", near, near, 64);
-    each(
-        &mut out,
-        "lattice",
-        points.iter().product(),
-        1 << 19,
-        64,
-    );
+    each(&mut out, "lattice", points.iter().product(), 1 << 19, 64);
     if counts.carvers {
         let origins = (size[0] + 16) as u32 * (size[1] + 16) as u32;
         each(&mut out, "origins", origins, origins, 64);

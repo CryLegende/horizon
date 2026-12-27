@@ -206,7 +206,12 @@ impl Tiles {
         self.send(None);
         job
     }
-    fn insert(&self, jobs: &mut HashMap<Key, Arc<Job>>, corner: ChunkPos, size: [i32; 2]) -> Arc<Job> {
+    fn insert(
+        &self,
+        jobs: &mut HashMap<Key, Arc<Job>>,
+        corner: ChunkPos,
+        size: [i32; 2],
+    ) -> Arc<Job> {
         if jobs.len() >= KEPT_TILES {
             let oldest = (jobs.iter())
                 .filter(|(_, job)| job.tile.get().is_some())
@@ -263,7 +268,9 @@ impl Tiles {
         ahead.view = Some((center, radius));
         ahead.moved = true;
         ahead.next.clear();
-        ahead.asked.retain(|&(x, z)| sees(center, radius, ChunkPos::new(x, z), SIZE));
+        ahead
+            .asked
+            .retain(|&(x, z)| sees(center, radius, ChunkPos::new(x, z), SIZE));
         lock(&self.jobs).retain(|_, job| {
             if sees(center, radius, job.corner, job.size) {
                 return true;
@@ -536,7 +543,8 @@ impl Drop for GpuTerrain {
 }
 /// Whether a view of `radius` chunks around `center` has a chunk of the tile.
 fn sees(center: ChunkPos, radius: i32, corner: ChunkPos, size: [i32; 2]) -> bool {
-    let meets = |at: i32, from: i32, size: i32| from - at <= radius && at - (from + size - 1) <= radius;
+    let meets =
+        |at: i32, from: i32, size: i32| from - at <= radius && at - (from + size - 1) <= radius;
     meets(center.x, corner.x, size[0]) && meets(center.z, corner.z, size[1])
 }
 /// The corners of the tiles a view sees, the nearest last.
@@ -546,7 +554,11 @@ fn tiles_of(center: ChunkPos, radius: i32) -> Vec<ChunkPos> {
     let last = big(ChunkPos::new(center.x + radius, center.z + radius));
     let mut corners: Vec<_> = (first.x..=last.x)
         .step_by(nx as usize)
-        .flat_map(|x| (first.z..=last.z).step_by(nz as usize).map(move |z| ChunkPos::new(x, z)))
+        .flat_map(|x| {
+            (first.z..=last.z)
+                .step_by(nz as usize)
+                .map(move |z| ChunkPos::new(x, z))
+        })
         .collect();
     corners.sort_by_key(|corner| {
         let (x, z) = (corner.x + nx / 2 - center.x, corner.z + nz / 2 - center.z);
@@ -640,11 +652,11 @@ fn work(
             return Err("it was not the CPU's".into());
         }
         let start = Instant::now();
-        let made = kit
-            .wake()
-            .and_then(|frames| {
-                tile(&world, &palette, level, &mut kit, &frames[0], &mut small, &job)
-            });
+        let made = kit.wake().and_then(|frames| {
+            tile(
+                &world, &palette, level, &mut kit, &frames[0], &mut small, &job,
+            )
+        });
         counts.tiles.fetch_add(1, Relaxed);
         (counts.gpu_micros).fetch_add(start.elapsed().as_micros() as u64, Relaxed);
         match made {
