@@ -4,7 +4,7 @@
 //! more than 24 sections.
 use super::{
     Done as Finished, Job, Queued, Shared,
-    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
+    gpu_batches::{Batches, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
     chunk::{Chunk, FullLight, Light, NibbleRows},
@@ -334,15 +334,8 @@ impl GpuLight {
             compare,
         )?))
     }
-    pub fn counts(&self) -> Arc<Counts> {
-        self.0.counts()
-    }
     pub fn is_open(&self) -> bool {
         self.0.is_open()
-    }
-    /// Waits until the GPU is open; false if it can't be used.
-    pub fn wait(&self) -> bool {
-        self.0.wait()
     }
     fn add(
         &self,

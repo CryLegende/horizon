@@ -4,7 +4,7 @@
 //! blocks look, and chunks of another height.
 use super::{
     Done as Finished, Job, MeshSettings, Queued, Shared, WorkerContext,
-    gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
+    gpu_batches::{Batches, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
     chunk::{Light, Section},
@@ -331,15 +331,8 @@ impl GpuMesher {
             context: context.clone(),
         })
     }
-    pub fn counts(&self) -> Arc<Counts> {
-        self.batches.counts()
-    }
     pub fn is_open(&self) -> bool {
         self.batches.is_open()
-    }
-    /// Waits until the GPU is open; false if it can't be used.
-    pub fn wait(&self) -> bool {
-        self.batches.wait()
     }
     /// Whether the shaders make this section's mesh as the CPU would.
     fn knows(

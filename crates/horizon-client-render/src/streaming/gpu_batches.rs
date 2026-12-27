@@ -177,9 +177,6 @@ impl<W: Work> Batches<W> {
     pub fn work(&self) -> &W {
         &self.shared.work
     }
-    pub fn counts(&self) -> Arc<Counts> {
-        self.shared.counts.clone()
-    }
     pub fn is_open(&self) -> bool {
         self.shared.open.load(Relaxed)
     }
@@ -189,13 +186,6 @@ impl<W: Work> Batches<W> {
         if count.is_power_of_two() {
             log::info!("Horizon: {count} {} jobs left to the CPU", W::NAME);
         }
-    }
-    /// Waits until the GPU is open; false if it can't be used.
-    pub fn wait(&self) -> bool {
-        let waiting = |state: &mut State<W>| !self.is_open() && !state.closed;
-        let state = self.shared.changed.wait_while(self.shared.lock(), waiting);
-        drop(state.unwrap_or_else(PoisonError::into_inner));
-        self.is_open()
     }
     /// Adds a job to the batch being filled. `place` finds it a place there, or says None if there is no
     /// room; what it returns then writes the job to the frame, beside other workers. False if the CPU

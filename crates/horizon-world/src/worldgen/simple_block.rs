@@ -73,10 +73,6 @@ impl SimpleBlockFeature {
             schedule_tick,
         })
     }
-    /// The provider, how its states are put down, and whether a tick follows.
-    pub fn parts(&self) -> (&BlockStateProvider, &BlockPlacement, bool) {
-        (&self.provider, &self.placement, self.schedule_tick)
-    }
     pub fn place<W: FeatureWorld + PlacementContext>(
         &self,
         world: &mut W,

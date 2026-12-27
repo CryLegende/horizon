@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDERS = [ROOT / "crates" / part for part in (
-    "horizon-gpu-terrain/shaders", "horizon-gpu-terrain/shaders/decor", "horizon-client-render/shaders/gpu_light", "horizon-client-render/shaders/gpu_mesh")]
+    "horizon-gpu-terrain/shaders", "horizon-client-render/shaders/gpu_light", "horizon-client-render/shaders/gpu_mesh")]
 SOURCES = "spv/sources.txt"  # each shader's name and the hash of what it was made of
 
 # SPIR-V's numbers.

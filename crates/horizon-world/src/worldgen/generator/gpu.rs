@@ -520,21 +520,6 @@ impl GeneratorWorker {
     }
 }
 impl ProtoChunk {
-    /// Changes a block, to see that a check reports it.
-    pub fn plant_difference(&mut self) {
-        let pos = self.position();
-        let (x, y, z) = (pos.x * 16, self.terrain.min_y(), pos.z * 16);
-        let block = |name| self.data.registry.default_state(name);
-        let (stone, air) = (block("minecraft:stone"), block("minecraft:air"));
-        let other = if Some(self.block(x, y, z)) == stone {
-            air
-        } else {
-            stone
-        };
-        if let Some(other) = other {
-            let _ = self.terrain.set_block_raw(x, y, z, other);
-        }
-    }
     /// What of this new chunk's terrain, biomes or structures is not the same in `other`.
     pub fn first_difference(&self, other: &Self) -> Option<String> {
         let pos = self.position();

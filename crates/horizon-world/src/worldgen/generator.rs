@@ -205,7 +205,6 @@ impl TerrainBlockStates for GenBlockStates {
 /// The seed-independent resources, at the path the internals list names.
 pub mod data;
 pub use data::GeneratorData;
-pub mod decor;
 pub mod gpu;
 #[cfg(test)]
 use data::{RING_CACHE_LIMIT, build_tags};
@@ -2546,8 +2545,6 @@ pub(super) struct WorkerState {
     heights: FxHashMap<(i32, i32, u8), i32>,
     /// Decorate with structure pieces only (for structure parity checks).
     pub(super) structures_only: bool,
-    /// Set by [`GeneratorWorker::record_decoration`].
-    pub(super) record: Option<Vec<super::decor_record::ItemRecord>>,
     /// The level's chunk alias: only stored chunks own structure starts
     /// (`StartContext::alias`).
     pub(super) alias: LevelAlias,
@@ -2606,8 +2603,6 @@ trait SeededPipeline: Send + Sync {
     fn release_caches(&self) {}
     /// [`OverworldGenerator::gpu_parts`].
     fn gpu_parts(&self) -> Result<gpu::Parts<'_>, String>;
-    /// [`OverworldGenerator::decor_parts`].
-    fn decor_parts(&self) -> Result<decor::DecorParts<'_>, String>;
     fn gpu_prepare(&self, worker: &mut WorkerState, pos: ChunkPos) -> Option<gpu::Prepared>;
     fn gpu_proto(
         &self,
@@ -2801,9 +2796,6 @@ where
     }
     fn gpu_parts(&self) -> Result<gpu::Parts<'_>, String> {
         self.gpu_level()
-    }
-    fn decor_parts(&self) -> Result<decor::DecorParts<'_>, String> {
-        self.decor_level()
     }
     fn gpu_prepare(&self, worker: &mut WorkerState, pos: ChunkPos) -> Option<gpu::Prepared> {
         self.gpu_prepare_chunk(worker, pos)
@@ -4180,7 +4172,6 @@ impl OverworldGenerator {
                 structure_biomes: FxHashMap::default(),
                 timings: StageTimings::default(),
                 structures_only: false,
-                record: None,
                 alias: LevelAlias::NONE,
                 structure_mobs: None,
                 heights: FxHashMap::default(),
@@ -4361,18 +4352,6 @@ impl GeneratorWorker {
         region: &mut [ProtoChunk; 9],
     ) -> Result<DecorateStats, GeneratorError> {
         self.pipeline.decorate(&mut self.state, region)
-    }
-    /// Records what every item of the following decorations does.
-    pub fn record_decoration(&mut self) {
-        self.state.record = Some(Vec::new());
-    }
-    /// The items recorded since the last call.
-    pub fn take_decoration_record(&mut self) -> Vec<super::decor_record::ItemRecord> {
-        self.state
-            .record
-            .as_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
     }
     /// Skip placed features when decorating and keep structure pieces only
     /// (for structure placement parity checks).

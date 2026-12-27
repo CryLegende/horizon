@@ -1,5 +1,4 @@
-// Perlin and simplex noise, bit for bit, for terrain (`density.glsl`) and decoration (`decor/noise.glsl`). The
-// includer defines `PERMUTATION(i)`: `p[i & 255] | p[i + 1 & 255] << 8` of the table that starts at `i & ~255`.
+// Perlin and simplex noise, bit for bit, for terrain (`density.glsl`). The includer defines `PERMUTATION(i)`: `p[i & 255] | p[i + 1 & 255] << 8` of the table that starts at `i & ~255`.
 #define SKEW packDouble2x32(uvec2(0xd0b09954u, 0x3fd76cf5u))
 #define UNSKEW packDouble2x32(uvec2(0x74df99c8u, 0x3fcb0cb1u))
 

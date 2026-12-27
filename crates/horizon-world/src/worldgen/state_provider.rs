@@ -18,7 +18,6 @@ use crate::block_properties::{BlockPropertiesRegistry, BlockProperty, BoundBlock
 use crate::registry::{BlockRegistry, BlockStateId, BlockStateJsonCodec};
 use horizon_core::random::{InvalidBound, RandomSource};
 use noise::NoiseProvider;
-pub use noise::{NoiseChoice, NoiseParts};
 use properties::StateProperties;
 use serde_json::value::RawValue;
 use std::{
@@ -255,75 +254,6 @@ enum Node {
         values: IntProvider,
         properties: Arc<StateProperties>,
     },
-}
-/// A [`BlockStateProvider`]'s parts, for the GPU decorator.
-pub enum ProviderParts<'a> {
-    Simple(BlockStateId),
-    Weighted(Vec<(BlockStateId, i32)>),
-    RandomBlock(&'a [BlockStateId]),
-    Noise(noise::NoiseParts<'a>),
-    Rotated {
-        source: &'a BlockStateProvider,
-        /// `None`: a draw of 6 before the source's.
-        direction: Option<usize>,
-        /// By state: what each direction turns it into.
-        rotations: &'a [[BlockStateId; 6]],
-    },
-    RandomizedInt {
-        source: &'a BlockStateProvider,
-        values: &'a IntProvider,
-        /// The state with the property set, `None` where the provider leaves
-        /// the source's state without a draw.
-        set: Box<dyn Fn(BlockStateId, i32) -> Option<BlockStateId> + 'a>,
-    },
-    RuleBased {
-        fallback: Option<&'a BlockStateProvider>,
-        rules: &'a [(BlockPredicate, BlockStateProvider)],
-    },
-    CopyProperties,
-}
-impl BlockStateProvider {
-    pub fn parts(&self) -> ProviderParts<'_> {
-        match &self.0 {
-            Node::Simple(state) => ProviderParts::Simple(*state),
-            Node::Weighted(states) => {
-                ProviderParts::Weighted(states.entries().iter().map(|(s, w)| (*s, *w)).collect())
-            }
-            Node::RandomBlock(states) => ProviderParts::RandomBlock(states),
-            Node::Noise(provider) => ProviderParts::Noise(provider.parts()),
-            Node::Rotated {
-                source,
-                direction,
-                rotations,
-            } => ProviderParts::Rotated {
-                source,
-                direction: *direction,
-                rotations,
-            },
-            Node::RandomizedInt {
-                source,
-                property,
-                values,
-                properties,
-            } => ProviderParts::RandomizedInt {
-                source,
-                values,
-                set: Box::new(move |state, value| {
-                    if !properties.has_integer(state, property)?
-                        || !properties.integer_range_valid(state, property, values.bounds())?
-                    {
-                        return None;
-                    }
-                    properties.set_integer(state, property, value)
-                }),
-            },
-            Node::RuleBased { fallback, rules } => ProviderParts::RuleBased {
-                fallback: fallback.as_deref(),
-                rules,
-            },
-            Node::CopyProperties(..) => ProviderParts::CopyProperties,
-        }
-    }
 }
 #[derive(Debug)]
 pub enum StateProviderError<E> {

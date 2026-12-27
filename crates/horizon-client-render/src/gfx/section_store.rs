@@ -453,13 +453,6 @@ impl Renderer {
             ray_looks: Default::default(),
         })
     }
-    /// Submits the section copies recorded so far, as the end of a frame does, without drawing one.
-    #[doc(hidden)]
-    pub fn flush_section_copies(&mut self) {
-        if let Some(copies) = self.take_section_copies() {
-            self.queue.submit([copies]);
-        }
-    }
     /// The section copies recorded since the last submission, closed.
     pub(super) fn take_section_copies(&mut self) -> Option<wgpu::CommandBuffer> {
         let encoder = self.section_copies.take()?;

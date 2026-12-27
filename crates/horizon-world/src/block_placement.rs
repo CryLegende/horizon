@@ -65,19 +65,6 @@ impl<E: std::fmt::Display> std::fmt::Display for BlockPlacementError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BlockPlacementError<E> {}
 
-/// How [`BlockPlacement::place`] puts a state down, for the GPU decorator.
-pub enum PlacementShape {
-    Single,
-    /// The states of the lower and upper half, dry and in water, and the states
-    /// the cell above may hold for the plant to be placed at all.
-    Double {
-        halves: [[BlockStateId; 2]; 2],
-        waterlogged: bool,
-        above: Vec<BlockStateId>,
-    },
-    /// Pale moss carpet: draws from the level's random.
-    Moss,
-}
 pub struct BlockPlacementBindings<'r> {
     registry: &'r BlockRegistry,
     operations: Arc<BlockPlacement>,
@@ -227,31 +214,6 @@ impl BlockPlacement {
             )));
         }
         Ok(state)
-    }
-    pub fn shape(&self, state: BlockStateId) -> Option<PlacementShape> {
-        Some(match *self.kinds.get(state.0 as usize)? {
-            Placement::Single => PlacementShape::Single,
-            Placement::Moss => PlacementShape::Moss,
-            Placement::Double(index) => {
-                let plant = self.doubles[index];
-                PlacementShape::Double {
-                    halves: plant.halves,
-                    waterlogged: plant.waterlogged,
-                    above: (0..self.kinds.len() as u32)
-                        .map(BlockStateId)
-                        .filter(|&current| {
-                            self.air.contains(&current)
-                                || self.fluids.get(state) == self.fluids.get(current)
-                                    && self.replaceable.contains(current)
-                        })
-                        .collect(),
-                }
-            }
-        })
-    }
-    /// The block's default state, which its scheduled ticks name.
-    pub fn default_state(&self, state: BlockStateId) -> BlockStateId {
-        self.defaults[state.0 as usize]
     }
     fn moss_state(&self, state: BlockStateId) -> Option<Moss> {
         self.moss[state.0 as usize]

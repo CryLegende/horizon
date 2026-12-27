@@ -2443,20 +2443,6 @@ impl Streaming {
         // Dropped without the lock: it waits for its last batch.
         let _old = std::mem::replace(&mut *self.shared.gpu_mesher.write().unwrap(), gpu);
     }
-    /// Waits until the GPU is ready to light and to mesh, or can't. For benchmarks and tests.
-    pub fn wait_for_gpu(&self) -> [bool; 2] {
-        [
-            self.shared.gpu_light.get().is_some_and(|gpu| gpu.wait()),
-            self.shared.gpu_mesher().is_some_and(|gpu| gpu.wait()),
-        ]
-    }
-    /// What the GPU did of the light and of the meshing.
-    pub fn gpu_counts(&self) -> [Option<Arc<gpu_batches::Counts>>; 2] {
-        [
-            self.shared.gpu_light.get().map(|gpu| gpu.counts()),
-            self.shared.gpu_mesher().map(|gpu| gpu.counts()),
-        ]
-    }
     fn with_workers<G: ChunkGenerator>(
         generator: Arc<G>,
         context: Arc<WorkerContext>,
