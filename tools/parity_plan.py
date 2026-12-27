@@ -36,9 +36,10 @@ except ImportError:
 # runner time per harness, nearly all of it in the vanilla oracle.
 # other: probes nothing recorded names, which is every harness of a hosted run until it has dependency lists. Each
 # such shard builds all the common probes: at 50 a shard, 19-22 minutes of building for 3-9 of harnesses, on each of
-# 15 runners (2026-12-24).
+# 15 runners (2026-12-24). At 150 a shard it was 5 runners and 47 min of wall time against 38 for 15, at less than
+# half the runner time (2026-12-25); 75 trades some of that runner time back for a sooner Nightly.
 GROUPS = ("game", "client", "world", "other")
-SHARD_SIZES = {"game": 50, "client": 100, "world": 150, "other": 150}
+SHARD_SIZES = {"game": 50, "client": 100, "world": 150, "other": 75}
 GAME_PACKAGES = {"horizon-game", "horizon-client", "horizon-client-lib"}
 # GitHub starts at most 256 jobs from one matrix.
 MATRIX_LIMIT = 256

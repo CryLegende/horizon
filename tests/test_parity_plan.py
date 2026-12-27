@@ -75,7 +75,8 @@ class PlanTests(unittest.TestCase):
         names = [f"h{index:03}" for index in range(151)]
         groups = {name: parity_plan.probe_group([]) for name in names}
         shards = parity_plan.plan(names, groups, parity_plan.shards_needed(names, groups))
-        self.assertEqual(sorted(len(harnesses) for _, harnesses in shards), [75, 76])
+        self.assertEqual(len(shards), 3)  # 151 at 75 a shard
+        self.assertLessEqual(max(len(harnesses) for _, harnesses in shards), 75)
         self.assertEqual(sorted(name for _, harnesses in shards for name in harnesses), names)
 
     def test_a_new_harness_leaves_the_others_on_their_shards(self):
