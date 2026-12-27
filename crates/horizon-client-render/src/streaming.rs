@@ -6662,6 +6662,21 @@ fn checkout_protos(
 }
 
 #[cfg(test)]
+fn worker_fixture() -> (crate::mesher::source_tests::Scratch, Arc<WorkerContext>) {
+    let (scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
+    let context = Arc::new(WorkerContext {
+        assets: Arc::new(assets),
+        render: Arc::new(render),
+        tables: Arc::new(tables),
+        biomes: Arc::new(biomes),
+        light: Arc::new(crate::light::tests::tables()),
+        hidden_states: Arc::from([]),
+        part_tables: Default::default(),
+    });
+    (scratch, context)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use horizon_world::registry::BlockStateId;
@@ -9467,16 +9482,7 @@ mod tests {
         }
 
         horizon_threads::jobs::configure(3);
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
         let loaded =
             |world: &World| (-2..=2).all(|z| (-2..=2).all(|x| world.chunks.contains_key(&(x, z))));
         for failing in [None, Some((3, 0))] {
@@ -10477,16 +10483,7 @@ mod reload_tests {
         assert_eq!(covered_ranges.priority(1, 0), 9);
 
         horizon_threads::jobs::configure(3);
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
 
         let make_dim = |portals: Vec<(i32, i32)>| {
             let generator = Arc::new(PortalLevel {
@@ -10646,16 +10643,7 @@ mod reload_tests {
     /// A streamer of `level` that holds chunk (1, 0) as the level says, and has it asked for.
     fn streamer_of(level: &Arc<SharedLevel>) -> Streaming {
         horizon_threads::jobs::configure(3);
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
         let mut streaming = Streaming::new(level.clone(), context, 2);
         streaming.mesh = false;
         streaming.radius = -1;
@@ -10891,16 +10879,7 @@ mod reload_tests {
         }
 
         horizon_threads::jobs::configure(3);
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
 
         let entered = Arc::new((Mutex::new(false), Condvar::new()));
         let release = Arc::new((Mutex::new(false), Condvar::new()));
@@ -11077,16 +11056,7 @@ mod reload_tests {
         }
 
         horizon_threads::jobs::configure(3);
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
 
         let entered = Arc::new((Mutex::new(false), Condvar::new()));
         let release = Arc::new((Mutex::new(false), Condvar::new()));
@@ -11216,16 +11186,7 @@ mod reload_tests {
             }
         }
 
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
         let mut streaming = Streaming::new(Arc::new(NoopGen), context, 1);
 
         for i in 0..1024 {
@@ -11276,16 +11237,7 @@ mod reload_tests {
                 Some(Chunk::empty(x, z))
             }
         }
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
         let generator = Arc::new(Made::default());
         let mut level = Streaming::new(generator.clone(), context, 2);
         level.mesh = false;
@@ -11319,16 +11271,7 @@ mod reload_tests {
                 Chunk::empty(x, z)
             }
         }
-        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
-        let context = Arc::new(WorkerContext {
-            assets: Arc::new(assets),
-            render: Arc::new(render),
-            tables: Arc::new(tables),
-            biomes: Arc::new(biomes),
-            light: Arc::new(crate::light::tests::tables()),
-            hidden_states: Arc::from([]),
-            part_tables: Default::default(),
-        });
+        let (_scratch, context) = worker_fixture();
         let mut streaming = Streaming::new(Arc::new(NoopGen), context, 1);
         streaming.mesh = false;
         streaming.radius = -1;

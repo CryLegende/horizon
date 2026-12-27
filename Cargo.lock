@@ -2335,6 +2335,7 @@ name = "horizon-anticheat"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "toml",
 ]
 
@@ -2958,6 +2959,18 @@ name = "horizon-inventory"
 version = "0.1.0"
 dependencies = [
  "horizon-mod-api",
+]
+
+[[package]]
+name = "horizon-ios"
+version = "0.1.0"
+dependencies = [
+ "horizon-client",
+ "horizon-game",
+ "horizon-mod-host",
+ "horizon-mod-package",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
