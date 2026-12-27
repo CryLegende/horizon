@@ -64,6 +64,7 @@ use horizon_core::{
 use horizon_mod_runtime::attachments::{ATTACHMENTS_KEY, attachment_compound};
 use horizon_world::worldgen::blending::BlendingData;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
@@ -83,7 +84,7 @@ use {
         chunk::{BlockState, block_entity_pos},
         chunk_status::ChunkStatus,
         compression::Compression,
-        heightmap::{Heightmap, HeightmapChunk, HeightmapState, HeightmapType},
+        heightmap::{Heightmap, HeightmapChunk, HeightmapState, HeightmapType, SectionIds},
         region::{ChunkRecord, HeldChunks, RegionFile},
         registry::{BlockRegistry, BlockStateId},
         worldgen::terrain::TerrainBlockStates,
@@ -1562,6 +1563,38 @@ impl HeightmapChunk for HeightmapView<'_> {
             .and_then(|s| self.sections.get(s))
             .map_or(0, |s| s.get(crate::chunk::index(x, y, z)));
         self.tables.heightmaps.heightmap_state(BlockStateId(state))
+    }
+    fn uniform_section(&self, section_y: i32) -> Option<Self::State> {
+        let section = self.section(section_y);
+        let state = section.map_or(Some(0), |s| s.blocks.uniform())?;
+        Some(self.tables.heightmaps.heightmap_state(BlockStateId(state)))
+    }
+    fn section_palette_ids<'a>(
+        &'a self,
+        section_y: i32,
+        palette: &mut Vec<Self::State>,
+    ) -> Option<SectionIds<'a>> {
+        let blocks = &self.section(section_y)?.blocks;
+        let list = blocks.palette()?;
+        // Warm (compressed) words are read block by block.
+        let Cow::Borrowed(words) = blocks.words_cow() else {
+            return None;
+        };
+        palette.clear();
+        palette.extend(
+            list.iter()
+                .map(|&id| self.tables.heightmaps.heightmap_state(BlockStateId(id))),
+        );
+        Some(SectionIds::Packed {
+            bits: blocks.bits(),
+            words,
+        })
+    }
+}
+impl<'a> HeightmapView<'a> {
+    fn section(&self, section_y: i32) -> Option<&'a Section> {
+        let index = usize::try_from((section_y - self.column_min_y) >> 4).ok()?;
+        self.sections.get(index).map(|s| &**s)
     }
 }
 /// Heightmaps kept after world generation (`ChunkStatus.FULL.heightmapsAfter`).
