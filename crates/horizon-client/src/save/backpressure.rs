@@ -2,6 +2,9 @@
 use super::*;
 
 const MAX_ASYNC_CHUNK_WRITES: usize = 512;
+/// With batches several hundred chunks are on their way to the deflater and back at any time: at the
+/// usual limit the server thread stood still for a quarter of a pregeneration.
+const MAX_BATCHED_CHUNK_WRITES: usize = 4096;
 
 impl SaveDir {
     pub(super) fn encoding_for_save_later(
@@ -11,8 +14,12 @@ impl SaveDir {
         biomes: &Arc<Biomes>,
     ) -> Result<Arc<Encoding>> {
         biomes.ensure_saveable()?;
-        if !chunks.is_empty() && self.active_chunk_writes() >= MAX_ASYNC_CHUNK_WRITES {
-            self.wait_for_chunk_writes_below(MAX_ASYNC_CHUNK_WRITES)?;
+        let most = match self.batching {
+            Some(_) => MAX_BATCHED_CHUNK_WRITES,
+            None => MAX_ASYNC_CHUNK_WRITES,
+        };
+        if !chunks.is_empty() && self.active_chunk_writes() >= most {
+            self.wait_for_chunk_writes_below(most)?;
         }
         Ok(Arc::new(Encoding {
             registry,
