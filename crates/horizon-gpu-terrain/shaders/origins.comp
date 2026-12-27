@@ -9,6 +9,7 @@ void add(Tunnel t) {
     if (slot < MAX_TUNNELS) tunnels[slot] = t;
     else atomicOr(overflow, 2u);
 }
+int numbered(ivec2 origin) { return (origin.x - chunk_x + 8) << 16 | (origin.y - chunk_z + 8); }
 int very_biased(inout Legacy r, ivec2 range) {
     int v = next_int_bound(r, range.y - range.x + 1);
     v = next_int_bound(r, v + 1);
@@ -54,6 +55,7 @@ void cave(inout Legacy r, Cave c, ivec2 origin) {
             t.seed = uint64_t(next_long(r));
             t.parent = -1;
             t.canyon = -1;
+            t.origin = numbered(origin);
             add(t);
         }
     }
@@ -88,6 +90,7 @@ void canyon(inout Legacy r, Canyon c, ivec2 origin) {
     t.horizontal = 0.0lf; t.floor_ = 0.0lf; t.scale = 1.0lf;
     t.parent = -1;
     t.canyon = int(row);
+    t.origin = numbered(origin);
     add(t);
 }
 void main() {

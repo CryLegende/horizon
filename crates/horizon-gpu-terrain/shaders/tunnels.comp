@@ -96,7 +96,10 @@ void main() {
             horizontal = radius * t.horizontal;
             vertical = radius * t.scale * t.vertical;
         }
+        // A chunk is carved from the origins up to 8 chunks away, however far a tunnel goes.
         ivec4 box_ = touched(at, horizontal);
+        ivec2 origin = ivec2(chunk_x + (t.origin >> 16), chunk_z + (t.origin & 65535)) - 8;
+        box_ = ivec4(max(box_.xy, origin - 8), min(box_.zw, origin + 8));
         for (int cx = box_.x; cx <= box_.z; cx++)
             for (int cz = box_.y; cz <= box_.w; cz++) {
                 dvec2 middle = chunk_middle(cx, cz);

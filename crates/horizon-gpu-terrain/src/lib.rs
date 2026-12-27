@@ -336,7 +336,7 @@ impl Tiles {
                 ahead = woken.unwrap_or_else(PoisonError::into_inner);
             } else {
                 // For room: chunks are being taken.
-                let woken = self.more.wait_timeout(ahead, Duration::from_millis(5));
+                let woken = self.more.wait_timeout(ahead, Duration::from_millis(100));
                 ahead = woken.unwrap_or_else(PoisonError::into_inner).0;
             }
         }
@@ -476,7 +476,13 @@ impl GpuTerrain {
         let index = job.index(pos)?;
         let tile = job.tile.get()?;
         let prepared = lock(&job.prepared[index]).take()?;
-        if job.untaken.fetch_sub(1, Relaxed) == 1 {
+        let untaken = job.untaken.fetch_sub(1, Relaxed);
+        if untaken == job.chunks() {
+            // Room for another tile. The lock, so that who prepares them doesn't miss it.
+            drop(lock(&self.tiles.ahead));
+            self.tiles.more.notify_all();
+        }
+        if untaken == 1 {
             lock(&self.tiles.jobs).remove(&key(&job));
             if job.size == SIZE {
                 (lock(&self.tiles.ahead).asked).insert((job.corner.x, job.corner.z));
@@ -494,7 +500,7 @@ impl GpuTerrain {
         }
         // One chunk in 256 always is, as a data pack can bring the proven shaders something new.
         let compared = (pos.x | pos.z) & 15 == 0 || self.shared.comparing.load(Relaxed);
-        // First, for the GPU's chunk leaves its biomes in the generator's cache.
+        // First, so that its biomes are the ones in the generator's cache.
         let cpu = compared.then(|| worker.generate_proto(pos));
         let made = match worker.gpu_proto(tile, pos, prepared) {
             Ok(made) => made,

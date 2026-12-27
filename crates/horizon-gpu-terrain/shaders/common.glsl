@@ -12,7 +12,7 @@ struct Tunnel {
     int start, end;
     int parent;      // whose checks came before, or -1
     int canyon;      // its row of `widths`, or -1
-    uint pad;
+    int origin;      // its chunk: X * 65536 + Z, from the first of the origins
 };
 struct Ellipsoid {
     double x, y, z, horizontal, vertical, floor_;

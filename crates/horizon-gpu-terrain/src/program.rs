@@ -265,6 +265,10 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         if (1..3).any(|k| !Arc::ptr_eq(first.samplers[k], second.samplers[k])) {
             return Err("the ore veins differ in more than their density".into());
         }
+        // The rules know a vein by its ore.
+        if first.blocks[0] == second.blocks[0] {
+            return Err("both ore veins have the same ore".into());
+        }
         for (name, sampler) in [
             ("vein_density_0", first.samplers[0]),
             ("vein_density_1", second.samplers[0]),

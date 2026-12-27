@@ -215,29 +215,38 @@ impl Tile {
     ) -> Result<Section, GeneratorError> {
         let at = (chunk * SECTIONS + section) * 4;
         let [low, high, start, baked] = [0, 1, 2, 3].map(|i| self.sections[at + i]);
+        let broken = || stage("gpu")("not a section");
         let mut held = u64::from(low) | u64::from(high & 255) << 32;
         let air = held & 1 != 0;
         let mut palette = Vec::with_capacity(held.count_ones() as usize);
         while held != 0 {
-            palette.push(self.palette[held.trailing_zeros() as usize]);
+            palette.push(*(self.palette.get(held.trailing_zeros() as usize)).ok_or_else(broken)?);
             held &= held - 1;
         }
         let mut at = start as usize;
         let mut take = |words: usize| {
             at += words;
-            &self.packed[at - words..at]
+            self.packed.get(at - words..at).ok_or_else(broken)
         };
         let (blocks, air_count) = if palette.len() < 2 {
             let air_count = if air { 4096 } else { 0 };
-            (BlockSection::uniform(palette[0], registry), air_count)
+            {
+                let block = *palette.first().ok_or_else(broken)?;
+                (BlockSection::uniform(block, registry), air_count)
+            }
         } else {
             // `pack.comp` wrote what `BlockSection` stores: its words, then its counts.
             let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4);
-            let words = take(4096usize.div_ceil(64 / bits as usize) * 2);
+            let words = take(4096usize.div_ceil(64 / bits as usize) * 2)?;
             let words = (words.as_chunks::<2>().0.iter())
                 .map(|&[low, high]| u64::from(low) | u64::from(high) << 32)
-                .collect();
-            let counts: Vec<u16> = (take(palette.len()).iter())
+                .collect::<Vec<_>>();
+            let (each, mask, len) = (64 / bits, (1 << bits) - 1, palette.len() as u64);
+            let inside = |word: &u64| (0..each).all(|i| word >> (i * bits) & mask < len);
+            if len <= mask && !words.iter().all(inside) {
+                return Err(broken());
+            }
+            let counts: Vec<u16> = (take(palette.len())?.iter())
                 .map(|&count| count as u16)
                 .collect();
             let air_count = if air { counts[0] } else { 0 };
@@ -247,7 +256,7 @@ impl Tile {
         let blocks = blocks.map_err(stage("gpu"))?;
         let mut updates = Vec::new();
         if high >> 17 & 1 != 0 {
-            for (column, bits) in (take(128).iter())
+            for (column, bits) in (take(128)?.iter())
                 .flat_map(|&word| [word as u16, (word >> 16) as u16])
                 .enumerate()
             {
@@ -260,21 +269,24 @@ impl Tile {
             }
         }
         if high >> 16 & 1 != 0 {
-            take(16); // the quart biomes, which `biomes` has
+            take(16)?; // the quart biomes, which `biomes` has
         }
         let biomes = match baked {
             one if one >> 31 != 0 => Some((vec![BiomeId(one & 255)], Box::default())),
             count if count >> 30 != 0 => None,
             count => {
-                let held: Vec<u8> = take(4).iter().flat_map(|word| word.to_le_bytes()).collect();
-                let held = held[..count as usize].iter();
+                let held: Vec<u8> = take(4)?
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .collect();
+                let held = held.get(..count as usize).ok_or_else(broken)?.iter();
                 let held = held.map(|&id| BiomeId(u32::from(id))).collect();
                 let bits = match count {
                     ..3 => 1,
                     3 | 4 => 2,
                     _ => 4,
                 };
-                let indices = take(128 * bits).iter().flat_map(|word| word.to_le_bytes());
+                let indices = take(128 * bits)?.iter().flat_map(|word| word.to_le_bytes());
                 Some((held, indices.collect()))
             }
         };
@@ -439,7 +451,10 @@ where
             biomes.set_section(section, values);
         }
         let biomes = Arc::new(biomes);
-        self.biome_cache.insert((pos.x, pos.z), biomes.clone());
+        // The CPU's stay if it made this chunk too, to compare.
+        if self.biome_cache.get(&(pos.x, pos.z)).is_none() {
+            self.biome_cache.insert((pos.x, pos.z), biomes.clone());
+        }
         let mut sections = Vec::with_capacity(count);
         let mut non_air = Vec::with_capacity(count);
         let mut updates = Vec::with_capacity(count);
