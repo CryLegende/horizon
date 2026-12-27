@@ -40,13 +40,15 @@ impl SharedUploads {
         }
         for (buffer, expect) in self.taken_unread.drain(..) {
             let (mapped, read) = (buffer.clone(), self.read.clone());
-            buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-                if result.is_ok()
-                    && let Ok(copied) = mapped.slice(..).get_mapped_range()
-                {
-                    compare(&copied, &expect, &read);
-                }
-            });
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    if result.is_ok()
+                        && let Ok(copied) = mapped.slice(..).get_mapped_range()
+                    {
+                        compare(&copied, &expect, &read);
+                    }
+                });
         }
     }
     /// The imported buffer of `block`, and where its bytes start: None where this device can't import it.
@@ -55,7 +57,9 @@ impl SharedUploads {
         if !(self.imported.as_ref()).is_some_and(|(was, _)| Arc::ptr_eq(was, shared)) {
             let buffer = shared.import(device);
             if buffer.is_some() {
-                log::info!("Horizon: the GPU's meshes are copied straight into the section buffers");
+                log::info!(
+                    "Horizon: the GPU's meshes are copied straight into the section buffers"
+                );
             }
             self.imported = Some((shared.clone(), buffer));
         }

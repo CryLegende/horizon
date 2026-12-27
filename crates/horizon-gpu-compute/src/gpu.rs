@@ -213,8 +213,10 @@ impl Gpu {
             let mut twelve =
                 vk::PhysicalDeviceVulkan12Features::default().scalar_block_layout(true);
             #[cfg(target_os = "linux")]
-            let exports = (instance.enumerate_device_extension_properties(physical)?.iter())
-                .any(|e| e.extension_name_as_c_str() == Ok(ash::khr::external_memory_fd::NAME));
+            let exports = (instance
+                .enumerate_device_extension_properties(physical)?
+                .iter())
+            .any(|e| e.extension_name_as_c_str() == Ok(ash::khr::external_memory_fd::NAME));
             #[cfg(not(target_os = "linux"))]
             let exports = false;
             #[cfg(target_os = "linux")]
@@ -395,7 +397,11 @@ impl Gpu {
     }
     /// The device and driver UUIDs of `physical`: the same for two views of one graphics card.
     #[cfg(target_os = "linux")]
-    pub(crate) fn identity_of(&self, instance: &ash::Instance, physical: vk::PhysicalDevice) -> [u8; 32] {
+    pub(crate) fn identity_of(
+        &self,
+        instance: &ash::Instance,
+        physical: vk::PhysicalDevice,
+    ) -> [u8; 32] {
         let mut ids = vk::PhysicalDeviceIDProperties::default();
         let mut two = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
         // SAFETY: a live instance and a physical device of it.
@@ -472,7 +478,11 @@ impl Gpu {
             .memory(buffer.memory)
             .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
         // SAFETY: the memory was allocated to be exported so, and the descriptor is ours alone.
-        unsafe { Ok(std::os::fd::FromRawFd::from_raw_fd(loader.get_memory_fd(&info)?)) }
+        unsafe {
+            Ok(std::os::fd::FromRawFd::from_raw_fd(
+                loader.get_memory_fd(&info)?,
+            ))
+        }
     }
     /// Everything before is done, and seen by everything after and by the host.
     ///

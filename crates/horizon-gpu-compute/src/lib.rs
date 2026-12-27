@@ -20,9 +20,9 @@ mod unsupported;
 pub use gpu::Gpu;
 #[cfg(any(target_os = "linux", windows))]
 pub use kit::{Elsewhere, Frame, Kit};
+pub use program::{Groups, Memory, Program, Step};
 #[cfg(any(target_os = "linux", windows))]
 pub use shared::{Block, Shared};
-pub use program::{Groups, Memory, Program, Step};
 #[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::{Block, Elsewhere, Frame, Gpu, Kit, Shared};
 

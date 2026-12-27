@@ -70,7 +70,10 @@ impl Shared {
                 .ok()?;
             let hal = device.as_hal::<wgpu::hal::api::Vulkan>()?;
             let instance = hal.shared_instance().raw_instance();
-            if self.buffer.gpu.identity_of(instance, hal.raw_physical_device())
+            if self
+                .buffer
+                .gpu
+                .identity_of(instance, hal.raw_physical_device())
                 != self.buffer.gpu.uuids()
                 || !(hal.enabled_device_extensions()).contains(&ash::khr::external_memory_fd::NAME)
             {
@@ -150,7 +153,10 @@ impl Drop for Block {
         let next = free.partition_point(|part| part.0 < self.at);
         free.insert(next, (self.at, self.len));
         // Joined with what is free beside it.
-        if free.get(next + 1).is_some_and(|part| self.at + self.len == part.0) {
+        if free
+            .get(next + 1)
+            .is_some_and(|part| self.at + self.len == part.0)
+        {
             free[next].1 += free.remove(next + 1).1;
         }
         if next > 0 && free[next - 1].0 + free[next - 1].1 == self.at {
