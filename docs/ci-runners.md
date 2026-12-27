@@ -50,7 +50,9 @@ maintainers' vanilla data.
   Blacksmith label, then cancelling any Nightly already queued on the retired pool and starting a new one from the
   corrected revision: a queued run keeps its old workflow revision, and the train starts no new build while one
   waits), Windows x64 (game, Polytone and both GNU SDKs) on `blacksmith-32vcpu-windows-2025` and
-  both Mac architectures on `blacksmith-12vcpu-macos-15`. Windows ARM64 stays on GitHub's `windows-11-vs2026-arm`.
+  both Mac architectures on `blacksmith-12vcpu-macos-15`. Windows ARM64 compiles on
+  `blacksmith-16vcpu-windows-2025` alongside the exporters. GitHub's `windows-11-vs2026-arm` checks, runs and
+  packages the four programs. If the cross-build or transfer fails, it compiles them natively first.
   The Intel SDK runs x86-64 rustc under Rosetta and checks its host before compiling. The Intel game uses the
   ARM compiler with an x86-64 target. Both start their Intel binaries under Rosetta.
   The secret-holding `exporters` and `smoke` jobs stay on GitHub's `ubuntu-24.04` for the vanilla data's two

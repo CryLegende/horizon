@@ -1,7 +1,7 @@
 name: game build
 # Builds the game for every platform from `ref`. Blacksmith builds Linux (including the server), Windows x64 and
-# macOS (Apple Silicon and Intel, cross-built and checked under Rosetta 2, both signed ad hoc). Blacksmith also cross-builds Windows
-# ARM64. GitHub's runners check and package it natively and handle the Java exporters and the private data. Then
+# macOS (Apple Silicon and Intel, cross-built and checked under Rosetta 2, both signed ad hoc). It also cross-builds
+# Windows ARM64. GitHub's runners check and package it natively and handle the Java exporters and private data. Then
 # the Linux build draws a new world offscreen for 1500 frames (smoke-test.json). Called by nightly-build.yml (the
 # Nightly, which release.yml starts), always from main's copy of this file: the caller's commit, never the one being
 # built.

@@ -396,7 +396,8 @@ class GameBuildDataTests(unittest.TestCase):
                    if step.get("uses", "").startswith("actions/upload-artifact@")}
         self.assertEqual({name: job for name, job in uploads.items() if not name.startswith("${{")},
                          {"wasm-std": "wasm-std", "preparer-built": "preparer", "original-exporters": "exporters",
-                          "smoke-test.json": "smoke"})
+                          "smoke-test.json": "smoke",
+                          "arm64-programs-${{ inputs.ref }}-${{ github.run_attempt }}": "arm64-compile"})
 
     def test_the_plan_fails_without_the_data(self):
         gate = named(self.game, "plan", "No run without the data")

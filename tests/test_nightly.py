@@ -414,10 +414,32 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertIn("save-if: ${{ inputs.trusted }}", self.game)
         self.assertEqual(self.game.count("Swatinem/rust-cache"), 1)
 
+    def test_arm64_cross_build_still_needs_the_native_program_checks_before_packaging(self):
+        jobs = yaml.safe_load(self.game)["jobs"]
+        cross, native = jobs["arm64-compile"], jobs["arm64"]
+        self.assertEqual(cross["needs"], "plan")
+        self.assertCountEqual(native["needs"], ["arm64-compile", "exporters", "wasm-std"])
+        self.assertNotIn("arm64-compile", jobs["build"]["needs"])
+        leg, = native["strategy"]["matrix"]["include"]
+        self.assertEqual((leg["target"], leg["pe_arch"], leg["asset"]),
+                         ("aarch64-pc-windows-msvc", "arm64", "horizon-windows-arm64.zip"))
+        self.assertEqual(cross["strategy"]["matrix"], native["strategy"]["matrix"])
+        self.assertEqual(native["steps"], jobs["build"]["steps"])
+        steps = native["steps"]
+        transfer = next(step for step in steps if step.get("id") == "cross")
+        upload, = [step for step in cross["steps"] if "upload-artifact" in step.get("uses", "")]
+        self.assertEqual(upload["with"]["name"], transfer["with"]["name"])
+        self.assertFalse(upload["with"]["name"].startswith("horizon-"))
+        names = [step.get("name") for step in steps]
+        for check in ("Verify Windows executable architecture", "Only system libraries", "Every program starts"):
+            self.assertLess(steps.index(transfer), names.index(check))
+            self.assertLess(names.index(check), names.index("Package"))
+
     def test_every_build_job_runs_on_a_named_hosted_runner(self):
         # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
         # 2026-12): only the named ephemeral images. The data jobs stay on GitHub.
-        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-32vcpu-windows-2025", "windows-11-vs2026-arm",
+        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-32vcpu-windows-2025",
+                  "blacksmith-16vcpu-windows-2025", "windows-11-vs2026-arm",
                   "blacksmith-12vcpu-macos-15"}
 
         def problems(game):
@@ -437,7 +459,8 @@ class UntrustedBuildTests(unittest.TestCase):
         # Both Mac builds: Apple Silicon, and Intel cross-built on the same runner.
         legs = {entry["name"]: entry for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]}
         self.assertEqual(legs["windows"]["os"], "blacksmith-32vcpu-windows-2025")
-        self.assertEqual(legs["windows-arm64"]["os"], "windows-11-vs2026-arm")
+        self.assertEqual(game["jobs"]["arm64-compile"]["runs-on"], "blacksmith-16vcpu-windows-2025")
+        self.assertEqual(game["jobs"]["arm64"]["runs-on"], "windows-11-vs2026-arm")
         self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("blacksmith-12vcpu-macos-15", None))
         self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("blacksmith-12vcpu-macos-15", "x86_64-apple-darwin"))
         # The Linux legs on Blacksmith's Ubuntu 22.04 image: glibc 2.35 baseline kept.
