@@ -428,7 +428,7 @@ impl Gpu {
             let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(kind);
             let info = vk::BufferCreateInfo::default()
                 .size(size)
-                .usage(vk::BufferUsageFlags::TRANSFER_DST)
+                .usage(crate::shared::SHARED_USAGE)
                 .push_next(&mut external);
             let mut buffer = Buffer {
                 gpu: self.clone(),

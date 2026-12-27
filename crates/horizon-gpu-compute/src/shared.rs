@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError, atomic::AtomicU32};
 
 /// Parts of the buffer are handed out in multiples of this.
 const GRAIN: u64 = 256;
+/// Of the exported buffer and the imported one: Vulkan wants both made alike.
+pub(crate) const SHARED_USAGE: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
+    vk::BufferUsageFlags::TRANSFER_SRC.as_raw() | vk::BufferUsageFlags::TRANSFER_DST.as_raw(),
+);
 
 pub struct Shared {
     pub(crate) buffer: crate::gpu::Buffer,
@@ -84,7 +88,7 @@ impl Shared {
             let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(kind);
             let info = vk::BufferCreateInfo::default()
                 .size(size)
-                .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+                .usage(SHARED_USAGE)
                 .push_next(&mut external);
             let buffer = raw.create_buffer(&info, None).ok()?;
             let mut import = vk::ImportMemoryFdInfoKHR::default()

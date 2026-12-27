@@ -124,13 +124,17 @@ impl<W: Work> Shared<W> {
     }
     fn compared(&self, wrong: Option<String>) {
         match wrong {
-            None => self.counts.compared.fetch_add(1, Relaxed),
+            None => _ = self.counts.compared.fetch_add(1, Relaxed),
             Some(what) => {
                 log::error!("Horizon: {} from the GPU: {what}", W::NAME);
+                // In this order for the drop of `Batches`, which waits for the thread to refuse the program.
+                self.counts.wrong.fetch_add(1, Relaxed);
                 self.open.store(false, Relaxed);
-                self.counts.wrong.fetch_add(1, Relaxed)
+                // The lock, so that the thread doesn't miss it.
+                drop(self.lock());
+                self.changed.notify_all();
             }
-        };
+        }
     }
     fn lock(&self) -> MutexGuard<'_, State<W>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -258,7 +262,8 @@ impl<W: Work> Drop for Batches<W> {
         self.shared.changed.notify_all();
         // The thread itself may have been the last to know this level.
         let itself = |t: &JoinHandle<()>| t.thread().id() == std::thread::current().id();
-        if let Some(thread) = self.thread.take().filter(|t| self.is_open() && !itself(t)) {
+        let opened = self.is_open() || self.shared.counts.wrong.load(Relaxed) > 0;
+        if let Some(thread) = self.thread.take().filter(|t| opened && !itself(t)) {
             let _ = thread.join();
         }
     }
@@ -322,11 +327,11 @@ impl<W: Work> Shared<W> {
         }
         Ok(())
     }
-    /// The next batch, once no one writes to it any more; None when the level closes.
+    /// The next batch, once no one writes to it any more; None when the level closes or a result was wrong.
     fn next(&self, kit: &mut Kit) -> Result<Option<Batch<W>>, Error> {
         let mut state = self.lock();
         loop {
-            if state.closed {
+            if state.closed || self.counts.wrong.load(Relaxed) > 0 {
                 return Ok(None);
             }
             if !state.ready.is_empty() || state.filling.as_ref().is_some_and(|b| !b.done.is_empty())

@@ -2402,6 +2402,10 @@ impl Streaming {
             self.mesh_on_gpu();
         }
     }
+    /// Whether GPU Chunk Loading is on for this level.
+    pub fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
     fn mesh_on_gpu(&self) {
         let Some((folder, compare)) = &self.gpu else {
             return;
@@ -2901,7 +2905,10 @@ impl Streaming {
         if !gone.is_empty()
             && let Ok(mut queue) = self.shared.queue.lock()
         {
-            release_columns(&mut queue, gone);
+            let released = release_columns(&mut queue, gone);
+            drop(queue);
+            // Without the lock: a GPU result that goes can put jobs that waited for it in the queue.
+            drop(released);
         }
         for &(x, z) in gone {
             self.lit.remove(&(x, z));
@@ -4635,13 +4642,13 @@ impl Streaming {
             .aborted
             .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Ok(mut queue) = self.shared.queue.lock() {
-            let mut saves = Vec::new();
-            for item in std::mem::take(&mut *queue).into_vec() {
-                if matches!(item.job, Job::Save(..)) {
-                    saves.push(item);
-                }
-            }
-            *queue = std::collections::BinaryHeap::from(saves);
+            let queued = std::mem::take(&mut *queue).into_vec();
+            let (saves, others): (Vec<_>, Vec<_>) =
+                (queued.into_iter()).partition(|item| matches!(item.job, Job::Save(..)));
+            *queue = BinaryHeap::from(saves);
+            drop(queue);
+            // Without the lock: a GPU result that goes can put jobs that waited for it in the queue.
+            drop(others);
         }
         self.generating.clear();
         self.failed.clear();
@@ -6073,19 +6080,15 @@ fn rank_again(queue: &mut BinaryHeap<Queued>, distance: impl Fn(i32, i32) -> i64
 /// `ChunkTaskPriorityQueue.release(pos, clearQueue=true)`: the jobs queued for the
 /// `gone` columns are dropped, so a view that moved or shrank does not wait behind the
 /// generation of the chunks it left. A job without a column (a save, meshes to free)
-/// stays, as vanilla keeps the tasks of a chunk that is still loaded. Returns how many
-/// jobs went.
-fn release_columns(queue: &mut BinaryHeap<Queued>, gone: &FxHashSet<(i32, i32)>) -> usize {
+/// stays, as vanilla keeps the tasks of a chunk that is still loaded. Returns the
+/// jobs that went.
+fn release_columns(queue: &mut BinaryHeap<Queued>, gone: &FxHashSet<(i32, i32)>) -> Vec<Queued> {
     if queue.is_empty() || gone.is_empty() {
-        return 0;
+        return Vec::new();
     }
     let queued = std::mem::take(queue).into_vec();
-    let before = queued.len();
-    let kept: Vec<Queued> = queued
-        .into_iter()
-        .filter(|job| job.at.is_none() || job.columns().any(|at| !gone.contains(&at)))
-        .collect();
-    let released = before - kept.len();
+    let (kept, released): (Vec<_>, Vec<_>) = (queued.into_iter())
+        .partition(|job| job.at.is_none() || job.columns().any(|at| !gone.contains(&at)));
     *queue = BinaryHeap::from(kept);
     released
 }
@@ -7201,6 +7204,58 @@ mod tests {
             let _ = streaming.update(&mut world);
         }
         assert!(!world.chunks.contains_key(&(100, 0)));
+    }
+
+    /// The last result of a GPU batch puts the jobs that waited for its memory in the queue as it goes, so
+    /// no queued job may be dropped with the queue locked.
+    #[test]
+    #[ignore = "daily"]
+    fn queued_gpu_results_are_dropped_without_the_queue_locked() {
+        struct Result(Arc<Shared>, Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Result {
+            fn drop(&mut self) {
+                if self.0.queue.try_lock().is_ok() {
+                    self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+        struct Unused;
+        impl ChunkGenerator for Unused {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+                Box::new(())
+            }
+            fn finish(&self, _: Proto) -> Chunk {
+                Chunk::empty(0, 0)
+            }
+        }
+        let mut streaming = Streaming::new(Arc::new(Unused), resources_context(), 1);
+        let shared = streaming.shared.clone();
+        // No worker takes the jobs.
+        (shared.aborted).store(true, std::sync::atomic::Ordering::SeqCst);
+        let unlocked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let queue = |x| {
+            let result = Result(shared.clone(), unlocked.clone());
+            shared.queue.lock().unwrap().push(Queued {
+                priority: 0,
+                at: Some((x, 0)),
+                bias: 0,
+                order: 0,
+                job: Job::Lit(Box::new(move || {
+                    drop(result);
+                    unreachable!()
+                })),
+            });
+        };
+        let dropped = || unlocked.load(std::sync::atomic::Ordering::Relaxed);
+        queue(1);
+        let mut world = World::new(BlockStateId(0), 0);
+        streaming.forget_columns(&mut world, &[(1, 0)].into_iter().collect());
+        assert_eq!(dropped(), 1);
+        queue(2);
+        streaming.abort_generation();
+        assert_eq!(dropped(), 2);
     }
 
     #[test]
@@ -8804,20 +8859,20 @@ mod tests {
         };
         // Nothing goes for a column that is still loaded, or for nothing at all.
         let mut queue = queued();
-        assert_eq!(release_columns(&mut queue, &FxHashSet::default()), 0);
+        assert_eq!(release_columns(&mut queue, &FxHashSet::default()).len(), 0);
         assert_eq!(
-            release_columns(&mut queue, &[(20, 20)].into_iter().collect()),
+            release_columns(&mut queue, &[(20, 20)].into_iter().collect()).len(),
             0
         );
         assert_eq!(queue.len(), 5);
         // Both of (0, 0)'s jobs go, its neighbour's and the save stay.
         let gone: FxHashSet<(i32, i32)> = [(0, 0)].into_iter().collect();
-        assert_eq!(release_columns(&mut queue, &gone), 2);
+        assert_eq!(release_columns(&mut queue, &gone).len(), 2);
         assert_eq!(pops(queue), [None, Some((1, 0)), Some((9, 9))]);
         // Every column leaving at once: only the jobs without one are left.
         let mut queue = queued();
         let all: FxHashSet<(i32, i32)> = [(0, 0), (1, 0), (9, 9)].into_iter().collect();
-        assert_eq!(release_columns(&mut queue, &all), 4);
+        assert_eq!(release_columns(&mut queue, &all).len(), 4);
         assert_eq!(pops(queue), [None]);
     }
 

@@ -188,9 +188,9 @@ mod tests {
 
         let mut queue = BinaryHeap::from([square(1)]);
         let mut gone = [(4, 0), (5, 0), (4, 1)].into_iter().collect();
-        assert_eq!(release_columns(&mut queue, &gone), 0);
+        assert_eq!(release_columns(&mut queue, &gone).len(), 0);
         gone.insert((5, 1));
-        assert_eq!(release_columns(&mut queue, &gone), 1);
+        assert_eq!(release_columns(&mut queue, &gone).len(), 1);
     }
 
     /// Columns a player, an extra area or a forced chunk asks for keep their order, inside the

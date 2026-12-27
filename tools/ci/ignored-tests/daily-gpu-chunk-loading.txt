@@ -1,0 +1,2 @@
+# GPU chunk loading: a GPU batch's last result queues the jobs that waited for it, so it is dropped without the queue locked.
+horizon-client-render streaming::tests::queued_gpu_results_are_dropped_without_the_queue_locked lib daily resources
