@@ -456,6 +456,51 @@ impl Game<'_> {
         }
     }
 
+    /// ios: the world to disk before the app sits in the background (`touch_input.rs` has the
+    /// rest of the iOS layer). The integrated server holds a single-player world, so its thread
+    /// saves it; another machine's server keeps its own. iOS gives an app about five seconds
+    /// here: a save that needs longer goes on for as long as the app is let run.
+    #[cfg(target_os = "ios")]
+    fn save_for_background(&mut self) {
+        const WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+        let Some(server) = &self.integrated else {
+            return;
+        };
+        let started = Instant::now();
+        if self
+            .pending_save
+            .as_ref()
+            .is_some_and(|save| save.server_stopping())
+        {
+            // The world is closing: its server saves it on its own thread, with no frame of this
+            // one needed, and takes no other save. Give it the time to end.
+            while !server.stopped() && started.elapsed() < WAIT {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !server.stopped() {
+                log::warn!("Horizon: the world is not closed after {WAIT:?}");
+            }
+            return;
+        }
+        // A save the server is already running ends before it takes this one.
+        let (done, saved) = std::sync::mpsc::sync_channel(1);
+        let asked = server.post(move |game| {
+            let _ = done.send(game.save_game_with(true).map_err(|e| e.to_string()));
+        });
+        if !asked {
+            return;
+        }
+        match saved.recv_timeout(WAIT) {
+            Ok(Ok(())) => {
+                log::info!(
+                    "Horizon: saved for the background in {:?}",
+                    started.elapsed()
+                );
+            }
+            Ok(Err(e)) => log::warn!("Horizon: background save failed: {e}"),
+            Err(_) => log::warn!("Horizon: the background save is not done after {WAIT:?}"),
+        }
+    }
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
     pub(super) fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
@@ -506,6 +551,11 @@ impl Game<'_> {
                     self.exit_on_error(event_loop);
                 }
             }
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if self.window.is_none() && !self.options.headless {
+            event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
         if let Err(error) = horizon_client::spans::time("world_entry", || self.resume_world_entry())
@@ -612,6 +662,14 @@ impl Game<'_> {
             Instant::now(),
         ));
     }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn reset_android_frame_timing(&mut self) {
+        self.previous = Instant::now();
+        self.frame_drawn = false;
+        self.last_presented
+            .on_skipped(Some(horizon_client::gfx::NotDrawn::Suspended));
+    }
 }
 
 impl ApplicationHandler for Game<'_> {
@@ -619,7 +677,27 @@ impl ApplicationHandler for Game<'_> {
         if self.window.is_some() {
             return;
         }
+        #[cfg(target_os = "android")]
+        if let Some(renderer) = &mut self.renderer {
+            match renderer.resume_android_surface() {
+                Ok(window) => {
+                    window.request_redraw();
+                    self.window = Some(window);
+                    self.reset_android_frame_timing();
+                    self.notify_window_resize();
+                }
+                Err(error) => {
+                    self.error = Some(error.into());
+                    self.exit_on_error(event_loop);
+                }
+            }
+            return;
+        }
         debug_keys::warm_debug_cpu();
+        self.hidden_cursor = Some(event_loop.create_custom_cursor(
+            winit::window::CustomCursor::from_rgba(vec![0, 0, 0, 0], 1, 1, 0, 0)
+                .expect("the transparent cursor is a valid one-pixel image"),
+        ));
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
         let fullscreen = self.settings.fullscreen || self.options.fullscreen;
         let size = self.options.window_size.map(f64::from);
@@ -639,9 +717,15 @@ impl ApplicationHandler for Game<'_> {
         self.unclaimed_window = agent_started && !self.options.offscreen;
         // `--offscreen` renders into a texture: its window would only show white.
         let window_step = startup::step("window.create");
+        // iOS: the window is the screen; a requested size larger than it (in points) gives a
+        // surface whose top-left corner alone shows.
+        let attributes = if cfg!(target_os = "ios") {
+            attributes
+        } else {
+            attributes.with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
+        };
         let window = match event_loop.create_window(
             attributes
-                .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
                 .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
                 .with_visible(!self.options.offscreen)
                 .with_active(!agent_started),
@@ -679,7 +763,40 @@ impl ApplicationHandler for Game<'_> {
         self.apply_settings();
         self.previous = Instant::now();
     }
+
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            self.pause_for_android_suspend();
+            self.window = None;
+            if let Some(renderer) = &mut self.renderer {
+                renderer.suspend_android_surface();
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::Wait);
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // ios: fingers drive the touch controls (game/interface/touch_input.rs).
+        #[cfg(target_os = "ios")]
+        if let WindowEvent::Touch(touch) = event {
+            // A scripted run takes no input from a person, and lets go of any finger already down
+            // (`touch_frame`).
+            if self.scripted_run() {
+                return;
+            }
+            // A window an agent started is a person's from their first touch, as from a click.
+            if self.unclaimed_window && touch.phase == winit::event::TouchPhase::Started {
+                self.claim_window(event_loop);
+            }
+            self.touch_event(event_loop, touch);
+            return;
+        }
+        // ios: the app went to the background, where iOS may end it without a word: save now.
+        #[cfg(target_os = "ios")]
+        if let WindowEvent::Occluded(true) = event {
+            self.save_for_background();
+        }
         let key = if self.window.as_ref().is_some_and(|w| w.id() == id)
             && !self.scripted_run()
             && !self.unclaimed_window
@@ -702,7 +819,7 @@ impl ApplicationHandler for Game<'_> {
                 PhysicalKey::Code(code) => horizon_client::keybinds::key_name(code),
                 PhysicalKey::Unidentified(_) => None,
             };
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             let layout_key = {
                 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
                 horizon_client::keybinds::layout_key_name(
@@ -710,7 +827,7 @@ impl ApplicationHandler for Game<'_> {
                     &event.key_without_modifiers(),
                 )
             };
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             let layout_key =
                 horizon_client::keybinds::layout_key_name(event.physical_key, &event.logical_key);
             let raw_code = horizon_client::keybinds::raw_key_code(event.physical_key);
@@ -726,6 +843,10 @@ impl ApplicationHandler for Game<'_> {
         }
     }
     fn device_event(&mut self, event_loop: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        #[cfg(target_os = "android")]
+        if self.window.is_none() {
+            return;
+        }
         // A mod's own screen that grabbed the pointer reads its motion itself.
         if !self.scripted_run()
             && self.captured

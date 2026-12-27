@@ -11,6 +11,31 @@ pub(super) struct Submission {
     pub(super) reply: Option<mpsc::Sender<Vec<String>>>,
     /// Edits of entity records, written with nothing else.
     pub(super) together: Option<super::together::Running>,
+    pub(super) receipt: Option<Receipt>,
+}
+
+/// Last out of a submission, even when the channel drops queued work.
+pub(super) struct Receipt {
+    outstanding: Arc<Outstanding>,
+    jobs: usize,
+    chunks: usize,
+    complete: bool,
+}
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        if self.jobs == 0 {
+            return;
+        }
+        let out = &self.outstanding;
+        let mut count = out.count.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.complete {
+            *out.error.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some("the region writer stopped".into());
+        }
+        out.chunks.fetch_sub(self.chunks, Ordering::Release);
+        *count -= self.jobs;
+        out.done.notify_all();
+    }
 }
 
 /// Returned when a fenced region save is rejected because the region was abandoned before its
@@ -46,6 +71,8 @@ pub(super) struct Outstanding {
     /// to the writer. A successful replacement clears only its own error.
     rejected: Mutex<HashMap<(Folder, i32, i32), Rejection>>,
     done: Condvar,
+    #[cfg(test)]
+    pub(super) before_flush_wait: OnceLock<mpsc::Sender<()>>,
     /// What the folder's writes make stale: the portal blocks a search read from saved chunks.
     portals: saved_portals::SavedPortals,
     /// And far terrain made from saved chunks (`far_lod`).
@@ -67,6 +94,8 @@ impl Default for Outstanding {
             error: Mutex::new(None),
             rejected: Mutex::default(),
             done: Condvar::new(),
+            #[cfg(test)]
+            before_flush_wait: OnceLock::new(),
             portals: saved_portals::SavedPortals::default(),
             far: Default::default(),
             summaries: OnceLock::new(),
@@ -89,6 +118,20 @@ impl From<bool> for Wait<'_> {
 }
 
 impl Outstanding {
+    /// A replacement of a refused record is still pending until it reaches disk.
+    /// Use the latest intended entities even if the rejection predates them.
+    pub(super) fn refused_snapshots(&self, queue: &PendingWrites) -> Vec<((i32, i32), Record)> {
+        let pending = queue.lock().unwrap_or_else(|e| e.into_inner());
+        let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
+        rejected
+            .keys()
+            .filter_map(|key| {
+                let (_, record) = pending.get(key)?;
+                (key.0 == Folder::Entities).then(|| ((key.1, key.2), record.clone()))
+            })
+            .collect()
+    }
+
     /// The entity records whose write failed and that nothing replaced.
     pub(super) fn refused_entities(&self) -> Vec<(i32, i32)> {
         let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
@@ -257,9 +300,16 @@ impl SaveDir {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
             });
-            for (key, record, on_persisted) in records {
+            for (key, mut record, on_persisted) in records {
+                // A second stop can have read the pending snapshot, which lacks the
+                // entity still owed to another file. Keep its original until settled.
+                if folder == Folder::Entities
+                    && let Some((_, Record::Limbo(_, prior))) = pending.get(&(folder, key.0, key.1))
+                {
+                    record = record.inherit_originals(prior);
+                }
                 if let Some(records) = entity_records.as_mut()
-                    && !matches!(record, Record::Delete)
+                    && !record.deletes()
                 {
                     records.insert(key);
                 }
@@ -289,7 +339,7 @@ impl SaveDir {
                         Record::Chunk(..) | Record::Tag(_) => {
                             columns.entry(region).or_default()[word] |= mask;
                         }
-                        Record::Poi(..) => unreachable!(),
+                        Record::Poi(..) | Record::Limbo(..) => unreachable!(),
                     }
                 }
                 let seq = self.sequence.fetch_add(1, Ordering::Relaxed);
@@ -312,9 +362,10 @@ impl SaveDir {
             poi,
             reply: None,
             together: None,
+            receipt: None,
         })
     }
-    pub(super) fn submit(&self, submission: Submission) -> Result<()> {
+    pub(super) fn submit(&self, mut submission: Submission) -> Result<()> {
         // The increment and clearing the reported mark under the one lock, before
         // the batch is sent (so the writer cannot drain it first): this drain
         // still owes its final stats line, and no poll can mistake the gap
@@ -329,8 +380,6 @@ impl SaveDir {
             .final_reported
             .store(false, Ordering::Relaxed);
         drop(count);
-        let mut writer = self.writer.lock().map_err(|_| "writer poisoned")?;
-        let writer = writer.get_or_insert_with(|| self.start_writer());
         let (kind, batch) = &submission.batch;
         let chunks = if *kind == Folder::Region {
             batch.len()
@@ -338,19 +387,15 @@ impl SaveDir {
             0
         };
         self.outstanding.chunks.fetch_add(chunks, Ordering::Release);
+        submission.receipt = Some(Receipt {
+            outstanding: self.outstanding.clone(),
+            jobs: 1,
+            chunks,
+            complete: false,
+        });
+        let mut writer = self.writer.lock().map_err(|_| "writer poisoned")?;
+        let writer = writer.get_or_insert_with(|| self.start_writer());
         if writer.send.send(submission).is_err() {
-            self.outstanding.chunks.fetch_sub(chunks, Ordering::Release);
-            *self
-                .outstanding
-                .error
-                .lock()
-                .map_err(|_| "writer poisoned")? = Some("the region writer stopped".into());
-            *self
-                .outstanding
-                .count
-                .lock()
-                .map_err(|_| "writer poisoned")? -= 1;
-            self.outstanding.done.notify_all();
             return Err("the region writer stopped".into());
         }
         Ok(())
@@ -383,6 +428,7 @@ impl SaveDir {
                     mut poi,
                     reply,
                     mut together,
+                    receipt,
                 } = if let Some(next) = buffer.pop_front() {
                     next
                 } else {
@@ -401,7 +447,7 @@ impl SaveDir {
                     queue: &pending,
                     outstanding: &outstanding,
                 };
-                let mut batch_count = 1;
+                let mut receipt = receipt.expect("submitted batch");
                 while reply.is_none()
                     && together.is_none()
                     && batch.len() < MAX_BATCH_CHUNKS
@@ -414,7 +460,9 @@ impl SaveDir {
                     {
                         batch.extend(next.batch.1);
                         poi.extend(next.poi);
-                        batch_count += 1;
+                        let mut merged = next.receipt.expect("submitted batch");
+                        receipt.jobs += std::mem::take(&mut merged.jobs);
+                        receipt.chunks += merged.chunks;
                     } else {
                         buffer.push_back(next);
                         break;
@@ -483,6 +531,17 @@ impl SaveDir {
                         &records,
                         &mut failures,
                     );
+                    if kind == Folder::Entities {
+                        together::restore_transfers(
+                            &around,
+                            backend.as_deref(),
+                            batch.iter().filter_map(|(key, record, seq, _)| {
+                                current_seqs.contains(seq).then_some((*key, record))
+                            }),
+                            std::iter::empty(),
+                            &mut failures,
+                        );
+                    }
                     if !claims.is_empty() {
                         resolved.reserve(claims.len());
                         for (key, snapshot) in claims {
@@ -557,8 +616,8 @@ impl SaveDir {
                     .as_deref()
                     .and_then(Backend::storage_failure)
                     .is_some();
-                for (folder, mut outcome) in [(kind, failures), (Folder::Poi, poi_failures)] {
-                    if let Some(error) = outcome.batch {
+                for (folder, outcome) in [(kind, &failures), (Folder::Poi, &poi_failures)] {
+                    if let Some(error) = &outcome.batch {
                         let message = format!("failed to write {} files: {error}", folder.name());
                         if !storage_failed {
                             log::warn!("Horizon: {message}");
@@ -567,7 +626,9 @@ impl SaveDir {
                     }
                     if !storage_failed {
                         for (&(x, z), error) in &outcome.records {
-                            crate::chunk_io::report_save_failure(&root, x, z, error);
+                            if !outcome.deferred.contains(&(x, z)) {
+                                crate::chunk_io::report_save_failure(&root, x, z, error);
+                            }
                         }
                     }
                     if let Ok(mut pending) = pending.lock() {
@@ -585,18 +646,27 @@ impl SaveDir {
                             }
                             let key = (folder, k.0, k.1);
                             if pending.get(&key).is_some_and(|p| p.0 == *seq) {
-                                if let Some(error) = outcome.records.remove(k) {
+                                // A terrain failure skips the paired POI write.
+                                // Keep both snapshots pending, reporting the cause only once.
+                                let error = outcome.records.get(k).or_else(|| {
+                                    if folder == Folder::Poi {
+                                        failures.records.get(k)
+                                    } else {
+                                        None
+                                    }
+                                });
+                                if let Some(error) = error {
                                     rejected.insert(
                                         key,
                                         Rejection {
                                             sequence: *seq,
-                                            error,
+                                            error: error.clone(),
                                         },
                                     );
                                 } else {
                                     pending.remove(&key);
                                     rejected.remove(&key);
-                                    if matches!(record, Record::Delete)
+                                    if record.deletes()
                                         && let Some(records) = entity_records.as_mut()
                                     {
                                         records.remove(k);
@@ -618,13 +688,8 @@ impl SaveDir {
                         log::warn!("Horizon: an edit of entity records panicked");
                     }
                 }
-                if kind == Folder::Region {
-                    outstanding.chunks.fetch_sub(batch.len(), Ordering::Release);
-                }
-                if let Ok(mut count) = outstanding.count.lock() {
-                    *count -= batch_count;
-                    outstanding.done.notify_all();
-                }
+                receipt.complete = true;
+                drop(receipt);
             }
         })
         .expect("spawn region writer");
@@ -656,6 +721,8 @@ impl SaveDir {
         }
         let mut errors: Vec<_> = rejected.values().map(|r| r.error.as_str()).collect();
         errors.sort_unstable();
+        // A skipped POI write carries its terrain's error.
+        errors.dedup();
         Err(format!("unsaved {}", errors.join("; ")).into())
     }
 
@@ -725,6 +792,10 @@ impl SaveDir {
             .lock()
             .map_err(|_| "writer poisoned")?;
         while *count > 0 {
+            #[cfg(test)]
+            if let Some(waiting) = self.outstanding.before_flush_wait.get() {
+                let _ = waiting.send(());
+            }
             count = self
                 .outstanding
                 .done

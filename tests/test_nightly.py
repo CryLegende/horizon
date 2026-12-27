@@ -266,6 +266,14 @@ def polytone_gate_bypasses(game, nightly_build):
         if "build" not in gate["needs"]:
             problems.append(f"{name} doesn't need build")
         condition = "".join(str(gate.get("if", "")).split())
+        if name == "publish" and "mod-baseline" in gate["needs"]:
+            # The advisory scan can fail, but every release prerequisite must
+            # succeed. Require a plain conjunction so an OR cannot bypass it.
+            required = {"pick", "build", "sdk-index", "sign"}
+            expected = {"!cancelled()", *(f"needs.{job}.result=='success'" for job in required)}
+            if set(gate["needs"]) != required | {"mod-baseline"} or set(condition.split("&&")) != expected:
+                problems.append("publish does not require successful release prerequisites")
+            continue
         problems += [f"{name} runs on {status}" for status in ("always()", "cancelled()", "failure()") if status in condition]
     return problems
 
@@ -748,6 +756,37 @@ class ConcurrencyTests(unittest.TestCase):
                          "${{ inputs.base && format(' on {0}', inputs.base) || '' }}"
                          "${{ inputs.off_main && ' (off main)' || '' }}")
 
+    def test_pr_mod_smoke_uses_public_inputs_without_a_release_job(self):
+        build = yaml.safe_load(self.build)
+        worker = yaml.safe_load((WORKFLOWS / "nightly-mod-compat.yml").read_text())
+        self.assertNotIn("pull_request", build[True])
+        self.assertNotIn("mod_compat_smoke", build[True]["workflow_dispatch"]["inputs"])
+        self.assertEqual(set(worker[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
+        self.assertEqual(worker["permissions"], {"contents": "read"})
+        self.assertEqual(set(worker["jobs"]), {"mod-compatibility"})
+        caller = build["jobs"]["mod-compatibility"]
+        self.assertEqual(caller["uses"], "./.github/workflows/nightly-mod-compat.yml")
+        self.assertNotIn("secrets", caller)
+        job = worker["jobs"]["mod-compatibility"]
+        for step in job["steps"]:
+            if "download-artifact@" in step.get("uses", ""):
+                self.assertEqual(step["if"], "inputs.candidate != '' && !inputs.smoke")
+        self.assertIn("inputs.candidate == ''", job["steps"][-1]["env"]["DRY_RUN"])
+        self.assertIn("--require-built", job["steps"][-1]["run"])
+
+    def test_publishing_waits_for_the_baseline_snapshot_without_waiting_for_mod_builds(self):
+        jobs = yaml.safe_load(self.build)["jobs"]
+
+        def prerequisites(name):
+            needs = jobs[name].get("needs", [])
+            if isinstance(needs, str):
+                needs = [needs]
+            return set(needs).union(*(prerequisites(dep) for dep in needs))
+
+        self.assertIn("mod-baseline", prerequisites("publish"))
+        self.assertIn("mod-baseline", prerequisites("mod-compatibility"))
+        self.assertNotIn("mod-compatibility", prerequisites("publish"))
+
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
         runs = [
             {"displayTitle": "nightly build (real) on 2640-1795140000 (request 2640-1795140000)", "url": "u/base"},
@@ -827,6 +866,27 @@ class SdkPairTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 nightly.green_base("horizon-rust/horizon", "")
             automatic.assert_not_called()
+
+    def test_explicit_live_base_requires_both_passes_on_the_resolved_commit_before_building(self):
+        sha = "a" * 40
+        for dry, checks, parity, builds in ((False, False, True, False), (False, True, False, False),
+                                            (False, True, True, True), (True, False, False, True)):
+            with self.subTest(dry=dry, checks=checks, parity=parity), \
+                    patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon", "NIGHTLY_BASE": sha[:12],
+                                         "DRY_RUN": str(dry).lower(), "NIGHTLY_PRS": "", "NIGHTLY_ISSUE": ""}), \
+                    mock.patch.object(nightly, "git", return_value=""), \
+                    mock.patch.object(nightly, "green_base", return_value=nightly.Ref("main", sha, T)), \
+                    mock.patch.object(nightly.train, "passed_on",
+                                      side_effect=lambda name, s: checks and name == "checks" and s == sha), \
+                    mock.patch.object(nightly.train.parity_gate(), "passed", side_effect=lambda s: parity and s == sha), \
+                    mock.patch.object(nightly, "build_set") as build:
+                if builds:
+                    nightly.pick(force=True)
+                    self.assertEqual(build.call_args.args[0].sha, sha)
+                else:
+                    with self.assertRaises(SystemExit):
+                        nightly.pick(force=True)
+                    build.assert_not_called()
 
     def test_a_final_source_that_is_not_mains_commit_stops_before_pushing(self):
         with patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
@@ -1396,7 +1456,15 @@ class PrebuiltGameCacheTests(unittest.TestCase):
                 runs_on = job["runs-on"]
                 if runs_on == "${{ matrix.os }}":
                     runs_on = {entry["os"] for entry in job["strategy"]["matrix"]["include"]}
-                self.assertLessEqual(set([runs_on] if isinstance(runs_on, str) else runs_on), self.HOSTED, where)
+                if name == "sdk-publish.yml":
+                    if job_name == "index":
+                        self.assertEqual(runs_on, "blacksmith-32vcpu-ubuntu-2404")
+                        self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "issues": "read"})
+                        self.assertNotIn("secrets.", str(job))
+                    else:
+                        self.assertEqual(runs_on, "ubuntu-latest", where)
+                else:
+                    self.assertLessEqual(set([runs_on] if isinstance(runs_on, str) else runs_on), self.HOSTED, where)
                 self.assertFalse(any(word in str(job.get("env", {})) for word in self.WORDS), where)
                 for step in job["steps"]:
                     if "uses" in step:

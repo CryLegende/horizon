@@ -44,13 +44,15 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - Put new `#[ignore = "daily"]` tests in a focused `tools/ci/ignored-tests/<area>.txt`, not the giant shared lists.
 - Avoid pinning implementation details; speed up slow tests without dropping cases or weakening coverage.
 - In review, ask for a test only to catch a real regression, and flag tests breaking these rules.
-- Never delete parity harnesses or tests that pin vanilla behavior.
+- Never delete ordinary tests that pin vanilla behavior.
+- Vanilla is the spec, and parity harnesses check it. Merge or retire a harness only when another one compares the same vanilla behavior, or Horizon no longer has that behavior. Prove the overlap: break the behavior on purpose and show the remaining harness fails. Never remove one for being slow, flaky or failing; fix it.
 
 ## Build and test
 
 ```sh
 cargo check -p <crate>
 python3 tools/pr_ready.py                  # fmt, clippy -D warnings, touched crates' tests; paste block in PR
+python3 tools/ci/format_scan.py --fix      # format the game workspace, 4x faster than `cargo fmt --all`; for launcher/: cd launcher && cargo fmt
 python3 tools/pr_ready.py --harnesses      # also run affected harnesses
 cargo test -p horizon-client -p horizon-client-lib --lib --bins --tests   # skips examples; run --doc separately
 cargo test -p horizon-client-lib --lib mod_content::tests:: -- --ignored   # run when mod content/assets/blocks/items change
