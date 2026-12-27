@@ -7,7 +7,7 @@ biome, heightmap, light level and quad. It applies from the next world load.
 | Step | Where | Falls back to the CPU |
 | --- | --- | --- |
 | Terrain: density, aquifers, ore veins, carvers, biomes, surface rules, heightmaps | `horizon-gpu-terrain` | mods' dimensions, changed worldgen the shaders don't know, chunks next to ones from before 1.18 |
-| Structures, features (ores, trees, ...) | CPU | always there |
+| Structures and features (ores, trees, ...): decoration | CPU | always there |
 | Light of whole new columns | `horizon-client-render/src/streaming/gpu_light.rs` | light changes in loaded chunks, columns of more than 24 sections, blocks with a dampening other than 0, 1 and 15 |
 | Meshes | `horizon-client-render/src/streaming/gpu_mesh.rs` | settings other than the defaults for smooth light, biome blend, leaves and ice; shader packs, connected textures, Better Grass; mods that change how blocks look; far terrain and Simple Distant Chunks; columns of more than 24 sections; fewer than 256 sections a second, such as blocks that change |
 
@@ -65,48 +65,3 @@ python3 tools/gpu_shaders.py --check    # whether each .spv is made of its sourc
 
 In the real game only. `HORIZON_CHECK_GPU_CHUNKS=1` compares everything the GPU makes with the CPU's and logs what
 differs; load times come from the game after a teleport to fresh terrain.
-
-## Decoration (not in the game yet)
-
-`horizon-gpu-terrain/src/decor.rs` runs decoration against an atlas of chunks. An **item** is one placed feature of
-one chunk, with its own seed; items run as if one after another, in decoration order. So far springs and `simple_block` (with the selectors that
-choose among them) have shaders, and
-every other item is replayed from what the CPU did. The game's check mode compares the result with the CPU's.
-
-A feature's source (`shaders/decor/spring.glsl`) sees only `world.glsl`: `block`, `set_block`, `height`, `biome`,
-`event`, the random and the per-state facts. It is compiled twice: the **serial** backend runs one item after another;
-the **rounds** backend runs all at once, has each read the changes of the items before it (`rounds.glsl`), and runs
-again the items that read a 4x4x4 cube, column or empty section that changed since, until none has to.
-
-### Adding a kind
-
-1. **Read the Rust feature** (`horizon-world/src/worldgen/`) for its block reads and writes, the order of its random
-   draws, the set-block flags and what else it asks for. Every draw must happen in the same order.
-2. **Export its configuration** in `decor/tables.rs`: an arm in `Builder::placed` that packs words into `data` and says
-   the most one run changes, asks for and reads (`Bounds`). `Builder::set` makes a state set, `int` an int provider,
-   `provider` a state provider, `test` a block predicate and `survives` a state's survival rule. An `Err` keeps the
-   feature on the CPU, and the example prints it.
-3. **Write `<kind>.glsl`**: `bool place_<kind>(inout Random, config, position)`, with the random from the caller.
-4. **A placement modifier it needs** is one case in `placement.glsl` and one arm in `Builder::modifier`.
-5. **Dispatch it**: a `KIND_` constant in `world.glsl` and `decor.rs` (count it in `KINDS`), a case in the `place_leaf`
-   of `serial.comp`, and a `<kind>.comp` like `simple_block.comp`, whose `place_leaf` names the leaves it may be asked
-   for. Add it to `SHADERS` in `decor/tables.rs`, to `ROUNDS_SHADERS` and to its two steps of a round in `decor.rs`
-   (the run and `rounds_diff`).
-6. **Compile and check**: `python3 tools/gpu_shaders.py`, then the example with `--kind <name>` on both backends and
-   on a few seeds and places. Too small a log, or anything a shader gives up on, shows as `failed`.
-
-`placement.glsl` walks selectors and nested placed features with its own stack, down to `place_leaf`. A leaf that
-places a feature itself would need a second walk: GLSL has no recursion.
-
-Block survival is `horizon-world/src/block_survival.rs`'s, which is what the generator asks: `Conditions` turns a
-state's rule into state sets at offsets. Fire, scaffolding, piston heads and chorus have none, and a mod that hooks
-survival leaves every feature that asks on the CPU. Also on the CPU: the unobstructed and biome predicates, Gaussian
-int providers (dripstone clusters), and moss carpets, which draw from the level's random.
-
-What the interface already assumes:
-
-- A block read in a section with no block gives `air`, and writing `air` there does nothing, as in the game.
-- All six heightmaps must be there when the terrain comes in. The `*_WG` ones stay as they were.
-- The random the chunk's features share (`level_next_int`) and the Gaussian cache are kept per centre chunk. Rounds
-  don't order the draws yet and refuse them.
-- Events (post processing, ticks) come back as a list per item, for the CPU to apply in item order.
