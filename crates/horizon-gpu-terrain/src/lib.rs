@@ -607,7 +607,7 @@ fn work(
         level,
     } = terrain;
     let gpu = Gpu::get(folder)?;
-    let mut kit = Kit::open(&gpu, program)?;
+    let kit = Kit::open(&gpu, program)?;
     shared.comparing.store(compare || !kit.proven(), Relaxed);
     log::info!(
         "Horizon: terrain on {}, ready after {:?}{}",
