@@ -1,7 +1,9 @@
 # Windows ARM64
 
 Horizon builds the game and launcher as native Windows ARM64 executables for
-`aarch64-pc-windows-msvc`. GitHub Actions builds and checks them on a Windows ARM64 runner.
+`aarch64-pc-windows-msvc`. The Nightly cross-compiles the game on Blacksmith Windows x64. A Windows
+ARM64 runner checks, starts and packages the programs, compiling them locally if the cross-build
+or transfer fails. The launcher builds and runs its checks on Windows ARM64.
 
 ## Build from source
 
