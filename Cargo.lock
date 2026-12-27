@@ -2581,6 +2581,8 @@ dependencies = [
  "horizon-core",
  "horizon-engine-slots",
  "horizon-game-discovery",
+ "horizon-gpu-compute",
+ "horizon-gpu-deflate",
  "horizon-gpu-terrain",
  "horizon-guest-stack",
  "horizon-hooks",

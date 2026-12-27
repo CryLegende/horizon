@@ -18,6 +18,7 @@ mod backpressure;
 mod batched;
 use backpressure::compress_records;
 pub use batched::BatchDeflater;
+mod gpu_deflate;
 pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;

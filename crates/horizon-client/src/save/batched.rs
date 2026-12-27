@@ -31,6 +31,13 @@ pub(super) type Deflated = Arc<OnceLock<HashMap<u64, Vec<u8>>>>;
 /// Raw NBT buffers, used again from one batch to the next.
 type Spare = Arc<Mutex<Vec<Vec<u8>>>>;
 
+/// The way to a world's deflate thread, which ends once nothing holds one.
+struct Deflate {
+    jobs: mpsc::SyncSender<Job>,
+    ready: Arc<AtomicBool>,
+    spare: Spare,
+}
+
 /// A batch on its way to the deflater. The writer waits for `out`, so dropping the job settles it.
 struct Job {
     raws: Vec<(u64, Vec<u8>)>,
@@ -63,7 +70,14 @@ impl SaveDir {
         self.batching = Some(Batching {
             batch,
             open: Arc::new(open),
+            deflate: Default::default(),
         });
+    }
+
+    /// Deflate with `other`'s thread, so that the levels of one world share one deflater. Set before
+    /// this folder saves.
+    pub fn share_deflater(&mut self, other: &SaveDir) {
+        self.batching.clone_from(&other.batching);
     }
 }
 
@@ -71,9 +85,28 @@ impl SaveDir {
 pub(super) struct Batching {
     batch: usize,
     open: Open,
+    /// Started by the first folder that saves; None if it can't be.
+    deflate: Arc<OnceLock<Option<Deflate>>>,
 }
 
 impl Batching {
+    fn thread(&self) -> Option<&Deflate> {
+        self.deflate
+            .get_or_init(|| {
+                let spare = Spare::default();
+                let ready = Arc::new(AtomicBool::new(false));
+                // One batch waits while another deflates and the next is encoded.
+                let (jobs, take) = mpsc::sync_channel(1);
+                let (buffers, open, is_ready) = (spare.clone(), self.open.clone(), ready.clone());
+                std::thread::Builder::new()
+                    .name("horizon-save-deflate".into())
+                    .spawn(move || deflate(&open, take, &is_ready, &buffers))
+                    .ok()?;
+                Some(Deflate { jobs, ready, spare })
+            })
+            .as_ref()
+    }
+
     /// Where to send submissions so that they reach `writer` with their batches deflating; `writer`
     /// itself if the thread can't start.
     pub(super) fn start(self, writer: mpsc::Sender<Submission>) -> mpsc::Sender<Submission> {
@@ -89,16 +122,13 @@ impl Batching {
     }
 
     fn encode(self, from: mpsc::Receiver<Submission>, writer: mpsc::Sender<Submission>) {
-        let spare = Spare::default();
-        let ready = Arc::new(AtomicBool::new(false));
-        // One batch waits while another deflates and the next is encoded.
-        let (jobs, take) = mpsc::sync_channel::<Job>(1);
-        let gpu = {
-            let (spare, ready, open) = (spare.clone(), ready.clone(), self.open.clone());
-            std::thread::Builder::new()
-                .name("horizon-save-deflate".into())
-                .spawn(move || deflate(&open, take, &ready, &spare))
-                .ok()
+        let Some(Deflate { jobs, ready, spare }) = self.thread() else {
+            for submission in from {
+                if writer.send(submission).is_err() {
+                    break;
+                }
+            }
+            return;
         };
         let mut next = None;
         while let Some(first) = next.take().or_else(|| from.recv().ok()) {
@@ -149,16 +179,11 @@ impl Batching {
                 break;
             }
             for (mut job, batch) in batches {
-                job.raws = raw(batch, &spare);
+                job.raws = raw(batch, spare);
                 if jobs.send(job).is_err() {
                     ready.store(false, Ordering::Release);
                 }
             }
-        }
-        // The writer is let go only once the deflater is.
-        drop(jobs);
-        if let Some(gpu) = gpu {
-            let _ = gpu.join();
         }
     }
 }
@@ -227,13 +252,17 @@ fn deflate(open: &Open, jobs: mpsc::Receiver<Job>, ready: &AtomicBool, spare: &S
             continue;
         }
         let streams: Vec<&[u8]> = job.raws.iter().map(|(_, raw)| &raw[..]).collect();
-        let results = made.deflate(&streams);
-        let results = job.raws.iter().zip(results);
-        let _ = job.out.set(
-            results
-                .filter_map(|((sequence, _), z)| Some((*sequence, z?)))
-                .collect(),
-        );
+        let results = job.raws.iter().zip(made.deflate(&streams));
+        let results: HashMap<_, _> = results
+            .filter_map(|((sequence, _), z)| Some((*sequence, z?)))
+            .collect();
+        // Nothing of a whole batch: the deflater has given up, as after a GPU error.
+        if results.is_empty() {
+            ready.store(false, Ordering::Release);
+            log::warn!("Horizon: chunks are compressed on the CPU: the deflater returned none");
+            return;
+        }
+        let _ = job.out.set(results);
         let mut spare = spare
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
