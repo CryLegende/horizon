@@ -354,7 +354,7 @@ impl OreFeature {
         let mut placed = 0;
         let mut matches = TargetMemo::default();
         if self.by_state
-            && let Some((low, rows, height)) = marked_rows(tested, size_xz)
+            && let Some((low, rows, height)) = marked_rows(&tested[..cells_xz], size_xz)
         {
             let mut choose = |state| {
                 let matched = matches.get(state, 0, || self.matching(state, [0; 3], random));
@@ -501,15 +501,15 @@ impl OreFeature {
 }
 /// The cells of `tested`, `size_xz` columns a side: the lowest Y, a row of X bits per Y from
 /// there and Z, and how many Y they span. None when there are none or they don't fit.
-fn marked_rows(tested: &[(i32, i32)], size_xz: i32) -> Option<(i32, [[u32; 32]; 16], usize)> {
-    let low = tested.iter().map(|&(lo, _)| lo).min()?;
-    let high = tested.iter().map(|&(_, hi)| hi).max()?;
+fn marked_rows(tested: &[[i32; 2]], size_xz: i32) -> Option<(i32, [[u32; 32]; 16], usize)> {
+    let low = tested.iter().map(|&[lo, _]| lo).min()?;
+    let high = tested.iter().map(|&[_, hi]| hi).max()?;
     if low > high || high.wrapping_sub(low) as u32 >= 16 || size_xz > 32 {
         return None;
     }
     let mut rows = [[0u32; 32]; 16];
     for (x, column) in tested.chunks_exact(size_xz as usize).enumerate() {
-        for (z, &(lo, hi)) in column.iter().enumerate() {
+        for (z, &[lo, hi]) in column.iter().enumerate() {
             if lo <= hi {
                 for layer in &mut rows[(lo - low) as usize..=(hi - low) as usize] {
                     layer[z] |= 1 << x;
