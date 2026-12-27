@@ -4179,8 +4179,8 @@ impl Streaming {
         hz_laps.lap("st_decorate");
         // A streamer that keeps to its own ground does not have the view to itself.
         if self.own.is_none() && self.lent.is_none() {
-            // The decorations and light at the view's edge want a few chunks beyond it.
-            self.saves.set_view(self.center, self.radius + 3);
+            // Decorations and light at the view's edge want chunks up to four beyond it.
+            self.saves.set_view(self.center, self.radius + 4);
         }
         let deferred = self.saves.deferred_jobs();
         self.schedule_generation(world, (workers * 3 * scale).max(deferred));
