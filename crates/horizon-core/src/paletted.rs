@@ -1694,6 +1694,17 @@ impl PalettedContainer {
         budget: Option<&Arc<SavedPaletteBudget>>,
         name: impl FnMut(u32) -> Tag,
     ) -> Tag {
+        self.pack_saved(budget, |palette, data| {
+            Self::pack_nbt_fields(palette, data, name)
+        })
+    }
+
+    /// [`Self::pack_nbt`]'s palette ids and `data` words, for `then` to write as it likes.
+    pub fn pack_saved<T>(
+        &self,
+        budget: Option<&Arc<SavedPaletteBudget>>,
+        then: impl FnOnce(&[u32], Option<Vec<i64>>) -> T,
+    ) -> T {
         let count = |pick: fn(&SavedPaletteCounters) -> &AtomicUsize| {
             if let Some(budget) = budget {
                 pick(&budget.stats).fetch_add(1, Ordering::Relaxed);
@@ -1703,21 +1714,21 @@ impl PalettedContainer {
             Some(Saved::Resident) => {
                 if let Palette::List(list) = &self.palette {
                     count(|c| &c.resident);
-                    return Self::pack_nbt_fields(list, Some(self.words_as_i64()), name);
+                    return then(list, Some(self.words_as_i64()));
                 }
             }
             Some(Saved::Owned(saved))
                 if budget.is_some_and(|budget| Arc::ptr_eq(budget, &saved.budget)) =>
             {
                 count(|c| &c.hits);
-                return Self::pack_nbt_fields(&saved.ids, Some(saved.words.to_vec()), name);
+                return then(&saved.ids, Some(saved.words.to_vec()));
             }
             Some(Saved::Owned(_)) => {}
             None if budget.is_some() && self.resident_is_saved_form() => {
                 let _ = self.saved_nbt.set(Saved::Resident);
                 if let Palette::List(list) = &self.palette {
                     count(|c| &c.resident);
-                    return Self::pack_nbt_fields(list, Some(self.words_as_i64()), name);
+                    return then(list, Some(self.words_as_i64()));
                 }
             }
             None => {}
@@ -1750,7 +1761,7 @@ impl PalettedContainer {
                 }
             }
         }
-        Self::pack_nbt_fields(&palette, data, name)
+        then(&palette, data)
     }
 
     fn words_as_i64(&self) -> Vec<i64> {
