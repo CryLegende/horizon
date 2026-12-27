@@ -27,9 +27,6 @@ pub struct PortalSections {
     chunks: FxHashMap<(i32, i32), Cached>,
     /// The resident chunks with a portal state in a palette, as of `synced`.
     holding: FxHashSet<(i32, i32)>,
-    /// What the predicate said of each state so far, as 1 or 2 (0: not asked): one set of sections
-    /// is one predicate's, and asking it compares names, for every palette of every new chunk.
-    answers: Vec<u8>,
     /// The `ChunkMap::touch_cursor` `holding` was read at.
     synced: Option<(u64, u64)>,
 }
@@ -38,7 +35,6 @@ impl PortalSections {
     pub fn clear(&mut self) {
         self.chunks.clear();
         self.holding.clear();
-        self.answers.clear();
         self.synced = None;
     }
     /// Gives back the room the tables kept from a larger view.
@@ -148,17 +144,6 @@ impl PortalSections {
             sections: SectionMask::EMPTY,
         });
         if cached.chunk.as_ptr() != Arc::as_ptr(chunk) {
-            let answers = &mut self.answers;
-            let mut portal = |state: u32| {
-                let at = state as usize;
-                if at >= answers.len() {
-                    answers.resize(at + 1, 0);
-                }
-                if answers[at] == 0 {
-                    answers[at] = 1 + u8::from(portal(state));
-                }
-                answers[at] == 2
-            };
             // Preserve maybe_has, including unused entries and global palettes.
             cached.sections = chunk
                 .sections
