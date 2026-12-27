@@ -634,6 +634,8 @@ mod tests {
                     word | ((i as u64 + u64::from(field)) % len as u64) << (field * bits)
                 });
             }
+            // The highest index there may be, in the last field.
+            words[2] &= !(((1 << bits) - 1) << ((each - 1) * bits));
             words[2] |= (len as u64 - 1) << ((each - 1) * bits);
             assert!(indices_below(&words, bits, len as usize));
             for field in 0..each {
