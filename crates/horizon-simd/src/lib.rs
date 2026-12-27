@@ -45,6 +45,7 @@ mod wasm;
 mod x86;
 
 pub mod closest;
+pub mod columns;
 pub mod light;
 pub mod nibble;
 pub mod pack;
