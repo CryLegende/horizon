@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, atomic::AtomicU32};
 /// Parts of the buffer are handed out in multiples of this.
 const GRAIN: u64 = 256;
 /// Of the exported buffer and the imported one: Vulkan wants both made alike.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code))]
 pub(crate) const SHARED_USAGE: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
     vk::BufferUsageFlags::TRANSFER_SRC.as_raw() | vk::BufferUsageFlags::TRANSFER_DST.as_raw(),
 );
@@ -15,6 +16,7 @@ pub(crate) const SHARED_USAGE: vk::BufferUsageFlags = vk::BufferUsageFlags::from
 pub struct Shared {
     pub(crate) buffer: crate::gpu::Buffer,
     /// What an import has to know of the allocation: its length and memory type.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     allocation: (u64, u32),
     /// The free parts, (start, length), in order.
     free: Mutex<Vec<(u64, u64)>>,

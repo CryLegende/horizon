@@ -1,5 +1,5 @@
 //! Where there is no Vulkan: every program is refused, and the CPU does the work.
-use crate::{Error, Program};
+use crate::{Error, Program, Step};
 use std::{convert::Infallible, path::Path, sync::Arc, sync::atomic::AtomicU32};
 
 pub struct Gpu(Infallible);
@@ -77,6 +77,14 @@ impl Kit {
         match self.0 {}
     }
     pub fn run(&mut self, _frame: &Frame, _used: &[(&str, u64)]) -> Result<Vec<u64>, Error> {
+        match self.0 {}
+    }
+    pub fn run_steps(
+        &mut self,
+        _steps: &mut Vec<Step>,
+        _frame: &Frame,
+        _used: &[(&str, u64)],
+    ) -> Result<Vec<u64>, Error> {
         match self.0 {}
     }
 }
