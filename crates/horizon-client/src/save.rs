@@ -15,12 +15,15 @@
 //! `level.dat`) are migrated on open.
 use crate::mod_chunk_tickets::{ModTicket, ModTickets, TicketOwner};
 mod backpressure;
+mod batched;
 use backpressure::compress_records;
+pub use batched::BatchDeflater;
 pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
 mod conversion;
 mod damaged_entities;
+mod gpu_deflate;
 pub mod together;
 pub use conversion::{decode_rest_strict, decode_saved_full_strict};
 pub mod far_changes;
@@ -1746,7 +1749,7 @@ pub fn encode_with(
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Lists {
     None,
-    /// The heightmaps; the caller writes the ticks ([`Record::with_bytes`]).
+    /// The heightmaps; the caller writes the ticks and sections ([`Record::with_bytes`]).
     Heightmaps,
     #[default]
     All,
@@ -1946,7 +1949,8 @@ fn encode_with_palette_cache(
     shape: LevelShape,
     caches: SaveCaches<'_>,
 ) -> NamedTag {
-    let sections = encode_sections(chunk, registry, biomes, tables, shape, caches.palettes);
+    let sections = (caches.lists != Lists::Heightmaps)
+        .then(|| encode_sections(chunk, registry, biomes, tables, shape, caches.palettes));
     encode_root(
         chunk,
         sections,
@@ -1969,7 +1973,7 @@ pub fn encode_rest(
 ) -> NamedTag {
     encode_root(
         chunk,
-        Vec::new(),
+        Some(Vec::new()),
         registry,
         tables,
         shape,
@@ -2019,7 +2023,7 @@ fn encode_rest_with_cache(
 ) -> NamedTag {
     let mut root = encode_root(
         chunk,
-        Vec::new(),
+        Some(Vec::new()),
         registry,
         tables,
         shape,
@@ -2032,6 +2036,28 @@ fn encode_rest_with_cache(
     root
 }
 
+/// The sections a chunk's record has, with their `Y` and whether each light layer is written.
+fn saved_sections(
+    chunk: &Chunk,
+    shape: LevelShape,
+) -> impl Iterator<Item = (i8, &Arc<Section>, bool, bool)> {
+    // Sky layers below the highest section with light other than 15 are
+    // written (even all-zero ones): vanilla derives missing layers from the
+    // layer above them.
+    let top_sky = chunk
+        .sections
+        .iter()
+        .rposition(|s| s.light.any_not(0xF0, 0xF0));
+    (chunk.sections.iter().enumerate()).filter_map(move |(si, section)| {
+        let y = (chunk.min_y() >> 4) + si as i32;
+        shape.has_section(y).then(|| {
+            let block = chunk.lit && section.light.any(15);
+            let sky = chunk.lit && shape.sky_light && top_sky.is_some_and(|top| si <= top + 1);
+            (y as i8, section, block, sky)
+        })
+    })
+}
+
 fn encode_sections(
     chunk: &Chunk,
     registry: &BlockRegistry,
@@ -2040,44 +2066,29 @@ fn encode_sections(
     shape: LevelShape,
     palette_cache: Option<&Arc<SavedPaletteBudget>>,
 ) -> Vec<Tag> {
-    let sky_light = shape.sky_light;
-    let mut sections = Vec::new();
-    // Sky layers below the highest section with light other than 15 are
-    // written (even all-zero ones): vanilla derives missing layers from the
-    // layer above them.
-    let top_sky = chunk
-        .sections
-        .iter()
-        .rposition(|s| s.light.any_not(0xF0, 0xF0));
-    for (si, section) in chunk.sections.iter().enumerate() {
-        let y = (chunk.min_y() >> 4) + si as i32;
-        if !shape.has_section(y) {
-            continue;
-        }
-        let (block_states, biomes_tag) =
-            section_nbt::palettes(section, registry, biomes, tables, palette_cache);
-        let mut entries = vec![
-            ("Y", Tag::Byte(y as i8)),
-            ("block_states", block_states),
-            ("biomes", biomes_tag),
-        ];
-        if chunk.lit {
-            let block_lit = section.light.any(15);
-            if block_lit {
+    saved_sections(chunk, shape)
+        .map(|(y, section, block_light, sky_light)| {
+            let (block_states, biomes_tag) =
+                section_nbt::palettes(section, registry, biomes, tables, palette_cache);
+            let mut entries = vec![
+                ("Y", Tag::Byte(y)),
+                ("block_states", block_states),
+                ("biomes", biomes_tag),
+            ];
+            if block_light {
                 entries.push(("BlockLight", Tag::ByteArray(nibbles(&section.light, false))));
             }
-            if sky_light && top_sky.is_some_and(|top| si <= top + 1) {
+            if sky_light {
                 entries.push(("SkyLight", Tag::ByteArray(nibbles(&section.light, true))));
             }
-        }
-        sections.push(Tag::compound(entries));
-    }
-    sections
+            Tag::compound(entries)
+        })
+        .collect()
 }
 
 fn encode_root(
     chunk: &Chunk,
-    sections: Vec<Tag>,
+    sections: Option<Vec<Tag>>,
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
     shape: LevelShape,
@@ -2195,10 +2206,12 @@ fn encode_root(
         ("status", string("minecraft:full")),
         ("LastUpdate", Tag::Long(extras.map_or(0, |e| e.last_update))),
         ("isLightOn", Tag::Byte(i8::from(chunk.lit))),
-        ("sections", Tag::List(sections)),
         ("block_entities", Tag::List(block_entities)),
     ] {
         put(&mut root, key, value);
+    }
+    if let Some(sections) = sections {
+        put(&mut root, "sections", Tag::List(sections));
     }
     if let Some(Tag::Compound(map)) = Some(&mut root) {
         if let Some(extras) = extras
@@ -3121,7 +3134,15 @@ fn write_region_records(
     records: &[((i32, i32), &Record)],
 ) -> Result<()> {
     let mut failures = WriteFailures::default();
-    write_region_batch(root, cache, folder, backend, records, &mut failures);
+    write_region_batch(
+        root,
+        cache,
+        folder,
+        backend,
+        records,
+        Vec::new(),
+        &mut failures,
+    );
     match failures
         .batch
         .or_else(|| failures.records.into_values().next())
@@ -3163,6 +3184,8 @@ fn write_region_batch(
     folder: &str,
     backend: Option<&dyn Backend>,
     records: &[((i32, i32), &Record)],
+    // Empty, or per record its zlib stream if it was deflated ahead.
+    ready: Vec<Option<Vec<u8>>>,
     failures: &mut WriteFailures,
 ) {
     if records.is_empty() {
@@ -3235,7 +3258,25 @@ fn write_region_batch(
     let timestamp = (cache.lock().ok())
         .and_then(|cache| cache.second)
         .unwrap_or(timestamp);
-    let compressed = compress_records(records, timestamp);
+    let compressed = if ready.is_empty() {
+        compress_records(records, timestamp)
+    } else {
+        let rest: Vec<_> = (records.iter().zip(&ready))
+            .filter(|(_, ready)| ready.is_none())
+            .map(|(record, _)| *record)
+            .collect();
+        let mut rest = compress_records(&rest, timestamp).into_iter();
+        (ready.into_iter())
+            .filter_map(|ready| match ready {
+                Some(compressed) => Some(Ok(Some(ChunkRecord {
+                    compression: Compression::Zlib,
+                    compressed,
+                    timestamp,
+                }))),
+                None => rest.next(),
+            })
+            .collect()
+    };
     let mut by_region: BTreeMap<(i32, i32), Vec<(ChunkPos, Option<ChunkRecord>)>> = BTreeMap::new();
     // Files one of whose records does not encode.
     let mut spoiled = HashSet::new();
@@ -4075,6 +4116,8 @@ pub struct SaveDir {
     finished_columns: Mutex<HashMap<(i32, i32), [u64; 16]>>,
     sequence: AtomicU64,
     writer: Mutex<Option<Writer>>,
+    /// Set for a world whose chunk records are deflated in batches ([`batched`]).
+    batching: Option<batched::Batching>,
     outstanding: Arc<Outstanding>,
     /// Set by `Persistent` before the first load.
     pub tables: OnceLock<Arc<SaveTables>>,
@@ -4380,6 +4423,7 @@ impl SaveDir {
             finished_columns: Default::default(),
             sequence: AtomicU64::new(0),
             writer: Mutex::new(None),
+            batching: None,
             outstanding: Default::default(),
             tables: OnceLock::new(),
             inactive_mod_tickets: Mutex::new(None),

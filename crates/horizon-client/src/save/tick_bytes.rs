@@ -1,8 +1,9 @@
-//! A chunk record's NBT bytes with its scheduled ticks written straight to them: a freshly generated
-//! chunk has some hundred, and a compound for each took longer to build, write and free than the
-//! rest of the record's tree.
+//! A chunk record's NBT bytes with its scheduled ticks and sections written straight to them: a
+//! freshly generated chunk has some hundred ticks, and a compound for each took longer to build,
+//! write and free than the rest of the record's tree.
+use super::section_nbt::{named, write_sections};
 use super::{Lists, NamedTag, Record, SavedTick, fluid_name, string};
-use horizon_core::nbt::{self, Limits};
+use horizon_core::nbt::{self, Limits, RawEntry};
 use horizon_world::region::RETAINED_DECODE_BYTES;
 use std::{cell::Cell, io};
 
@@ -10,7 +11,8 @@ use std::{cell::Cell, io};
 const TICK_NODES: usize = 7;
 
 thread_local! {
-    static BUFFERS: Cell<[Vec<u8>; 2]> = const { Cell::new([Vec::new(), Vec::new()]) };
+    static BUFFERS: Cell<[Vec<u8>; 3]> =
+        const { Cell::new([Vec::new(), Vec::new(), Vec::new()]) };
 }
 
 impl Record {
@@ -21,12 +23,13 @@ impl Record {
         limits: Limits,
         then: impl FnOnce(&[u8]) -> io::Result<T>,
     ) -> io::Result<Option<T>> {
-        let [mut ticks, mut bytes] = BUFFERS.take();
+        let [mut ticks, mut sections, mut bytes] = BUFFERS.take();
         ticks.clear();
+        sections.clear();
         bytes.clear();
-        let written = self.write_bytes(limits, &mut ticks, &mut bytes)?;
+        let written = self.write_bytes(limits, &mut ticks, &mut sections, &mut bytes)?;
         let result = written.then(|| then(&bytes)).transpose();
-        BUFFERS.set([ticks, bytes].map(|buffer| {
+        BUFFERS.set([ticks, sections, bytes].map(|buffer| {
             if buffer.capacity() > RETAINED_DECODE_BYTES {
                 Vec::new()
             } else {
@@ -36,13 +39,26 @@ impl Record {
         result
     }
 
+    /// The bytes [`Record::with_bytes`] hands out, appended to an empty `bytes`; false for a record
+    /// without a tag.
+    pub(super) fn bytes_into(&self, limits: Limits, bytes: &mut Vec<u8>) -> io::Result<bool> {
+        let [mut ticks, mut sections, kept] = BUFFERS.take();
+        ticks.clear();
+        sections.clear();
+        let written = self.write_bytes(limits, &mut ticks, &mut sections, bytes);
+        BUFFERS.set([ticks, sections, kept]);
+        written
+    }
+
     fn write_bytes(
         &self,
         limits: Limits,
         ticks: &mut Vec<u8>,
+        sections: &mut Vec<u8>,
         bytes: &mut Vec<u8>,
     ) -> io::Result<bool> {
         let mut nodes = 0;
+        let mut section_tags = None;
         let tag = if let Record::Chunk(chunk, encoding, _) = self
             && let Some(tables) = encoding.tables.as_deref()
         {
@@ -52,6 +68,15 @@ impl Record {
             let name = |k: u32| tables.block_names.get(k as usize).cloned();
             nodes = write_list(ticks, "block_ticks", blocks, name)?
                 + write_list(ticks, "fluid_ticks", fluids, fluid_name)?;
+            section_tags = Some(write_sections(
+                sections,
+                chunk,
+                encoding.registry,
+                &encoding.biomes,
+                Some(tables),
+                encoding.shape,
+                encoding.section_palettes.as_ref(),
+            )?);
             self.tag_with(Lists::Heightmaps)
         } else {
             self.tag()
@@ -63,7 +88,20 @@ impl Record {
             max_nodes: limits.max_nodes.saturating_sub(nodes),
             ..limits
         };
-        nbt::write_named_into(&tag, limits, bytes).map_err(invalid)?;
+        match section_tags {
+            Some(nodes) => nbt::write_named_around(
+                &tag,
+                RawEntry {
+                    name: "sections",
+                    bytes: sections,
+                    nodes,
+                },
+                limits,
+                bytes,
+            ),
+            None => nbt::write_named_into(&tag, limits, bytes),
+        }
+        .map_err(invalid)?;
         if !ticks.is_empty() {
             let end = bytes.pop();
             debug_assert_eq!(end, Some(0), "the root compound's end");
@@ -128,11 +166,4 @@ fn write_list(
         out[header + 1..header + 5].copy_from_slice(&len.to_be_bytes());
     }
     Ok(1 + count * TICK_NODES)
-}
-
-/// A tag's type and its name, which is ASCII.
-fn named(out: &mut Vec<u8>, id: u8, name: &str) {
-    out.push(id);
-    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
-    out.extend_from_slice(name.as_bytes());
 }

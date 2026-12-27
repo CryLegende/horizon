@@ -838,6 +838,7 @@ pub(super) fn restore_transfers<'a>(
         "entities",
         backend,
         &batch,
+        Vec::new(),
         failures,
     );
     for (key, _) in restore {
@@ -894,6 +895,7 @@ fn write_entity_records(
         "entities",
         None,
         &batch,
+        Vec::new(),
         &mut failures,
     );
     // Recovery needs the per-file result, including successful writes in
@@ -1043,6 +1045,7 @@ impl SaveDir {
             })),
         };
         let write = writes::Submission {
+            deflated: Vec::new(),
             receipt: None,
             batch: (Folder::Entities, Vec::new()),
             poi: Vec::new(),

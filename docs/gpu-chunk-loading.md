@@ -9,6 +9,7 @@ biome, heightmap, light level and quad. It applies from the next world load.
 | Terrain: density, aquifers, ore veins, carvers, biomes, surface rules, heightmaps | `horizon-gpu-terrain` | mods' dimensions, changed worldgen the shaders don't know, chunks next to ones from before 1.18 |
 | Structures and features (ores, trees, ...): decoration | CPU | always there |
 | Light of whole new columns | `horizon-client-render/src/streaming/gpu_light.rs` | light changes in loaded chunks, columns of more than 24 sections, blocks with a dampening other than 0, 1 and 15 |
+| Saving: zlib of chunk records, in batches of up to 128 | `horizon-gpu-deflate`, fed by `horizon-client/src/save/batched.rs` | dedicated servers, other `region-file-compression` values, batches of fewer than 8 chunks, entities and points of interest, while the shaders compile |
 | Meshes | `horizon-client-render/src/streaming/gpu_mesh.rs` | settings other than the defaults for smooth light, biome blend, leaves and ice; shader packs, connected textures, Better Grass; mods that change how blocks look; far terrain and Simple Distant Chunks; columns of more than 24 sections; fewer than 256 sections a second, such as blocks that change |
 
 The Overworld, the Nether and the End each have their own shaders, opened when the level first loads.

@@ -1060,8 +1060,18 @@ struct Writer<'a> {
     /// `DataOutputStream.writeFloat`/`writeDouble` (`floatToIntBits`): a NaN
     /// is written as the canonical one. The network writer keeps its bits.
     canonical_nan: bool,
+    /// Still to be written into the root compound.
+    entry: Option<RawEntry<'a>>,
 }
 impl Writer<'_> {
+    fn raw_entry(&mut self, entry: &RawEntry<'_>) -> Result<(), Error> {
+        if entry.nodes > self.max_nodes - self.nodes {
+            return Err(self.error("node limit exceeded"));
+        }
+        self.nodes += entry.nodes;
+        self.put(entry.bytes)
+    }
+
     fn root(&mut self, name: Option<&JavaString>, tag: &Tag) -> Result<(), Error> {
         let id = tag.id();
         self.put(&[id])?;
@@ -1228,9 +1238,21 @@ impl Writer<'_> {
                     if matches!(value, Tag::End) {
                         return Err(self.error("End cannot be a named value"));
                     }
+                    if depth == 0
+                        && let Some(entry) = self
+                            .entry
+                            .take_if(|e| name.0.iter().copied().gt(e.name.encode_utf16()))
+                    {
+                        self.raw_entry(&entry)?;
+                    }
                     self.put(&[value.id()])?;
                     self.string(name)?;
                     self.payload(value, depth + 1)?;
+                }
+                if depth == 0
+                    && let Some(entry) = self.entry.take()
+                {
+                    self.raw_entry(&entry)?;
                 }
                 self.put(&[0])?;
             }
@@ -1273,6 +1295,25 @@ pub fn write_network(tag: &Tag, limits: Limits) -> Result<Vec<u8>, Error> {
 /// Limits and error offsets are relative to the root; on error, `out`'s contents are unchanged.
 pub fn write_named_into(root: &NamedTag, limits: Limits, out: &mut Vec<u8>) -> Result<(), Error> {
     write_into(Some(&root.name), &root.tag, limits, out)
+}
+
+/// An entry of a root compound that is encoded already: its type, name and payload.
+pub struct RawEntry<'a> {
+    pub name: &'a str,
+    pub bytes: &'a [u8],
+    /// The tags in it, for [`Limits::max_nodes`].
+    pub nodes: usize,
+}
+
+/// [`write_named_into`] with `entry` too, where its name sorts among the root compound's: the bytes
+/// are those of a root holding it.
+pub fn write_named_around(
+    root: &NamedTag,
+    entry: RawEntry<'_>,
+    limits: Limits,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    write_entries(Some(&root.name), &root.tag, Some(entry), limits, out)
 }
 
 /// Append network NBT with the same encoding as [`write_network`].
@@ -1361,6 +1402,16 @@ fn write_into(
     limits: Limits,
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
+    write_entries(name, tag, None, limits, out)
+}
+
+fn write_entries(
+    name: Option<&JavaString>,
+    tag: &Tag,
+    entry: Option<RawEntry<'_>>,
+    limits: Limits,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
     let start = out.len();
     // Reserve the encoded size up front (bounded by the byte limit) so a fresh or
     // freshly-grown buffer reaches its final capacity in one allocation instead of
@@ -1373,6 +1424,9 @@ fn write_into(
         estimate += size_take(&mut budget, string_size_estimate(name));
     }
     estimate += size_estimate(tag, 0, limits.max_depth, &mut budget);
+    if let Some(entry) = &entry {
+        estimate += size_take(&mut budget, entry.bytes.len());
+    }
     if estimate > 0 {
         out.reserve(estimate);
     }
@@ -1386,6 +1440,7 @@ fn write_into(
         nodes: 0,
         empty_long_strings: name.is_some(),
         canonical_nan: name.is_some(),
+        entry,
     }
     .root(name, tag);
     if result.is_err() {
