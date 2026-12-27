@@ -107,10 +107,10 @@ impl World {
         })
     }
     /// The buffers `world` and `origins` of the tile whose first chunk is at `corner`.
-    pub fn place(&self, corner: ChunkPos) -> [Vec<u32>; 2] {
-        let place = [corner.x, corner.z].map(|v| v as u32);
+    pub fn place(&self, corner: ChunkPos, size: [i32; 2]) -> [Vec<u32>; 2] {
+        let place = [corner.x, corner.z, size[0], size[1]].map(|v| v as u32);
         let mut world = self.words.clone();
-        world[PLACE..PLACE + 2].copy_from_slice(&place);
+        world[PLACE..PLACE + 4].copy_from_slice(&place);
         let origin = [corner.x * 16, self.min_y, corner.z * 16, 0].map(|v| v as u32);
         [world, origin.to_vec()]
     }

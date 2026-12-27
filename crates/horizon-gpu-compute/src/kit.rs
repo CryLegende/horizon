@@ -413,6 +413,19 @@ impl Kit {
         self.settled |= done.is_err();
         done
     }
+    /// [`Self::run`] with other steps over the same shaders and buffers, for a smaller job. They may
+    /// not have more [`Step::Time`]s than the program's own.
+    pub fn run_steps(
+        &mut self,
+        steps: &mut Vec<Step>,
+        frame: &Frame,
+        used: &[(&str, u64)],
+    ) -> Result<Vec<u64>, Error> {
+        std::mem::swap(&mut self.program.steps, steps);
+        let done = self.run(frame, used);
+        std::mem::swap(&mut self.program.steps, steps);
+        done
+    }
     /// Milliseconds between each two of the last run's [`Step::Time`].
     pub fn times(&self) -> Vec<f64> {
         let period = f64::from(self.gpu.limits.timestamp_period) / 1e6;
