@@ -651,13 +651,21 @@ impl VanillaTerrain {
                     PackedSection::Uniform(state) => {
                         PalettedContainer::new(block_strategy(), state.0)
                     }
-                    PackedSection::U4 { words, states } => {
-                        let mut palette = [0; 16];
+                    PackedSection::Indexed {
+                        bits,
+                        words,
+                        states,
+                    } => {
+                        let mut palette = [0; 256];
                         for (value, state) in palette.iter_mut().zip(states) {
                             *value = state.0;
                         }
-                        let palette = &palette[..states.len().min(16)];
-                        PalettedContainer::from_u4(block_strategy(), words, palette)
+                        let palette = &palette[..states.len().min(1 << bits)];
+                        if bits == 4 {
+                            PalettedContainer::from_u4(block_strategy(), words, palette)
+                        } else {
+                            PalettedContainer::from_indices(block_strategy(), bits, words, palette)
+                        }
                     }
                 };
                 if blocks.single_value() != Some(0) {

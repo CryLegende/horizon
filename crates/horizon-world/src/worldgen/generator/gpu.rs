@@ -197,6 +197,31 @@ struct Section {
     /// Its block biomes and an index a block into them; none where the shaders had no room for them.
     biomes: Option<(Vec<BiomeId>, Box<[u8]>)>,
 }
+/// Whether every index of `bits` bits, `64 / bits` in each word, is under `len`: the fields of a
+/// word at once, every second one so that each has room to carry into.
+fn indices_below(words: &[u64], bits: u32, len: usize) -> bool {
+    let (each, span) = (64 / bits, 1u64 << bits);
+    if len as u64 >= span {
+        return true;
+    }
+    let every_second =
+        |lanes: u32, value: u64| (0..lanes).fold(0, |to, i| to | value << (i * 2 * bits));
+    // The even fields, then the odd ones moved down to their places.
+    let sides = [(0, each.div_ceil(2)), (bits, each / 2)].map(|(shift, lanes)| {
+        let fields = every_second(lanes, span - 1);
+        let add = every_second(lanes, span - len as u64);
+        (shift, fields, add, every_second(lanes, span))
+    });
+    let over = words.iter().fold(0, |over, &word| {
+        sides
+            .iter()
+            .fold(over, |over, &(shift, fields, add, carry)| {
+                over | ((word >> shift & fields) + add & carry)
+            })
+    });
+    over == 0
+}
+
 impl Tile {
     /// The place of a chunk of this tile, unless the GPU left it to the CPU.
     pub fn index(&self, pos: ChunkPos) -> Option<usize> {
@@ -241,9 +266,7 @@ impl Tile {
             let words = (words.as_chunks::<2>().0.iter())
                 .map(|&[low, high]| u64::from(low) | u64::from(high) << 32)
                 .collect::<Vec<_>>();
-            let (each, mask, len) = (64 / bits, (1 << bits) - 1, palette.len() as u64);
-            let inside = |word: &u64| (0..each).all(|i| word >> (i * bits) & mask < len);
-            if len <= mask && !words.iter().all(inside) {
+            if !indices_below(&words, bits, palette.len()) {
                 return Err(broken());
             }
             let counts: Vec<u16> = (take(palette.len())?.iter())
@@ -594,5 +617,31 @@ impl ProtoChunk {
             return Some("structures".into());
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_index_past_the_palette_is_seen_wherever_it_is() {
+        for (bits, len) in [(4, 3), (4, 15), (5, 17), (6, 40), (7, 100), (8, 200)] {
+            let each = 64 / bits;
+            let mut words = [0u64; 3];
+            for (i, word) in words.iter_mut().enumerate() {
+                *word = (0..each).fold(0, |word, field| {
+                    word | ((i as u64 + u64::from(field)) % len as u64) << (field * bits)
+                });
+            }
+            words[2] |= (len as u64 - 1) << ((each - 1) * bits);
+            assert!(indices_below(&words, bits, len as usize));
+            for field in 0..each {
+                let mut wrong = words;
+                wrong[1] &= !(((1 << bits) - 1) << (field * bits));
+                wrong[1] |= (len as u64) << (field * bits);
+                assert!(!indices_below(&wrong, bits, len as usize), "{bits} {field}");
+            }
+        }
     }
 }

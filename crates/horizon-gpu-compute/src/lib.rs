@@ -13,6 +13,7 @@ mod program;
 #[cfg(any(target_os = "linux", windows))]
 mod shared;
 pub mod spirv;
+use std::sync::atomic::AtomicU32;
 #[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
 
@@ -27,3 +28,21 @@ pub use shared::{Block, Shared};
 pub use unsupported::{Block, Elsewhere, Frame, Gpu, Kit, Shared};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// Copies into (or out of) mapped memory in one go: a relaxed access a word is never vectorized, and
+/// a batch's blocks are megabytes of them. `to` is as long as `from`.
+pub fn store(to: &[AtomicU32], from: &[u32]) {
+    assert_eq!(to.len(), from.len());
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: both are `from.len()` words, and an `AtomicU32` is a word that may be written through a
+    // shared reference. Assembly may do what a row of relaxed stores does, so a racing access is no
+    // worse here than with those. The direction flag is clear, as the ABI has it.
+    unsafe {
+        std::arch::asm!("rep movsd", inout("rcx") from.len() => _, inout("rsi") from.as_ptr() => _,
+            inout("rdi") to.as_ptr() => _, options(nostack, preserves_flags));
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    for (to, &from) in to.iter().zip(from) {
+        to.store(from, std::sync::atomic::Ordering::Relaxed);
+    }
+}

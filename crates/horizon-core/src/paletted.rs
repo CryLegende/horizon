@@ -1280,14 +1280,28 @@ impl PalettedContainer {
         let mut values = [0u32; 16];
         let mut distinct = 0;
         let mut previous = None;
+        const ONES: u64 = 0x1111_1111_1111_1111;
         for &word in words {
             if previous.replace(word) == Some(word) {
                 continue;
             }
-            for entry in 0..16u32 {
-                let slot = (word >> (entry * 4) & 15) as usize;
-                if seen >> slot & 1 != 0 {
-                    continue;
+            // The unseen slots this word holds, in the order it holds them: only they are looked
+            // for, as a slot may be rare or unused.
+            loop {
+                let (mut at, mut slot) = (64, 0);
+                let mut unseen = all_slots & !seen;
+                while unseen != 0 {
+                    let next = unseen.trailing_zeros();
+                    unseen &= unseen - 1;
+                    // The lowest bit set here is in the first nibble that holds `next`.
+                    let other = word ^ (u64::from(next) * ONES);
+                    let held = other.wrapping_sub(ONES) & !other & (ONES << 3);
+                    if held.trailing_zeros() < at {
+                        (at, slot) = (held.trailing_zeros(), next as usize);
+                    }
+                }
+                if at == 64 {
+                    break;
                 }
                 seen |= 1 << slot;
                 let value = palette[slot];

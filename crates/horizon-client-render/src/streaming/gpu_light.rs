@@ -271,8 +271,10 @@ fn stage(tables: &LightTables, chunk: &Chunk, data: &[AtomicU32], next: &AtomicU
             let v = info[blocks.get(0) as usize];
             return [of(v), 0, v];
         }
-        let (_, palette, stored) = blocks.to_wire();
+        let stored = blocks.words_cow();
         let stored: &[u32] = bytemuck::cast_slice(&stored);
+        // A global palette has none: the words are the states.
+        let palette = blocks.palette().unwrap_or_default();
         let flags = match blocks.palette() {
             Some(list) => list.iter().fold(bits, |f, &s| f | of(info[s as usize])),
             None => bits | GLOBAL | PASS | CLEAR | EMITS | SHAPED,
@@ -281,9 +283,9 @@ fn stage(tables: &LightTables, chunk: &Chunk, data: &[AtomicU32], next: &AtomicU
         let at = next.fetch_add(size as u32, Relaxed);
         // Past the end the batch fails (`run`).
         if let Some(to) = data.get(at as usize..at as usize + size) {
-            for (to, &from) in to.iter().zip(stored.iter().chain(&palette)) {
-                to.store(from, Relaxed);
-            }
+            let (words, rest) = to.split_at(stored.len());
+            horizon_gpu_compute::store(words, stored);
+            horizon_gpu_compute::store(&rest[..palette.len()], palette);
         }
         [flags, at, at + stored.len() as u32]
     })
