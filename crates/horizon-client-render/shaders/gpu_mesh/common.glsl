@@ -11,8 +11,8 @@
 #define BUFFER(n, name) layout(scalar, set = 0, binding = n) buffer B##n { uint name[]; }
 #define READ(n, name) layout(scalar, set = 0, binding = n) readonly buffer B##n { uint name[]; }
 BUFFER(0, blocks);  // u16 states: slot, y z x; `expand` writes them
-READ(1, lights);   // u8: sky << 4 | block, the same order
-READ(2, biomes);   // a word a slot: bit 31 | its one biome, or where its u16 a block start
+BUFFER(1, lights);  // u8: sky << 4 | block, the same order; `expand` writes the uniform ones
+BUFFER(2, biomes);   // a word a slot: bit 31 | its one biome, or where its u16 a block start
 READ(3, hot);      // a word a state
 READ(4, cold);     // 20 words a state
 READ(5, choices);  // the model lists states draw from
@@ -39,10 +39,11 @@ BUFFER(26, layers); // per layer: the kinds of blended colours it needs, the fir
 BUFFER(25, shaded); // 13 words per item of `others`: its record, a box's ends, its layout
 READ(27, slots);   // the grid's first chunk in the world (x, z), then each grid section's slot
 READ(28, keys);    // the sections to mesh
+BUFFER(31, narrowed); // each section's mesh as the CPU takes it, 6 words a slot
 
 layout(push_constant, scalar) uniform Push {
     uint cap_jobs, cap_slices, cap_cubes, cap_others, cap_clears, cap_tintwork, cap_tints, cap_specials,
-        cap_centres, cap_arena;
+        cap_centres, cap_arena, cap_out;
     uint phase;
 };
 #define corner ivec2(int(slots[0]), int(slots[1]))
@@ -62,6 +63,8 @@ layout(push_constant, scalar) uniform Push {
 #define ERR_FULL 1u     // a buffer was too small
 #define ERR_SUBGROUP 2u // a workgroup without full subgroups
 #define N_USED 11
+#define N_OUT 12    // slots of `narrowed` handed out
+#define N_NARROW 13 // whether the renderer takes the narrow layout
 #define ARGS 16
 // jobs
 #define J_KEY 0
@@ -85,6 +88,9 @@ layout(push_constant, scalar) uniform Push {
 #define J_BOXED 46     // box quads may use their short distance
 #define J_SLICES 47    // its first slice
 #define J_ACTIVE 48    // its active cells
+#define J_NARROW 49    // whether its solid quads are in the narrow layout
+#define J_OUT 50       // where in `narrowed` they start
+#define J_OUT_SOLID 51 // and how many slots they take
 #define J_WORDS 64
 #define NO_BIOME 0xFFFFFFFFu
 // sliced: 8 words of 16-bit quad counts by part (14: translucent), then what `layout` folds;
@@ -126,7 +132,7 @@ const ivec3 NORMAL[6] = ivec3[](ivec3(0, -1, 0), ivec3(0, 1, 0), ivec3(0, 0, -1)
 #define MIN_Y int(counts[61])
 
 ivec3 origin_of(uint key) {
-    return ivec3(key & 255u, key >> 16, key >> 8 & 255u) * 16;
+    return ivec3(key & 255u, key >> 16 & 255u, key >> 8 & 255u) * 16;
 }
 ivec3 cell_of(uint cell) {
     return ivec3(cell & 15u, cell >> 8, cell >> 4 & 15u);

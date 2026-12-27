@@ -327,6 +327,7 @@ mod particle_expand;
 pub use particle_expand::{ParticleQuad, ParticleQuads};
 mod section_fade;
 mod section_store;
+mod shared_slots;
 #[cfg(test)]
 mod sprite_arrays_tests;
 mod terrain_model;
@@ -2453,6 +2454,8 @@ pub struct Renderer {
     section_copies: Option<wgpu::CommandEncoder>,
     /// Bytes staged in `section_copies`.
     section_copy_bytes: u64,
+    /// Quads the GPU's mesher left for this device to copy.
+    shared_uploads: shared_slots::SharedUploads,
     /// When settled-view section compaction and large translucent page shrinking may start.
     shrink_gate: ShrinkGate,
     /// Whether `lightmap` holds `lightmap_pixels` yet.
@@ -6153,6 +6156,7 @@ impl Renderer {
             section_uploads,
             section_copies: None,
             section_copy_bytes: 0,
+            shared_uploads: Default::default(),
             shrink_gate: ShrinkGate::default(),
             lightmap_uploaded: false,
             lightmap_key: None,
@@ -8106,6 +8110,7 @@ impl Renderer {
             if has_section_copies {
                 self.section_copy_bytes = 0;
                 self.section_uploads.finish(&encoder);
+                self.shared_uploads.take();
             }
             self.queue.submit([encoder.finish()]);
         } else if let Some(copies) = self.take_section_copies() {
@@ -8235,6 +8240,7 @@ impl Renderer {
         self.land_frame();
         // Waiting for the previous frame (offscreen: at most two on the GPU), not work.
         let landed = landing.elapsed();
+        self.shared_uploads.release(&self.queue);
         self.queue.take_waited();
         // The last frame, landed now, given up on the submit thread or not (#13624).
         if self.queue.copies_lost() {

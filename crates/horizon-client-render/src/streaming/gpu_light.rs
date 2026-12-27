@@ -453,9 +453,9 @@ pub(super) fn light_later(
                 };
                 Finished::Lit(x, z, lit, seq)
             }));
-            // Its batch's memory is free for the next one when all of them are done.
+            // Its batch's memory is free for the next one when all of them are done. Whoever hands out a
+            // batch's results wakes a worker once for all of them.
             shared.queue.lock().unwrap().push(again(job).first());
-            horizon_threads::jobs::pool().notify();
         })
     };
     // Every frame in use: the job goes back in the queue once one is free.

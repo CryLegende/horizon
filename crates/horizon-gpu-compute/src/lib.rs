@@ -10,6 +10,8 @@ mod gpu;
 #[cfg(any(target_os = "linux", windows))]
 mod kit;
 mod program;
+#[cfg(any(target_os = "linux", windows))]
+mod shared;
 pub mod spirv;
 #[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
@@ -17,9 +19,11 @@ mod unsupported;
 #[cfg(any(target_os = "linux", windows))]
 pub use gpu::Gpu;
 #[cfg(any(target_os = "linux", windows))]
-pub use kit::{Frame, Kit};
+pub use kit::{Elsewhere, Frame, Kit};
 pub use program::{Groups, Memory, Program, Step};
+#[cfg(any(target_os = "linux", windows))]
+pub use shared::{Block, Shared};
 #[cfg(not(any(target_os = "linux", windows)))]
-pub use unsupported::{Frame, Gpu, Kit};
+pub use unsupported::{Block, Elsewhere, Frame, Gpu, Kit, Shared};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

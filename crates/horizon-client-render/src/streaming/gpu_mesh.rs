@@ -7,19 +7,21 @@ use super::{
     gpu_batches::{Batches, Counts, Done, FRAMES, Made, Retry, Work},
 };
 use crate::{
-    chunk::Section,
+    chunk::{Light, Section},
     ghost_blocks::DrawnRegion,
     graphics::LeafCullingMode,
-    mesher::{self, ModelData, Region, SectionMesh, gpu_tables},
+    mesher::{self, ModelData, Region, SectionMesh, SharedSlots, gpu_tables},
 };
-use horizon_core::fast_hash::FxHashMap;
-use horizon_gpu_compute::{Error, Frame, Groups, Kit, Memory, Program, Step};
+use horizon_core::{fast_hash::FxHashMap, paletted::PalettedContainer};
+use horizon_gpu_compute::{
+    Block, Error, Frame, Groups, Kit, Memory, Program, Shared as Ring, Step,
+};
 use horizon_optifine::better_grass::Mode as BetterGrass;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU32, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -45,9 +47,14 @@ const SLOTS: usize = 2048;
 const MIXED: usize = 512;
 /// The most words a section's palette and indices take.
 const PACKED: usize = 2304;
+/// The words of `packed` a mixed section's biomes take at most: 256 ids and 8 bits a block.
+const PACKED_BIOMES: usize = 1280;
+/// Words a slot of `packs` (`expand.comp`), and the bit of its last that says the light is one value.
+const PACKS: usize = 5;
+const UNIFORM: u32 = 1 << 8;
 /// The lists whose length the shaders find out, in their order in the push constants, with their room and
 /// the bytes of an entry. A batch that needs more is meshed by the CPU.
-const LISTS: [(&str, u32, u64); 10] = [
+const LISTS: [(&str, u32, u64); 11] = [
     ("jobs", JOBS as u32, 256),
     ("slices", 12 << 10, 4),
     ("cubes", 3 << 17, 12),
@@ -58,6 +65,8 @@ const LISTS: [(&str, u32, u64); 10] = [
     ("specials", 1 << 15, 12),
     ("centres", 3 << 15, 12),
     ("arena", 3 << 18, 24),
+    // The finished meshes, their solid quads narrow: smaller than in the arena.
+    ("narrowed", 1 << 19, 24),
 ];
 /// Of blend radius 2, the default.
 const BLEND: i32 = 2;
@@ -85,11 +94,11 @@ impl Wave {
 }
 
 /// The shaders over the game's tables.
-fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
+fn program(tables: &mut gpu_tables::Export, compare: bool) -> Result<Program, Error> {
     let mut shaders = Vec::new();
     for (name, spirv) in super::gpu_batches::shaders!(
         "gpu_mesh", "expand", "scan", "start", "args", "jobs", "cells", "tint", "shade", "layout",
-        "cubes", "others", "clears"
+        "cubes", "others", "clears", "narrow"
     ) {
         shaders.push((name, tables.finish(spirv)?));
     }
@@ -120,8 +129,11 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
         ),
         ("keys", Memory::Input(jobs * 4)),
         ("blocks", Memory::Gpu(slots * 8192)),
-        ("packs", Memory::Input(slots * 8)),
-        ("packed", Memory::Input(slots * PACKED as u64 * 4)),
+        ("packs", Memory::Input(slots * PACKS as u64 * 4)),
+        (
+            "packed",
+            Memory::Input((slots * PACKED as u64 + (MIXED * PACKED_BIOMES) as u64) * 4),
+        ),
         ("light", Memory::Input(slots * 4096)),
         ("biomes", Memory::Input(slots * 4 + MIXED as u64 * 8192)),
         ("rows", Memory::Gpu(slots * 2048)),
@@ -132,8 +144,34 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
         ("host_counts", Memory::Output(256)),
         ("host_jobs", Memory::Output(room("jobs"))),
         ("host_specials", Memory::Output(room("specials"))),
-        ("host_arena", Memory::Output(room("arena"))),
+        ("host_arena", Memory::Output(room("narrowed"))),
     ]);
+    let mut steps = vec![
+        run("expand", 6, 0),
+        run("scan", 6, 0),
+        run("start", 0, 0),
+        run("args", 7, 0),
+        run("jobs", 0, 0),
+        run("args", 7, 1),
+        run("cells", 1, 0),
+        run("args", 7, 2),
+        run("tint", 2, 0),
+        run("shade", 4, 0),
+        run("layout", 0, 0),
+        run("cubes", 3, 0),
+        run("others", 4, 0),
+        run("clears", 5, 0),
+        run("narrow", 0, 0),
+        Step::Copy("counts", "host_counts"),
+        counted("jobs", "host_jobs", 0, 256),
+        counted("specials", "host_specials", 1, 12),
+        counted("narrowed", "host_arena", 12, 24),
+    ];
+    if compare {
+        // The wide records too, to narrow them on the CPU.
+        buffers.push(("host_wide", Memory::Output(room("arena"))));
+        steps.push(counted("arena", "host_wide", 8, 24));
+    }
     Ok(Program {
         shaders,
         buffers,
@@ -141,29 +179,11 @@ fn program(tables: &mut gpu_tables::Export) -> Result<Program, Error> {
             "blocks", "light", "biomes", "hot", "cold", "choices", "models", "faces", "joins",
             "colors", "math", "rows", "counts", "jobs", "active", "slices", "sliced", "cubes",
             "others", "clears", "tintwork", "tints", "specials", "centres", "arena", "shaded",
-            "layers", "slots", "keys", "packs", "packed",
+            "layers", "slots", "keys", "packs", "packed", "narrowed",
         ],
         // `run` fills the arguments 0 (a group a job), 6 (a group a slot) and 7 (one group).
-        steps: vec![
-            run("expand", 6, 0),
-            run("scan", 6, 0),
-            run("start", 0, 0),
-            run("args", 7, 0),
-            run("jobs", 0, 0),
-            run("args", 7, 1),
-            run("cells", 1, 0),
-            run("args", 7, 2),
-            run("tint", 2, 0),
-            run("shade", 4, 0),
-            run("layout", 0, 0),
-            run("cubes", 3, 0),
-            run("others", 4, 0),
-            run("clears", 5, 0),
-            Step::Copy("counts", "host_counts"),
-            counted("jobs", "host_jobs", 0, 256),
-            counted("specials", "host_specials", 1, 12),
-            counted("arena", "host_arena", 8, 24),
-        ],
+        // `run` fills the arguments 0 (a group a job), 6 (a group a slot) and 7 (one group).
+        steps,
         frames: FRAMES,
     })
 }
@@ -186,13 +206,26 @@ pub(super) struct Filling {
 pub(super) struct Meshing {
     /// Animated sprite layers by their bit in a job.
     animated: Vec<u16>,
+    /// Check mode: a mesh that was right is still the GPU's, so that the renderer's copy of it can be
+    /// compared too.
+    check: bool,
+    /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
+    ring: OnceLock<Option<Arc<Ring>>>,
     /// Whether the faces are shaded as the Nether's.
     nether: bool,
 }
+/// The bytes of the meshes that may wait so: several batches. A batch that finds no room is read back.
+const RING: u64 = 32 << 20;
+/// What a batch leaves besides its frame.
+pub(super) struct Meshed {
+    /// Block entities and lights by section: cell | kinds << 12, and state.
+    specials: HashMap<u32, Vec<[u32; 2]>>,
+    /// The meshes, when they are not in the frame.
+    block: Option<Arc<Block>>,
+}
 impl Work for Meshing {
     type Filling = Filling;
-    /// Block entities and lights by section: cell | kinds << 12, and state.
-    type Results = HashMap<u32, Vec<[u32; 2]>>;
+    type Results = Meshed;
     const NAME: &'static str = "meshing";
     const PROOF: u64 = 4096;
     fn run(
@@ -213,6 +246,10 @@ impl Work for Meshing {
             .chain((16..).zip(groups(jobs)))
             .chain((34..).zip(groups(slots)))
             .chain((37..).zip([1; 3]))
+            .chain([(
+                13,
+                u32::from(mesher::narrow::narrowing() && !mesher::meshlet::packing_meshlets()),
+            )])
         {
             counts[at].store(value, Relaxed);
         }
@@ -221,12 +258,28 @@ impl Work for Meshing {
             ("counts", all("counts")),
             ("slots", all("slots")),
             ("keys", u64::from(jobs) * 4),
-            ("packs", u64::from(slots) * 8),
+            ("packs", u64::from(slots) * PACKS as u64 * 4),
             ("packed", batch.packed as u64 * 4),
             ("light", u64::from(slots) * 4096),
-            ("biomes", SLOTS as u64 * 4 + batch.mixed as u64 * 8192),
+            // `expand` writes the unpacked biomes after them.
+            ("biomes", SLOTS as u64 * 4),
         ];
-        kit.run(memory, &used)?;
+        let ring = self.ring.get_or_init(|| {
+            (kit.gpu().shared(RING))
+                .map_err(|why| log::info!("Horizon: meshes pass through the CPU: {why}"))
+                .ok()
+        });
+        let mut block = None;
+        kit.run_into(memory, &used, &mut |name, bytes| {
+            if name == "host_arena" {
+                block = ring.as_ref().and_then(|ring| ring.alloc(bytes));
+                if ring.is_some() && block.is_none() {
+                    log::debug!("Horizon: {bytes} bytes of meshes found the shared memory full");
+                }
+                return block.clone();
+            }
+            None
+        })?;
         let counts = memory.words("host_counts");
         let errors = counts[10].load(Relaxed);
         if errors & 2 != 0 {
@@ -236,13 +289,13 @@ impl Work for Meshing {
             log::debug!("Horizon: a batch of {jobs} sections overflowed the GPU mesher's lists");
             return Ok(None);
         }
-        let mut specials: Self::Results = HashMap::new();
+        let mut specials: HashMap<u32, Vec<[u32; 2]>> = HashMap::new();
         let n = counts[1].load(Relaxed) as usize;
         for s in memory.words("host_specials")[..n * 3].as_chunks::<3>().0 {
             let [key, cell, state] = [0, 1, 2].map(|i: usize| s[i].load(Relaxed));
             specials.entry(key).or_default().push([cell, state]);
         }
-        Ok(Some(specials))
+        Ok(Some(Meshed { specials, block }))
     }
 }
 
@@ -266,9 +319,11 @@ impl GpuMesher {
         }
         let catalog = &render.model_catalog;
         let mut tables = gpu_tables::export(&context.tables, catalog, &context.biomes, nether)?;
-        let program = program(&mut tables)?;
+        let program = program(&mut tables, compare)?;
         let work = Meshing {
             animated: tables.animated,
+            check: compare,
+            ring: OnceLock::new(),
             nether,
         };
         Ok(Self {
@@ -376,7 +431,7 @@ impl GpuMesher {
             if around.iter().enumerate().any(other) {
                 return None;
             }
-            let mut new: Vec<(&Section, usize, Option<usize>, usize)> = Vec::new();
+            let mut new: Vec<Fill> = Vec::new();
             for (i, section) in around.iter().enumerate() {
                 let Some(section) = section else { continue };
                 if batch.placed.insert(place(i), id(section)).is_some() {
@@ -385,12 +440,25 @@ impl GpuMesher {
                 let next = batch.slots.len() as u32;
                 let slot = *batch.slots.entry(id(section)).or_insert(next);
                 if slot == next {
-                    let pool = (section.biomes.uniform().is_none()).then(|| {
+                    let at = slot as usize;
+                    let mut pack = |cells| {
+                        let from = batch.packed;
+                        batch.packed += packed_words(cells);
+                        from
+                    };
+                    // Nothing of an earlier batch's: `expand` would write what these say.
+                    store(&memory.words("packs")[at * PACKS + 2..][..3], [0; 3]);
+                    let blocks = pack(&section.blocks);
+                    let biomes = (section.biomes.uniform().is_none()).then(|| {
                         batch.mixed += 1;
-                        batch.mixed - 1
+                        (pack(&section.biomes), batch.mixed - 1)
                     });
-                    new.push((section, slot as usize, pool, batch.packed));
-                    batch.packed += packed_words(section);
+                    new.push(Fill {
+                        section,
+                        slot: at,
+                        blocks,
+                        biomes,
+                    });
                 }
                 memory.words("slots")[2 + place(i) as usize].store(slot, Relaxed);
             }
@@ -399,8 +467,8 @@ impl GpuMesher {
             batch.keys.push(key);
             let memory = memory.clone();
             Some(move || {
-                for (section, slot, pool, at) in new {
-                    fill(&memory, section, slot, pool, at);
+                for fill in new {
+                    fill.write(&memory);
                 }
             })
         };
@@ -408,74 +476,126 @@ impl GpuMesher {
     }
 }
 
-/// The words of `packed` a section's blocks take.
-fn packed_words(section: &Section) -> usize {
-    match section.blocks.bits() {
+/// The words of `packed` a container's cells take as it stores them.
+fn packed_words(cells: &PalettedContainer) -> usize {
+    match cells.bits() {
         0 => 0,
         bits => {
-            let palette = section.blocks.palette().map_or(0, <[u32]>::len);
+            let palette = cells.palette().map_or(0, <[u32]>::len);
             palette + 4096usize.div_ceil(64 / usize::from(bits)) * 2
         }
     }
 }
 
-/// A section's blocks, light and biomes, to slot `slot`; its blocks as they are stored to `packed` from
-/// `at`, for `expand.comp`.
-fn fill(memory: &Frame, section: &Section, slot: usize, pool: Option<usize>, at: usize) {
-    let store = |to: &[AtomicU32], from: &mut dyn Iterator<Item = u32>| {
-        for (to, from) in to.iter().zip(from) {
-            to.store(from, Relaxed);
-        }
-    };
-    let bits = section.blocks.bits();
-    let head = if bits == 0 {
-        [section.blocks.get(0), 0]
-    } else {
-        let palette = section.blocks.palette().unwrap_or_default();
-        let words = section.blocks.words_cow();
-        let to = &memory.words("packed")[at..at + packed_words(section)];
-        let (to_palette, to_words) = to.split_at(palette.len());
-        store(to_palette, &mut palette.iter().copied());
+/// What of a section goes to its slot: its blocks, to word `blocks` of `packed`, its light and its biomes.
+/// `expand.comp` unpacks blocks and biomes as the section's containers store them.
+struct Fill<'a> {
+    section: &'a Section,
+    slot: usize,
+    blocks: usize,
+    /// With several biomes: the word of `packed` they are copied to and their place among the unpacked ones.
+    biomes: Option<(usize, usize)>,
+}
+impl Fill<'_> {
+    fn write(&self, memory: &Frame) {
+        let packs = &memory.words("packs")[self.slot * PACKS..][..PACKS];
         store(
-            to_words,
-            &mut words.iter().flat_map(|&w| [w as u32, (w >> 32) as u32]),
+            &packs[..2],
+            write_packed(memory, &self.section.blocks, self.blocks),
         );
-        [at as u32, u32::from(bits) | (palette.len() as u32) << 8]
-    };
-    store(
-        &memory.words("packs")[slot * 2..][..2],
-        &mut head.into_iter(),
-    );
+        let word = match self.biomes {
+            None => 1 << 31 | self.section.biome_at_block(0),
+            Some((at, pool)) => {
+                // `knows` takes only sections with a biome a block.
+                store(&packs[2..4], write_packed(memory, &self.section.biomes, at));
+                (SLOTS + pool * 2048) as u32
+            }
+        };
+        memory.words("biomes")[self.slot].store(word, Relaxed);
+        match self.section.light {
+            Light::Uniform(value) => packs[4].store(UNIFORM | u32::from(value), Relaxed),
+            _ => write_light(memory, self.section, self.slot),
+        }
+    }
+}
+
+fn store(to: &[AtomicU32], from: impl IntoIterator<Item = u32>) {
+    for (to, from) in to.iter().zip(from) {
+        to.store(from, Relaxed);
+    }
+}
+
+/// A container's palette and indices to `packed` from word `at`; the two words `expand.comp` reads them by.
+fn write_packed(memory: &Frame, cells: &PalettedContainer, at: usize) -> [u32; 2] {
+    let bits = cells.bits();
+    if bits == 0 {
+        return [cells.get(0), 0];
+    }
+    let palette = cells.palette().unwrap_or_default();
+    let to = &memory.words("packed")[at..at + packed_words(cells)];
+    let (to_palette, to_words) = to.split_at(palette.len());
+    store(to_palette, palette.iter().copied());
+    for (to, &word) in to_words.as_chunks::<2>().0.iter().zip(&*cells.words_cow()) {
+        to[0].store(word as u32, Relaxed);
+        to[1].store((word >> 32) as u32, Relaxed);
+    }
+    [at as u32, u32::from(bits) | (palette.len() as u32) << 8]
+}
+
+fn write_light(memory: &Frame, section: &Section, slot: usize) {
     let mut light = [0u8; 4096];
     section.light.copy_run(0, &mut light);
     store(
         &memory.words("light")[slot * 1024..][..1024],
-        &mut light
+        light
             .as_chunks::<4>()
             .0
             .iter()
             .map(|b| u32::from_le_bytes(*b)),
     );
-    let biomes = memory.words("biomes");
-    let word = match pool {
-        None => 1 << 31 | section.biome_at_block(0),
-        Some(pool) => {
-            let at = SLOTS + pool * 2048;
-            // `knows` takes only sections with a biome a block.
-            let mut ids = [0u32; 4096];
-            section.biomes.unpack(&mut ids);
-            store(
-                &biomes[at..][..2048],
-                &mut ids.as_chunks::<2>().0.iter().map(|[a, b]| a | b << 16),
-            );
-            at as u32
-        }
-    };
-    biomes[slot].store(word, Relaxed);
 }
 
-/// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers.
-fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh) -> SectionMesh {
+/// `n` slots of six words from slot `at` of `words`.
+fn slots(words: &[AtomicU32], at: u32, n: u32) -> impl Iterator<Item = [u32; 6]> {
+    let words = &words[at as usize * 6..][..n as usize * 6];
+    (words.as_chunks::<6>().0.iter()).map(|w| std::array::from_fn(|i| w[i].load(Relaxed)))
+}
+
+/// The words of a batch's finished meshes.
+fn arena(made: &Made<Meshing>) -> &[AtomicU32] {
+    match &made.more().block {
+        Some(block) => block.words(),
+        None => made.frame().words("host_arena"),
+    }
+}
+
+/// In check mode, whether the shader narrowed the job's records to the bytes `narrow` makes of them.
+fn narrowed_difference(made: &Made<Meshing>) -> Option<String> {
+    let memory = made.frame();
+    let words = &memory.words("host_jobs")[made.index * JOB..][..JOB];
+    let [solid, base, clear_at, narrow, out, len] =
+        [18, 20, 21, 49, 50, 51].map(|i| words[i].load(Relaxed));
+    if narrow == 0 || memory.words("host_wide").is_empty() {
+        return None;
+    }
+    let mut wide: Vec<_> = slots(memory.words("host_wide"), base, clear_at).collect();
+    let narrowed = mesher::narrow::narrow(&mut wide, solid as usize, &[]);
+    (!narrowed || !slots(arena(made), out, len).eq(wide.iter().copied())).then(|| {
+        format!(
+            "narrow layout of {solid} quads: {len} slots, the CPU's {} ({narrowed})",
+            wide.len()
+        )
+    })
+}
+
+/// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers. `copy`: its quads are copied into them,
+/// even where they could stay for the renderer's device to take.
+fn mesh(
+    made: &Made<Meshing>,
+    (x, sy, z): (i32, i32, i32),
+    copy: bool,
+    mut mesh: SectionMesh,
+) -> SectionMesh {
     mesh.clear();
     let memory = made.frame();
     let min_y = memory.words("host_counts")[N_MIN_Y].load(Relaxed) as i32;
@@ -483,21 +603,29 @@ fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh
         let words = &memory.words("host_jobs")[made.index * JOB..][..JOB];
         std::array::from_fn(|i| words[i].load(Relaxed))
     };
-    let slots = |at: u32, n: u32| {
-        let words = &memory.words("host_arena")[at as usize * 6..][..n as usize * 6];
-        (words.as_chunks::<6>().0.iter())
-            .map(|w| std::array::from_fn::<u32, 6, _>(|i| w[i].load(Relaxed)))
-    };
-    let (solid, clear, base, clear_at) = (job[18], job[19], job[20], job[21]);
+    let slots = |at, n| slots(arena(made), at, n);
+    let (solid, clear) = (job[18], job[19]);
+    let (narrow, out, len) = (job[49] != 0, job[50], job[51]);
     if solid > 0 {
-        mesh.packed.extend(slots(base, clear_at));
+        match &made.more().block {
+            // The renderer takes wide records only as a copy, to narrow them.
+            Some(block) if narrow && !copy => {
+                mesh.shared = Some(SharedSlots {
+                    block: block.clone(),
+                    at: out,
+                    slots: len,
+                    expect: None,
+                });
+            }
+            _ => mesh.packed.extend(slots(out, len)),
+        }
     }
     (mesh.translucent)
-        .extend(slots(base + clear_at, 4 * clear).map(bytemuck::cast::<_, mesher::TerrainVertex>));
+        .extend(slots(out + len, 4 * clear).map(bytemuck::cast::<_, mesher::TerrainVertex>));
     mesh.visibility = u64::from(job[2]) | u64::from(job[3]) << 32;
     let ends = std::array::from_fn(|i| job[4 + i]);
     let planes = std::array::from_fn(|i| f32::from_bits(job[24 + i]));
-    mesh.take_packed(solid, ends, planes);
+    mesh.take_packed(solid, ends, planes, narrow);
     if solid + clear > 0 {
         let at =
             |i: usize| glam::Vec3::from_array(std::array::from_fn(|k| f32::from_bits(job[i + k])));
@@ -511,7 +639,12 @@ fn mesh(made: &Made<Meshing>, (x, sy, z): (i32, i32, i32), mut mesh: SectionMesh
         }
     }
     mesh.finish_sprite_layers();
-    let mut specials = made.more().get(&job[0]).cloned().unwrap_or_default();
+    let mut specials = made
+        .more()
+        .specials
+        .get(&job[0])
+        .cloned()
+        .unwrap_or_default();
     specials.sort_unstable();
     // A section can be in a batch twice, with the same blocks (`GpuMesher::add`).
     specials.dedup();
@@ -543,6 +676,7 @@ pub(super) fn difference(gpu: &SectionMesh, cpu: &SectionMesh) -> Option<String>
     };
     let what = [
         ("solid quads", gpu.solid_quads() != cpu.solid_quads()),
+        ("deferral", gpu.deferred != cpu.deferred),
         ("visibility", gpu.visibility != cpu.visibility),
         ("sides", sides(gpu) != sides(cpu)),
         ("bounds", gpu.bounds != cpu.bounds),
@@ -605,13 +739,12 @@ pub(super) fn mesh_later(
         return false;
     }
     let (x, sy, z) = at;
-    if settings.defer {
-        let section = region.drawn()[1][1]
-            .as_deref()
-            .map(|c| &c.sections[sy as usize]);
-        if section.is_some_and(|s| context.tables.may_defer(s)) {
-            return false;
-        }
+    // What can be seen through a section whose mesh waits is cheaper to find here than in a job.
+    let section = region.drawn()[1][1]
+        .as_deref()
+        .map(|c| &c.sections[sy as usize]);
+    if settings.defer && section.is_some_and(|s| context.tables.may_defer(s)) {
+        return false;
     }
     let done = || -> Done<Meshing> {
         let (again, back) = (*again, Arc::downgrade(shared));
@@ -630,7 +763,7 @@ pub(super) fn mesh_later(
                 Some(made) => Job::Meshed(Box::new(move |shared| {
                     let recycled = shared.meshes.lock().unwrap().take();
                     if !made.comparing(x, z) {
-                        return Finished::Meshed(x, sy, z, mesh(&made, at, recycled), seq);
+                        return Finished::Meshed(x, sy, z, mesh(&made, at, false, recycled), seq);
                     }
                     let cpu = super::mesh_section(
                         &context,
@@ -642,14 +775,23 @@ pub(super) fn mesh_later(
                         sy,
                         recycled,
                     );
-                    let wrong = difference(&mesh(&made, at, SectionMesh::default()), &cpu);
+                    let read = mesh(&made, at, true, SectionMesh::default());
+                    let wrong = difference(&read, &cpu).or_else(|| narrowed_difference(&made));
+                    let right = wrong.is_none();
                     made.compared(wrong.map(|what| format!("section {x} {sy} {z}: wrong {what}")));
+                    if right && made.work().check {
+                        let mut taken = mesh(&made, at, false, SectionMesh::default());
+                        if let Some(shared) = &mut taken.shared {
+                            shared.expect = Some(bytemuck::cast_slice(&read.packed).into());
+                            return Finished::Meshed(x, sy, z, taken, seq);
+                        }
+                    }
                     Finished::Meshed(x, sy, z, cpu, seq)
                 })),
             };
-            // Its batch's memory is free for the next one when all of them are done.
+            // Its batch's memory is free for the next one when all of them are done. Whoever hands out a
+            // batch's results wakes a worker once for all of them.
             shared.queue.lock().unwrap().push(again(job).first());
-            horizon_threads::jobs::pool().notify();
         })
     };
     // Every frame in use: the job goes back in the queue once one is free.

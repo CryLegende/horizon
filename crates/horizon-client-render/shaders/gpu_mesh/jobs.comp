@@ -41,7 +41,7 @@ void main() {
     if (job >= min(counts[N_JOBS], cap_jobs)) return;
     uint r = gl_LocalInvocationIndex, y = r >> 4, z = r & 15u;
     uint key = JOB(job, J_KEY);
-    uint section = key >> 16;
+    uint section = key >> 16 & 255u;
     int column = int((key >> 8 & 255u) * uint(GRID) + (key & 255u));
     uint at = uint(column) * 24u + section;
     if (r == 0u) {
@@ -64,7 +64,6 @@ void main() {
     uvec2 within = mine_ & down & up & north & south & west & east;
     uint shown = own.x >> 16 & ~(within.x | within.y);
     // Rows are counted in the subgroups' order, so every one must be full (checked in `cells`).
-    uint mine = gl_SubgroupID * gl_SubgroupSize + gl_SubgroupInvocationID;
     shown_row[r] = shown;
     // `uniform_biome`: the nine sections a blend square may reach.
     if (r < 9u) {
@@ -80,6 +79,7 @@ void main() {
     for (uint p = 0u; p < 3u; p++) flood[0][p][r] = fill(edge[2u * p] | edge[2u * p + 1u] << 16, both);
     if (r < 32u) layers[job * 32u + r] = 0u;
     barrier();
+    uint mine = gl_SubgroupID * gl_SubgroupSize + gl_SubgroupInvocationID;
     uint row_ = shown_row[mine], before = subgroupExclusiveAdd(bitCount(row_)), sum = subgroupAdd(bitCount(row_));
     if (subgroupElect()) totals[gl_SubgroupID] = sum;
     barrier();
