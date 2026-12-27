@@ -1797,13 +1797,20 @@ impl PalettedContainer {
         let per = 64 / usize::from(self.bits);
         let slot_mask = (1u64 << self.bits) - 1;
         let len = list.len() as u64;
-        // Every other slot of a word, and what carries a slot of `len` or more into the gap above.
-        let (mut even, mut carry) = (0u64, 0u64);
-        for slot in (0..per).step_by(2) {
-            even |= slot_mask << (slot * usize::from(self.bits));
-            carry |= (slot_mask + 1).saturating_sub(len) << (slot * usize::from(self.bits));
-        }
+        // Every other slot of a word, and what carries a slot of `limit` or more into the gap above.
+        let slots = || {
+            (0..per)
+                .step_by(2)
+                .map(|slot| slot * usize::from(self.bits))
+        };
+        let even = slots().fold(0u64, |even, at| even | slot_mask << at);
+        let carry_for = |limit: u64| {
+            slots().fold(0u64, |c, at| {
+                c | (slot_mask + 1).saturating_sub(limit) << at
+            })
+        };
         let mut next = 0u64;
+        let mut carry = carry_for(next);
         for (n, &word) in self.words.iter().enumerate() {
             let count = per.min(entries - n * per);
             if count < 64
@@ -1812,13 +1819,14 @@ impl PalettedContainer {
             {
                 return false;
             }
-            // Once every entry was used, the order holds: the IDs only have to be in the palette.
-            if next == len {
-                let over = |slots: u64| ((slots & even) + carry) & !even != 0;
-                if over(word) || over(word >> self.bits) {
-                    return false;
-                }
+            // A word of IDs already seen changes nothing: only one with a later ID is read slot
+            // by slot, and once every entry was used, there is none.
+            let over = |slots: u64| ((slots & even) + carry) & !even != 0;
+            if !over(word) && !over(word >> self.bits) {
                 continue;
+            }
+            if next == len {
+                return false;
             }
             let mut rest = word;
             for _ in 0..count {
@@ -1829,6 +1837,7 @@ impl PalettedContainer {
                 }
                 next += u64::from(id == next);
             }
+            carry = carry_for(next);
         }
         next == list.len() as u64
     }
