@@ -129,8 +129,8 @@ use horizon_client::{
     audio::Audio,
     biome::Biomes,
     block_entity_render::{
-        self, BlockEntityRenderer, CacheOptions, Scene as BlockEntityScene, StaticCacheFrameStats,
-        StaticSectionSnapshot,
+        self, BlockEntityRenderer, CacheOptions, Scene as BlockEntityScene, SkullWorld,
+        StaticCacheFrameStats, StaticSectionSnapshot, StillSkullFrame,
     },
     blocks::{BlockFacts, Fluid},
     clock::FixedStep,
@@ -1557,6 +1557,13 @@ struct Game<'a> {
     /// The last frame `render_with` presented was the startup loading overlay shown while a
     /// shader pack compiles, not the world: it doesn't count as a world frame.
     shader_overlay_frame: bool,
+    /// Shared reload overlay used for standalone shader-pack compiles (`K` toggle or
+    /// world entry finishing before shader pipelines build).
+    shader_reload_overlay: Option<horizon_client::level_loading::ReloadOverlay>,
+    /// `K` toggled `settings.horizon.shader_pack`; defer `tick_shader_pack_loading()`
+    /// until `shader_reload_overlay` hides the world so shaders/meshes don't blip out
+    /// during `Enter`.
+    shader_toggle_pending: bool,
     fps: f32,
     fps_frames: u64,
     fps_at: Instant,
@@ -2303,6 +2310,9 @@ struct Game<'a> {
     level_shapes: horizon_client::chunk::LevelShapes,
     /// This game is that server thread's (game/world/integrated.rs).
     serving: Option<integrated::Serving>,
+    /// The integrated window's flags, shared into region games so a region can publish the
+    /// F3 server values it holds.
+    serving_flags: Option<Arc<integrated::Flags>>,
     /// The dedicated server's run in flight, for a worker's panic to stop and
     /// save it (game/interface/dedicated/mod.rs, `EmergencyStop`).
     emergency_save: Option<std::sync::Arc<dedicated::EmergencyStop>>,
@@ -2910,7 +2920,6 @@ impl Game<'_> {
         dir: [f64; 3],
         reach: f64,
     ) -> Option<Hit> {
-        use horizon_core::geometry::{Aabb, Vec3};
         use std::borrow::Cow;
         let facts = self.res.facts().get(state);
         let cached = self.collision.cached_shapes();
@@ -3874,8 +3883,13 @@ impl Game<'_> {
     /// `HORIZON_TERRAIN_TIERS=0` keeps every column as it is.
     fn tier_terrain(&mut self) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let integrated = self.serving.is_some();
-        if !(integrated || self.is_dedicated_server())
+        let flags = self
+            .serving
+            .as_ref()
+            .map(integrated::Serving::debug_flags)
+            .or_else(|| self.serving_flags.clone());
+        let integrated = flags.is_some();
+        if !(integrated || self.is_dedicated_server() || self.regions.worker)
             || !*ON.get_or_init(|| std::env::var("HORIZON_TERRAIN_TIERS").as_deref() != Ok("0"))
         {
             return;
@@ -3898,7 +3912,11 @@ impl Game<'_> {
                 .filter(|g| g.address == horizon_client::lan::conn::MEMORY_ADDRESS && !g.is_fake())
                 .count()
         });
-        let swaps = (integrated && windows <= 1).then(|| &*horizon_client::lan::handoff::SWAPS);
+        let split_players = flags
+            .as_ref()
+            .is_some_and(|flags| flags.has_split_players());
+        let swaps = (integrated && windows <= 1 && !split_players)
+            .then(|| &*horizon_client::lan::handoff::SWAPS);
         self.terrain_tiers
             .tick(self.ticks, &mut self.world.chunks, reach, swaps);
     }
@@ -4025,7 +4043,7 @@ impl Game<'_> {
     /// so it stays linear in the pistons moving: a clock of a thousand pistons
     /// ends two thousand moves at once.
     fn sync_moving_pistons(&mut self) {
-        use horizon_client::fast_hash::{FxHashMap, FxHashSet};
+        use horizon_client::fast_hash::FxHashSet;
         let previous = std::mem::take(&mut self.world.moving_pistons);
         let current: Vec<_> = self
             .block_ticks
@@ -4476,6 +4494,15 @@ impl Game<'_> {
                         1502 => self.torch_burnout_smoke(pos),
                         1503 => self.end_portal_frame_smoke(pos),
                         _ => {}
+                    }
+                }
+                LevelEvent::OperatorSignText { pos } => {
+                    let key = (pos.x, pos.y, pos.z);
+                    // The sign stays in the world meanwhile: its own lines may read it.
+                    if let Some(mut entity) = self.world.block_entities.get(&key).cloned() {
+                        self.resolve_loaded_sign([pos.x, pos.y, pos.z], &mut entity);
+                        self.world.block_entities.insert(key, entity);
+                        self.world.mark_dirty((pos.x >> 4, pos.z >> 4));
                     }
                 }
                 LevelEvent::ContainerLootTable { pos, tag } => {
@@ -5614,6 +5641,8 @@ impl Game<'_> {
         // ChunkMap still ticks while /tick freeze holds block/entity ticks.
         if !running {
             self.land_frozen_level();
+            // Retry any landed region save obligation or crossed-entity resave that failed earlier.
+            self.retry_pending_landed_saves();
             span("save_chunks_eagerly", || self.save_chunks_eagerly());
         }
         self.begin_ordered_ticks();
@@ -5633,6 +5662,7 @@ impl Game<'_> {
             // `entityTickList.forEach`); the rest tick here, ahead of a
             // later shulker's push.
             late_stands = self.late_armor_stand_joins();
+            self.ordered.hold_after_late_stands(&late_stands);
             horizon_client::spans::time("tick_armor_stands", || {
                 self.tick_armor_stands_if(|a| !late_stands.contains(&a.join))
             })?;
@@ -5681,23 +5711,51 @@ impl Game<'_> {
         if running {
             self.ordered_before(ordered_tick::Batch::Mobs)?;
             horizon_client::spans::time("tick_mobs", || self.tick_mobs())?;
+            let late_cut = self.ordered.late_stand_cut();
             // The stands an earlier shulker can reach travel now, behind its
             // lid push (delivered with the mobs' events above); stands that
             // joined during the tick wait for the next one, as in vanilla.
-            if !late_stands.is_empty() {
-                let born = self.ordered.born;
+            // Each stand ticks at its own join, with the ordered entities that
+            // joined before it drained first.
+            let mut late_joins: Vec<_> = late_stands.iter().copied().collect();
+            late_joins.sort_unstable();
+            let born = self.ordered.born;
+            let mut moved_stands = Vec::new();
+            for join in late_joins {
+                let cut = join.min(self.ordered.general_min());
+                self.ordered_before_cut(cut)?;
                 let moved = horizon_client::spans::time("tick_armor_stands_late", || {
-                    self.tick_armor_stands_if(|a| late_stands.contains(&a.join) && a.join < born)
+                    self.tick_armor_stands_if(|a| a.join == join && a.join < born)
                 })?;
-                if !moved.is_empty() {
-                    // `positionRider` for the late stands' passengers: the
-                    // mobs' seating ran before these stands travelled, so a
-                    // rider would sit where its stand stood last tick. Only
-                    // the moved stands' passengers are re-seated (their
-                    // chains included) — a second full seating pass would
-                    // re-run the boat seats, which are not idempotent.
-                    self.position_stand_riders(&moved);
-                }
+                moved_stands.extend(moved);
+            }
+            if !moved_stands.is_empty() {
+                // `positionRider` for the late stands' passengers: the
+                // mobs' seating ran before these stands travelled, so a
+                // rider would sit where its stand stood last tick. Only
+                // the moved stands' passengers are re-seated (their
+                // chains included) — a second full seating pass would
+                // re-run the boat seats, which are not idempotent.
+                self.position_stand_riders(&moved_stands);
+            }
+            if late_cut < horizon_client::join_seq::JoinSeq::MAX {
+                let late_projectile_min = self
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .filter(|p| p.join >= late_cut)
+                    .map(|p| p.join)
+                    .min()
+                    .unwrap_or(horizon_client::join_seq::JoinSeq::MAX);
+                let cut = late_projectile_min.min(self.ordered.general_min());
+                self.ordered_before_cut(cut)?;
+                horizon_client::spans::time("tick_projectiles_late", || {
+                    self.tick_projectiles_until(
+                        late_cut,
+                        horizon_client::join_seq::JoinSeq::MAX,
+                        false,
+                    )
+                })?;
             }
             // Dead, despawned or gone into a hive.
             span("mods_leaves_flush", || self.native_leaves_flush());
@@ -5942,12 +6000,14 @@ impl Game<'_> {
         Arc<[StaticSectionSnapshot]>,
         Vec<[i32; 3]>,
         StaticCacheFrameStats,
+        StillSkullFrame,
     ) {
         // Its steps as spans (HORIZON_SPIKES): each lap names the step that just ended.
         let mut laps = horizon_client::spans::laps();
         let mut static_block_entities = std::sync::Arc::from([]);
         let mut visible_static_block_entity_sections = Vec::new();
         let mut static_block_entity_stats = StaticCacheFrameStats::default();
+        let mut still_skulls = StillSkullFrame::default();
         self.clear_entity_marks();
         self.maps.slots.next_frame();
         // LevelExtractor.extract: the transient blocks queued since the last frame.
@@ -6236,8 +6296,61 @@ impl Game<'_> {
                             |_, _, _, _| {},
                         )
                 };
+            } else if self.instances_blocks() {
+                // Still skulls and heads are kept and drawn as instances; the rest goes on.
+                let renderer = self.res.block_entity_render();
+                let section_revision = |pos| r.block_entity_section_revision(pos);
+                let occludes = !self.occlusion.bypasses(self.entity_culling_mode());
+                let profile = |p: [i32; 3]| self.skull_profile_at(p);
+                let skull_world = SkullWorld {
+                    data_revision: self.world.block_entities.sign_revision(),
+                    live: &|pos, state| self.live_block_entity_render(pos, state),
+                    profile: &profile,
+                    profiles_every_frame: self.settings.improved_transparency,
+                };
+                let (visible, candidates, frame) = r.block_entities_around_still_skulls(
+                    self.settings.chunk_fade,
+                    camera,
+                    view,
+                    &reach,
+                    |pos, state| self.live_block_entity_render(pos, state),
+                    |[x, y, z]: [i32; 3]| {
+                        let [x, y, z] = [x, y, z].map(f64::from);
+                        let low = Vec3::new(x, y, z);
+                        let high = Vec3::new(x + 16.0, y + 16.0, z + 16.0);
+                        occludes && self.terrain_sections_occlude(Aabb::new(low, high))
+                    },
+                    |sections| renderer.still_skulls(&scene, &skull_world, sections.into_iter()),
+                );
+                still_skulls = frame;
+                let candidates = if block_entity_cache.any_model_cache() {
+                    candidates
+                } else {
+                    Vec::new()
+                };
+                (
+                    static_block_entities,
+                    visible_static_block_entity_sections,
+                    static_block_entity_stats,
+                ) = renderer.render_with_gpu_cache_options(
+                    &scene,
+                    visible
+                        .iter()
+                        .filter(|block| self.block_entity_section_reached(&reach, block)),
+                    candidates.iter(),
+                    block_entity_cache,
+                    r.block_entity_revision(),
+                    section_revision,
+                    &mut out,
+                );
+                static_block_entity_stats.static_entities_drawn += still_skulls
+                    .sections
+                    .iter()
+                    .map(|section| section.instances.len() as u64)
+                    .sum::<u64>();
             } else {
                 let renderer = self.res.block_entity_render();
+                renderer.forget_still_skulls();
                 let section_revision = |pos| r.block_entity_section_revision(pos);
                 (
                     static_block_entities,
@@ -6350,6 +6463,7 @@ impl Game<'_> {
             static_block_entities,
             visible_static_block_entity_sections,
             static_block_entity_stats,
+            still_skulls,
         )
     }
 
@@ -6652,7 +6766,6 @@ impl Game<'_> {
         prepared: world_loading::PreparedWorld,
         sync: Option<lan::sync::SyncPreload>,
     ) -> Result<()> {
-        use horizon_client::spans::startup;
         self.reset_tutorial();
         // Another world: its generator, not the last one's Density line.
         self.debug_density.borrow_mut().clear();
@@ -8874,7 +8987,7 @@ impl Game<'_> {
         // Begin compiling the selected shader pack while the world-opening screen is still
         // covering the frame. Otherwise the first gameplay frame can be shown without the pack
         // while its pipelines compile in the background.
-        if self.title.is_none() && self.player.is_some() {
+        if self.title.is_none() && self.player.is_some() && !self.shader_toggle_pending {
             self.tick_shader_pack_loading();
         }
         self.observe_screen();
@@ -8998,6 +9111,8 @@ impl Game<'_> {
         // during both transitions. Skip preparing the world only when fully covered.
         let reload_checkpoint = self.pack_reload.as_ref().map(packs::PackReload::checkpoint);
         let reload_frame = if let Some((line, progress, stage)) = reload_checkpoint {
+            self.shader_reload_overlay = None;
+            self.shader_toggle_pending = false;
             let mut canceled = false;
             let mut draw = None;
             if mod_api::__private::listened(mod_api::HookId::ReloadOverlay) {
@@ -9032,12 +9147,71 @@ impl Game<'_> {
                 );
                 (frame, style, logo)
             })
-        } else {
+        } else if self.title.is_some() || self.screen != Screen::Playing || self.player.is_none() {
+            // The title and disconnect screens never run the shader build, so drop any
+            // shader overlay rather than letting it stick.
+            self.shader_reload_overlay = None;
+            self.shader_toggle_pending = false;
             None
+        } else {
+            let shaders_loading = self.shader_toggle_pending
+                || self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.shader_pack_loading());
+            if shaders_loading
+                && self
+                    .shader_reload_overlay
+                    .as_ref()
+                    .is_none_or(|o| o.is_finished())
+            {
+                let spec = self.reload_transition_spec().for_shader_compile();
+                self.shader_reload_overlay = Some(
+                    horizon_client::level_loading::ReloadOverlay::with_spec(spec),
+                );
+            }
+            let now = Instant::now();
+            let mut active = None;
+            if let Some(overlay) = &mut self.shader_reload_overlay {
+                if !shaders_loading && !overlay.is_finished() && overlay.ready_to_finish(now) {
+                    overlay.finish(now);
+                }
+                if overlay.complete(now) {
+                    self.shader_reload_overlay = None;
+                } else {
+                    let actual = if shaders_loading { 0.75 } else { 1.0 };
+                    let frame = overlay.frame(now, actual, self.frame_ticks);
+                    self.shader_overlay_frame = shaders_loading;
+                    active = Some(frame);
+                }
+            }
+            active.map(|frame| {
+                let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+                let (style, logo) = Self::native_loading_overlay_brand(
+                    self.settings.file.bool("darkMojangStudiosBackground"),
+                    gui.width,
+                    gui.height,
+                    mod_api::LoadingOverlayPhase::Startup,
+                    frame.progress,
+                );
+                (frame, style, logo)
+            })
         };
+        if self.shader_toggle_pending
+            && let Some((frame, style, _)) = &reload_frame
+            && (frame.is_opaque(style)
+                || !matches!(
+                    frame.phase,
+                    horizon_client::level_loading::OverlayPhase::Enter { .. }
+                ))
+        {
+            self.shader_toggle_pending = false;
+            if self.title.is_none() && self.player.is_some() {
+                self.tick_shader_pack_loading();
+            }
+        }
         if let Some((frame, style, logo)) = &reload_frame
-            && frame.background_alpha == 255
-            && style.background >> 24 == 255
+            && frame.is_opaque(style)
         {
             let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
             frame.draw(&mut hud, &self.gui.atlas, style, logo);
@@ -9615,6 +9789,7 @@ impl Game<'_> {
         let mut static_block_entities = std::sync::Arc::from([]);
         let mut visible_static_block_entity_sections = Vec::new();
         let mut static_block_entity_stats = StaticCacheFrameStats::default();
+        let mut still_skulls = StillSkullFrame::default();
         self.see_through_vertices.clear();
         self.glowing_vertices.get_mut().clear();
         self.shadow_only_vertices.get_mut().clear();
@@ -9629,14 +9804,21 @@ impl Game<'_> {
         if !title
             && self.screen == Screen::Playing
             && self.player.is_some()
-            && let Some(renderer) = &mut self.renderer
-            && renderer.shader_pack_loading()
+            && self.pack_reload.is_none()
+            && self.shader_reload_overlay.is_none()
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.shader_pack_loading())
         {
-            // The pack was started from the level-loading screen but the server may finish
-            // first. Keep showing a loading frame instead of presenting the world without its
-            // shader for one or more redraws. The title and disconnect screens never show it:
-            // their own frames leave the pack's build alone, so the overlay would never lift.
+            // Building `pack_inputs` above can kick off a shader-pack compile mid-frame.
+            // Show the covered opaque fallback immediately so no unshaded frame flashes,
+            // and arm the shared overlay for subsequent frames.
             self.shader_overlay_frame = true;
+            let spec = self.reload_transition_spec().for_shader_compile();
+            self.shader_reload_overlay = Some(
+                horizon_client::level_loading::ReloadOverlay::with_spec(spec),
+            );
             Self::draw_native_loading_overlay(
                 &mut hud,
                 &self.gui.atlas,
@@ -9647,7 +9829,7 @@ impl Game<'_> {
             );
             pr.lap("pr_loading");
             drop(prepare);
-            return renderer.render(&loading_frame(&hud));
+            return self.renderer.as_mut().unwrap().render(&loading_frame(&hud));
         }
         // Building the frame inputs can install a native pack on this frame.
         if !entity_targeted
@@ -9670,7 +9852,7 @@ impl Game<'_> {
         }
         let mut additive = self.particles.take_additive();
         if !title {
-            let (built, static_sections, visible_static_sections, static_stats) =
+            let (built, static_sections, visible_static_sections, static_stats, skulls) =
                 spans::time("entity_geometry", || {
                     self.entity_geometry(camera, alpha, billboard_frustum, entities, &mut additive)
                 });
@@ -9678,6 +9860,7 @@ impl Game<'_> {
             static_block_entities = static_sections;
             visible_static_block_entity_sections = visible_static_sections;
             static_block_entity_stats = static_stats;
+            still_skulls = skulls;
         } else {
             // No level behind the panorama, so no entity either: the GPU path's
             // draws are started by `begin_skinning`, which only `entity_geometry`
@@ -9916,6 +10099,7 @@ impl Game<'_> {
             static_block_entities: &static_block_entities,
             visible_static_block_entity_sections: &visible_static_block_entity_sections,
             static_block_entity_stats,
+            still_skulls: Some(&still_skulls),
             entity_motion: &entity_motion,
             entity_motion_posed: &entity_motion_posed,
             entity_spans: &entity_spans,
@@ -12264,6 +12448,8 @@ impl<'a> Game<'a> {
             item_level_cache: Default::default(),
             world_frames: 0,
             shader_overlay_frame: false,
+            shader_reload_overlay: None,
+            shader_toggle_pending: false,
             fps: 0.0,
             fps_frames: 0,
             fps_at: now,
@@ -12645,6 +12831,7 @@ impl<'a> Game<'a> {
             integrated: None,
             level_shapes: Default::default(),
             serving: None,
+            serving_flags: None,
             emergency_save: None,
             world_options: None,
             options_to_world_options: false,

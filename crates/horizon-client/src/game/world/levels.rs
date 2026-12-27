@@ -2104,6 +2104,9 @@ impl Game<'_> {
         next: &mut Instant,
         paused: bool,
     ) -> Option<Duration> {
+        if self.is_dedicated_server() {
+            horizon_threads::jobs::pool().lend_core(self.pregenerates_unwatched());
+        }
         let now = Instant::now();
         if !paused && self.clock.sprinting() {
             *next = now;
@@ -2406,8 +2409,11 @@ impl Game<'_> {
         let saved = self.save_level_queued();
         // Whatever the save did, the level in place is the one before.
         self.enter_level(back)?;
-        let tickets_failed = match saved {
-            Err(error) if error.is::<super::persist::TicketSaveError>() => {
+        let save_incomplete = match saved {
+            Err(error)
+                if error.is::<super::persist::TicketSaveError>()
+                    || error.is::<super::persist::AttachmentSaveError>() =>
+            {
                 log::error!("{error}; the level stays open and its next close tries again");
                 true
             }
@@ -2417,7 +2423,7 @@ impl Game<'_> {
             }
         };
         if let Some(p) = self.levels.parked.get_mut(&dim) {
-            if tickets_failed {
+            if save_incomplete {
                 p.not_closing();
             } else {
                 p.closing = true;
@@ -2724,6 +2730,10 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_client::{
+        chunk::Chunk,
+        save::{LevelShape, dimension_dir},
+    };
 
     #[test]
     fn levels_clear_empties_parked_and_heard_open() {
@@ -2798,7 +2808,7 @@ mod tests {
             return;
         }
         use crate::game::native_guest_turn_tests::with_guests;
-        use horizon_client::{chunk::Chunk, containers::BlockEntity, items::ItemStack};
+        use horizon_client::{containers::BlockEntity, items::ItemStack};
         use horizon_core::provenance::{
             AlertKind, Census, Held, Loaded, Location, Origin, Pass, Place, StackId,
         };
@@ -3476,8 +3486,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_player_spawn_ticket_ends_when_its_chunks_fail_to_generate() {
-        use horizon_client::chunk::Chunk;
-        use horizon_client::streaming::{ChunkGenerator, Proto, Streaming};
+        use horizon_client::streaming::{ChunkGenerator, Proto};
 
         struct Fails;
         impl ChunkGenerator for Fails {
@@ -3598,10 +3607,6 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        use horizon_client::{
-            chunk::Chunk,
-            save::{LevelShape, dimension_dir},
-        };
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
         let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
             .join("idle-level-close");
@@ -3704,10 +3709,6 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        use horizon_client::{
-            chunk::Chunk,
-            save::{LevelShape, dimension_dir},
-        };
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
         let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
             .join("idle-close-write");
@@ -3782,7 +3783,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn rejected_terrain_keeps_the_level_parked_until_repaired() {
-        use horizon_client::chunk::Chunk;
         use horizon_core::nbt::Tag;
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
         let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
@@ -3840,10 +3840,6 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        use horizon_client::{
-            chunk::Chunk,
-            save::{LevelShape, dimension_dir},
-        };
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
         let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
             .join("idle-close-listed");

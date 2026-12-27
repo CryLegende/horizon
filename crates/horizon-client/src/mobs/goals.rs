@@ -1122,7 +1122,7 @@ impl Mob {
         }
         // LivingEntity.getVisibilityPercent
         let visibility = if scale {
-            w.player_visibility(p, self.id, p.visibility_percent(self.species()))
+            w.player_visibility(p, self.id, p.visibility_percent(&self.kind.id))
         } else {
             1.0
         };
@@ -1176,11 +1176,8 @@ impl Goal for ClimbOnTopOfPowderSnow {
             return false;
         }
         // Mob.blockPosition().above()
-        let above = [
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32 + 1,
-            m.position.z.floor() as i32,
-        ];
+        let [x, y, z] = block_of(m);
+        let above = [x, y + 1, z];
         cx.w.block_name(above[0], above[1], above[2]) == "minecraft:powder_snow"
             || cx.w.collision_bounds(above).is_none()
     }
@@ -1247,7 +1244,7 @@ impl Goal for Panic {
         if let Some(range) = self.water_range.or((m.fire_ticks > 0).then_some(5))
             && let Some(p) = water_pos(m, cx.w, range)
         {
-            self.pos = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+            self.pos = p.map(f64::from);
             return true;
         }
         match m.default_random_pos(cx.w, 5, 4) {
@@ -1617,13 +1614,7 @@ impl Goal for MeleeAttack {
         // `MeleeAttackGoal.canContinueToUse`'s follow branch re-checks
         // `isWithinHome(target.blockPosition())` and refuses a spectator or
         // creative player.
-        let target_block = [
-            t.position.x.floor() as i32,
-            t.position.y.floor() as i32,
-            t.position.z.floor() as i32,
-        ];
-        m.ai.home
-            .is_none_or(|(center, radius)| within_home(center, radius, target_block))
+        m.within_home_at(t.position)
             && !(t.is_player
                 && (t.creative
                     || !t.can_be_seen_as_enemy
@@ -1941,7 +1932,7 @@ pub fn target_continue(st: &mut TargetState, must_see: bool, m: &mut Mob, cx: &m
     }
     // `TargetGoal.canContinueToUse` drops targets on the mob's own team.
     let own = cx.w.teams.of(Who::Mob(m.id));
-    if own.is_some() && crate::scoreboard::teams_allied(own, cx.w.teams.of(who)) {
+    if own.is_some() && crate::scoreboard::teams_allied(own, cx.w.team_of(who)) {
         return false;
     }
     let Some(t) = cx.w.target_info(who) else {
@@ -2030,6 +2021,8 @@ impl Goal for NearestTarget {
                 let accepts = move |s: &Seen| {
                     s.id != id
                         && s.targetable
+                        // `LivingEntity.canBeSeenAsEnemy`.
+                        && !s.invulnerable
                         && !s.playing_dead
                         && !illager_spares(attacker, s)
                         && !refuses_attack_type(attacker, s.species)
@@ -2169,6 +2162,45 @@ impl Default for HurtByTarget {
         Self::new()
     }
 }
+impl HurtByTarget {
+    /// The rest of `HurtByTargetGoal.canUse` for the attacker `by`.
+    fn answers(&self, m: &mut Mob, w: &MobWorld, by: Who) -> bool {
+        if let Who::Mob(id) = by
+            && w.seen(id).is_some_and(|s| self.ignore.contains(&s.species))
+        {
+            return false;
+        }
+        let target_seen = match by {
+            Who::Mob(id) => w.seen(id),
+            Who::Player => None,
+        };
+        let attacker_is_illager = matches!(
+            m.species(),
+            Species::Pillager | Species::Vindicator | Species::Evoker | Species::Illusioner
+        );
+        let attacker_is_illager_friend = w.entity_type_is("minecraft:illager_friends", &m.kind.id);
+        if target_is_ally(
+            w,
+            w.teams.of(Who::Mob(m.id)),
+            attacker_is_illager,
+            attacker_is_illager_friend,
+            w.team_of(by),
+            target_seen,
+        ) {
+            return false;
+        }
+        let Some(t) = w.target_info(by) else {
+            return false;
+        };
+        t.alive
+            && t.can_be_seen_as_enemy
+            && !(t.is_player && t.creative)
+            // HurtByTargetGoal.canUse ends with canAttack(lastHurtByMob).
+            && !m.spares_target(w, by)
+            // TargetGoal.canAttack: Mob.isWithinHome(target.blockPosition()).
+            && m.within_home_at(t.position)
+    }
+}
 impl Goal for HurtByTarget {
     goal_clone!();
     fn name(&self) -> &'static str {
@@ -2195,44 +2227,13 @@ impl Goal for HurtByTarget {
         if by == Who::Player && cx.w.universal_anger {
             return false;
         }
-        if let Who::Mob(id) = by
-            && cx
-                .w
-                .seen(id)
-                .is_some_and(|s| self.ignore.contains(&s.species))
-        {
-            return false;
+        match by {
+            Who::Mob(_) => self.answers(m, cx.w, by),
+            Who::Player => {
+                cx.w.attacking_player(m)
+                    .is_some_and(|key| cx.w.as_player(m, key, |m, w| self.answers(m, w, by)))
+            }
         }
-        let target_seen = match by {
-            Who::Mob(id) => cx.w.seen(id),
-            Who::Player => None,
-        };
-        let attacker_is_illager = matches!(
-            m.species(),
-            Species::Pillager | Species::Vindicator | Species::Evoker | Species::Illusioner
-        );
-        let attacker_is_illager_friend =
-            cx.w.entity_type_is("minecraft:illager_friends", &m.kind.id);
-        if target_is_ally(
-            cx.w,
-            cx.w.teams.of(Who::Mob(m.id)),
-            attacker_is_illager,
-            attacker_is_illager_friend,
-            cx.w.teams.of(by),
-            target_seen,
-        ) {
-            return false;
-        }
-        let Some(t) = cx.w.target_info(by) else {
-            return false;
-        };
-        t.alive
-            && t.can_be_seen_as_enemy
-            && !(t.is_player && t.creative)
-            // HurtByTargetGoal.canUse ends with canAttack(lastHurtByMob).
-            && !m.spares_target(cx.w, by)
-            // TargetGoal.canAttack: Mob.isWithinHome(target.blockPosition()).
-            && m.within_home_at(t.position)
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.bee && !super::bee::angry(m, cx.w) {
@@ -2241,6 +2242,11 @@ impl Goal for HurtByTarget {
         target_continue(&mut self.st, true, m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if m.ai.last_hurt_by == Some(Who::Player)
+            && let Some(key) = cx.w.attacking_player(m)
+        {
+            cx.w.turn_on_player(m, key, cx.events);
+        }
         m.set_ai_target(cx.w, m.ai.last_hurt_by);
         self.timestamp = m.ai.last_hurt_by_time;
         self.st.unseen_memory = 300;
@@ -2262,7 +2268,7 @@ impl Goal for HurtByTarget {
             // `HurtByTargetGoal.alertOthers` treats each recipient as the
             // attacker and the original attacker as its target. Resolve the
             // target snapshot once before filtering recipients.
-            let attacker_team = cx.w.teams.of(by);
+            let attacker_team = cx.w.team_of(by);
             let attacker_seen = match by {
                 Who::Mob(id) => cx.w.seen(id),
                 Who::Player => None,
@@ -2416,6 +2422,7 @@ impl AvoidEntity {
         let seen_when = self.seen_when;
         let hit = cx.w.nearest_species(m.position, max, list, move |s| {
             s.id != id
+                && !s.invulnerable
                 && list.contains(&s.species)
                 && seen_when.is_none_or(|f| f(s))
                 && (s.position.y - y).abs() <= 3.0 + max
@@ -2455,15 +2462,7 @@ impl Goal for AvoidEntity {
             return false;
         }
         self.from = from;
-        let path = m.create_path_to(
-            cx.w,
-            [
-                pos[0].floor() as i32,
-                pos[1].floor() as i32,
-                pos[2].floor() as i32,
-            ],
-            0,
-        );
+        let path = m.create_path_to(cx.w, pos.map(jmath::floor_i32), 0);
         m.ai.pending_path = path;
         m.ai.pending_path.is_some()
     }
@@ -2546,7 +2545,7 @@ impl Tempt {
         if w.mob_hooks.is_none() && dist > 10_000.0 {
             return false;
         }
-        let range = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+        let range = w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id));
         wants && dist <= (10.0 * range).max(2.0).powi(2)
     }
 }
@@ -3003,11 +3002,7 @@ impl Goal for RestrictSun {
 /// `FleeSunGoal.getHidePos`: a spot within 10 blocks that the sky does not
 /// see and the mob likes.
 pub fn hide_pos(m: &mut Mob, w: &MobWorld) -> Option<[f64; 3]> {
-    let (bx, by, bz) = (
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
-    );
+    let [bx, by, bz] = block_of(m);
     for _ in 0..10 {
         let p = [
             bx + m.random.next_int_bound(20).unwrap_or(0) - 10,
@@ -3051,11 +3046,7 @@ impl Goal for FleeSun {
         {
             return false;
         }
-        let (bx, by, bz) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [bx, by, bz] = block_of(m);
         if !cx.w.can_see_sky(bx, by, bz) {
             return false;
         }
@@ -3090,11 +3081,7 @@ impl Goal for EatBlock {
         if m.random.next_int_bound(chance).unwrap_or(chance) >= delta {
             return false;
         }
-        let (x, y, z) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [x, y, z] = block_of(m);
         let here = cx.w.block_name(x, y, z);
         cx.w.has_tag("minecraft:edible_for_sheep", here)
             || cx.w.block_name(x, y - 1, z) == "minecraft:grass_block"
@@ -3121,11 +3108,7 @@ impl Goal for EatBlock {
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.tick = (self.tick - 1).max(0);
         if self.tick == reduced(4) {
-            let (x, y, z) = (
-                m.position.x.floor() as i32,
-                m.position.y.floor() as i32,
-                m.position.z.floor() as i32,
-            );
+            let [x, y, z] = block_of(m);
             let here = cx.w.block_name(x, y, z);
             // EatBlockGoal.tick: both halves of the world change sit behind
             // MOB_GRIEFING (`ifeq 89`, `ifeq 182` in the bytecode); `Mob.ate`
@@ -3178,11 +3161,7 @@ impl BreathAir {
         None
     }
     fn find_air(m: &mut Mob, cx: &mut Cx) {
-        let (x, y, z) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [x, y, z] = block_of(m);
         let d = Self::air_position([x, y, z], |[x, y, z]| {
             let s = cx.w.world.block(x, y, z);
             let f = cx.w.facts.get(s);
@@ -3242,11 +3221,7 @@ impl Goal for TryFindWater {
         if !m.on_ground || m.fluids.in_water {
             return false;
         }
-        let (bx, by, bz) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [bx, by, bz] = block_of(m);
         for _ in 0..10 {
             let p = [
                 bx + m.random.next_int_bound(20).unwrap_or(0) - 10,
@@ -3254,7 +3229,7 @@ impl Goal for TryFindWater {
                 bz + m.random.next_int_bound(20).unwrap_or(0) - 10,
             ];
             if cx.w.fluid(p[0], p[1], p[2]) == crate::blocks::Fluid::Water {
-                self.wanted = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+                self.wanted = p.map(f64::from);
                 return true;
             }
         }
@@ -3269,11 +3244,7 @@ impl Goal for TryFindWater {
 }
 /// The block a mob stands in (`blockPosition`).
 fn block_of(m: &Mob) -> [i32; 3] {
-    [
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
-    ]
+    m.position.components().map(jmath::floor_i32)
 }
 /// `MoveToBlockGoal`'s shared state: search, walk to and stay at a block.
 #[derive(Clone, Debug, Default)]
@@ -3456,8 +3427,6 @@ impl MoveToBlock {
 mod breeding_variant_tests {
     use super::*;
     use crate::mobs::{BreedExperience, world::with_test_world};
-    use horizon_core::{geometry::Vec3, random::RandomSource};
-    use std::sync::Arc;
 
     #[test]
     #[ignore = "daily"]
@@ -3836,8 +3805,6 @@ mod built_by_player_tests {
 mod remove_all_tests {
     use super::*;
     use crate::mobs::world::with_built_test_world_rules;
-    use horizon_core::geometry::Vec3;
-    use std::sync::Arc;
 
     /// A goal that always wants to walk and leaves a mark while it runs, so
     /// `removeAllGoals` has one running to stop.
@@ -3923,7 +3890,6 @@ mod avoid_entity_targeting_tests {
     use super::*;
     use crate::mobs::world::test_player;
     use crate::mobs::world::{with_built_test_world, with_test_world};
-    use std::sync::Arc;
 
     /// `(the player is inside the plain distance range, the goal picks them)`.
     /// The wall stands at z 5..6, between the rabbit at z 0.5 and the player at
@@ -4308,6 +4274,77 @@ mod peaceful_targets_tests {
         );
     }
 
+    /// `TargetingConditions.forCombat().test` asks `LivingEntity.canAttack`, which refuses a mob
+    /// that is `Entity.isInvulnerable`: `NearestAttackableTargetGoal` and `HurtByTargetGoal`
+    /// never take one, `TargetGoal.canContinueToUse` drops a target that becomes one, and
+    /// `AvoidEntityGoal` does not flee one.
+    #[test]
+    #[ignore = "daily"]
+    fn goals_leave_an_invulnerable_mob_alone() {
+        let mut targets = Vec::new();
+        let mut flees = Vec::new();
+        let ran = with_test_world(&[], |w, types| {
+            let mob = |id: u32, name: &str, x: f64| {
+                let kind = Arc::new(types.types[name].clone());
+                Mob::new(id, kind, Vec3::new(x, 64.0, 0.5), 0.0)
+            };
+            let mut level = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            for hurt_by in [false, true] {
+                // Whether the cow is invulnerable at each of the zombie's two goal ticks.
+                for flags in [[false, false], [false, true], [true, true]] {
+                    let mut zombie = mob(1, "minecraft:zombie", 0.5);
+                    let mut goals = GoalSelector::default();
+                    if hurt_by {
+                        zombie.ai.last_hurt_by = Some(Who::Mob(2));
+                        zombie.ai.last_hurt_by_time = 5;
+                        goals.add(1, HurtByTarget::default());
+                    } else {
+                        goals.add(1, NearestTarget::species(&[Species::Cow], true).interval(0));
+                    }
+                    let mut cow = mob(2, "minecraft:cow", 2.5);
+                    targets.push(flags.map(|invulnerable| {
+                        cow.invulnerable_flag = invulnerable;
+                        let seen = [cow.seen(None, &crate::items::Items::empty())];
+                        let world = MobWorld {
+                            others: &seen,
+                            ..w.clone()
+                        };
+                        let mut cx = Cx {
+                            w: &world,
+                            level: &mut level.level(),
+                            events: &mut events,
+                        };
+                        goals.tick(&mut zombie, &mut cx);
+                        zombie.ai.target
+                    }));
+                }
+            }
+            for invulnerable in [false, true] {
+                let mut creeper = mob(1, "minecraft:creeper", 0.5);
+                let mut cat = mob(2, "minecraft:cat", 2.5);
+                cat.invulnerable_flag = invulnerable;
+                let seen = [cat.seen(None, &crate::items::Items::empty())];
+                let world = MobWorld {
+                    others: &seen,
+                    ..w.clone()
+                };
+                let mut cx = Cx {
+                    w: &world,
+                    level: &mut level.level(),
+                    events: &mut events,
+                };
+                let mut goal = AvoidEntity::new(Avoid::Species(vec![Species::Cat]), 6.0, 1.0, 1.2);
+                flees.push(goal.avoid_target(&mut creeper, &mut cx).is_some());
+            }
+        });
+        assert!(ran, "vanilla data is missing");
+        let cow = Some(Who::Mob(2));
+        let expected = [[cow, cow], [cow, None], [None, None]];
+        assert_eq!(targets, [expected; 2].concat());
+        assert_eq!(flees, [true, false]);
+    }
+
     /// `Mob.canAttack` refuses a Ghast, and `HurtByTargetGoal.canUse` ends
     /// with `canAttack(lastHurtByMob)`: a ghast's fireball is not retaliated.
     #[test]
@@ -4363,8 +4400,6 @@ mod hurt_by_ally_tests {
     use super::*;
     use crate::health::TestLevel;
     use crate::mobs::world::with_test_world;
-    use horizon_core::geometry::Vec3;
-    use std::sync::Arc;
 
     /// `HurtByTargetGoal.canUse` refuses an attacker on the victim's scoreboard team before
     /// `alertOthers`, so a team mate's hit neither starts retaliation nor wakes nearby allies.
@@ -4622,9 +4657,19 @@ mod visibility_hook_tests {
                     let kind = Arc::new(types.types[name].clone());
                     Mob::new(id, kind, Vec3::new(0.5, 64.0, 0.5), 0.0)
                 };
+                let items = w.items.expect("the item table");
                 let wearing = |head: &str| {
                     let mut p = test_player(Vec3::new(10.5, 64.0, 0.5));
                     p.head = Some(head.into());
+                    let mut armor = [None, None, None, None];
+                    armor[0] = Some(crate::items::ItemStack::new(head, 1));
+                    p.mob_visibility = crate::mobs::visibility::player_worn(
+                        items,
+                        None,
+                        None,
+                        &armor,
+                        &Default::default(),
+                    );
                     p
                 };
                 // 16 blocks, halved to 8: the player 10 blocks away is unseen.
@@ -4850,8 +4895,6 @@ mod melee_range_tests {
 mod melee_continue_tests {
     use super::*;
     use crate::mobs::world::{test_player, with_test_world};
-    use horizon_core::geometry::Vec3;
-    use std::sync::Arc;
 
     /// Tick one `<MeleeAttack>` goal through the real selector.
     fn tick(goals: &mut GoalSelector, m: &mut Mob, world: &MobWorld) {
@@ -4954,8 +4997,6 @@ mod breath_air_tests {
 mod hurt_by_anger_tests {
     use super::*;
     use crate::mobs::world::{test_player, with_test_world};
-    use horizon_core::geometry::Vec3;
-    use std::sync::Arc;
 
     /// `HurtByTargetGoal.canUse` refuses a player when the `universal_anger`
     /// game rule is on: the anger target goals handle that hit instead.
@@ -5001,11 +5042,7 @@ mod hurt_by_anger_tests {
 impl Mob {
     /// `Mob.isWithinHome(BlockPos.containing(at))`; true with no home.
     pub(super) fn within_home_at(&self, at: horizon_core::geometry::Vec3) -> bool {
-        let block = [
-            at.x.floor() as i32,
-            at.y.floor() as i32,
-            at.z.floor() as i32,
-        ];
+        let block = at.components().map(jmath::floor_i32);
         self.ai
             .home
             .is_none_or(|(center, radius)| within_home(center, radius, block))
@@ -5016,8 +5053,6 @@ impl Mob {
 mod breed_continue_tests {
     use super::*;
     use crate::mobs::world::with_test_world;
-    use horizon_core::geometry::Vec3;
-    use std::sync::Arc;
 
     /// `BreedGoal.canContinueToUse` refuses a partner that is panicking. The
     /// goal starts with a calm partner and must stop when the partner panics.
@@ -5134,11 +5169,7 @@ mod breed_continue_tests {
 #[cfg(test)]
 mod random_pos_tests {
     use super::*;
-    use horizon_core::{
-        geometry::Vec3,
-        random::{EntityRandom, LegacyRandom, RandomSource},
-    };
-    use std::sync::Arc;
+    use horizon_core::random::{EntityRandom, LegacyRandom};
 
     /// A grass shelf: grass at y63 over the chunks around the origin, air
     /// above and below, so the only standable cells near the origin are the

@@ -81,9 +81,6 @@ pub struct VanillaTerrain {
     /// Held by an exploration map's search from its skip check to the reference it adds: two regions that make a
     /// map at once never point both at the same start (`getMaxReferences` is one).
     map_search: std::sync::Mutex<()>,
-    /// The world preset the terrain was generated with (`minecraft:normal`
-    /// unless a saved world says otherwise); far decoration uses it too.
-    preset: String,
     dimension: String,
     /// When the last proto chunk was generated, in milliseconds since
     /// `created`: the ring search waits for a pause in generation.
@@ -309,7 +306,7 @@ impl VanillaTerrain {
                 data, seed, preset, dimension, structures, saved_stem, regions,
             )
         })?;
-        Self::assemble(resources, generator, seed, preset, dimension)
+        Self::assemble(resources, generator, seed, dimension)
     }
     /// Makes the terrain on the GPU from when it is ready (docs/gpu-chunk-loading.md), or says in the log
     /// why not. `folder` is where compiled shaders are kept. With `compare`, the CPU makes every chunk too,
@@ -335,13 +332,7 @@ impl VanillaTerrain {
     ) -> crate::Result<Self> {
         let data: Arc<GeneratorData> = shared_resource_data(resources, overrides)?;
         let generator = OverworldGenerator::flat(data, seed, flat, structures, level_type)?;
-        let mut terrain = Self::assemble(
-            resources,
-            generator,
-            seed,
-            "minecraft:normal",
-            "minecraft:overworld",
-        )?;
+        let mut terrain = Self::assemble(resources, generator, seed, "minecraft:overworld")?;
         terrain.flat = true;
         Ok(terrain)
     }
@@ -360,8 +351,7 @@ impl VanillaTerrain {
         let data: Arc<GeneratorData> = shared_resource_data(resources, overrides)?;
         let generator =
             OverworldGenerator::for_mod(data, seed, dimension, stem, generator, structures)?;
-        let mut terrain =
-            Self::assemble(resources, generator, seed, "minecraft:normal", dimension)?;
+        let mut terrain = Self::assemble(resources, generator, seed, dimension)?;
         terrain.mod_terrain = true;
         Ok(terrain)
     }
@@ -496,7 +486,6 @@ impl VanillaTerrain {
         resources: TerrainResources<'_>,
         generator: OverworldGenerator,
         seed: i64,
-        preset: &str,
         dimension: &str,
     ) -> crate::Result<Self> {
         let flat = generator.is_flat();
@@ -584,7 +573,6 @@ impl VanillaTerrain {
             map_search: Default::default(),
             reference_file: Default::default(),
             saved_references: Default::default(),
-            preset: preset.to_owned(),
             dimension: dimension.to_owned(),
             last_proto: std::sync::atomic::AtomicU64::new(0),
             created: std::time::Instant::now(),
@@ -1137,20 +1125,18 @@ pub fn shared_data_from(
     source: &horizon_assets::resource_source::ResourceSource,
 ) -> crate::Result<Arc<GeneratorData>> {
     let mut resolved = overrides.clone();
-    {
-        for name in source.list_under("data", &["structure"]) {
-            if let Some((namespace, path)) = name
-                .strip_prefix("data/")
-                .and_then(|rest| rest.split_once("/structure/"))
-                .and_then(|(ns, path)| Some((ns, path.strip_suffix(".nbt")?)))
-            {
-                let id = format!("{namespace}:{path}");
-                if !resolved.templates().contains_key(&id) {
-                    resolved.set_template(
-                        id,
-                        horizon_assets::resource_source::Resource::file(source.clone(), name),
-                    );
-                }
+    for name in source.list_under("data", &["structure"]) {
+        if let Some((namespace, path)) = name
+            .strip_prefix("data/")
+            .and_then(|rest| rest.strip_suffix(".nbt"))
+            .and_then(|rest| rest.split_once("/structure/"))
+        {
+            let id = format!("{namespace}:{path}");
+            if !resolved.templates().contains_key(&id) {
+                resolved.set_template(
+                    id,
+                    horizon_assets::resource_source::Resource::file(source.clone(), name),
+                );
             }
         }
     }

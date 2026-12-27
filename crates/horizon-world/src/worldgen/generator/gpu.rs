@@ -483,6 +483,7 @@ where
             terrain,
             biomes,
             baked_biomes: Arc::new(baked_biomes),
+            biomes_replaced: false,
             data: data.clone(),
             decorated: false,
             block_entities: Vec::new(),
