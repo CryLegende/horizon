@@ -9,8 +9,6 @@ void main() {
     if (job >= min(counts[N_JOBS], cap_jobs)) return;
     uint r = gl_LocalInvocationIndex, key = keys[job];
     if (r < J_WORDS) JOB(job, r) = r == J_KEY ? key : 0u;
-    // A section whose mesh waits has no block entities, and keeps its lights to itself.
-    if ((key & KEY_VISIBILITY) != 0u) return;
     uint slot = slot_at(origin_of(key)), special = 0u;
     // Nothing but air is no block entity and no light.
     for (uint left = rows[(slot * 256u + r) * 2u] >> 16; left != 0u; left &= left - 1u) {

@@ -18,8 +18,8 @@ In single player the server's level makes and lights the chunks, and the client'
 The shaders write and read sections in the layouts the CPU stores them in (palette and packed indices, block biomes),
 so a worker only copies words. A light or mesh job that finds every batch in use waits for one, rather than go to the CPU.
 
-The mesher's program also answers what can be seen through a section that is not drawn yet, unless the section is all
-one block, and it writes meshes in the renderer's 12-byte layout. On Linux, where the compute device and the renderer
+What can be seen through a section that is not drawn yet is found on the CPU. The mesher's program writes meshes in
+the renderer's 12-byte layout. On Linux, where the compute device and the renderer
 are the same card and driver, those meshes are written to 32 MB of memory both devices see, and the renderer copies
 them into its section buffers without the CPU reading them. Elsewhere, when that memory is full, and in check mode, the
 CPU reads them back and uploads them.

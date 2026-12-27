@@ -131,8 +131,6 @@ const ivec3 NORMAL[6] = ivec3[](ivec3(0, -1, 0), ivec3(0, 1, 0), ivec3(0, 0, -1)
 #define HEIGHT counts[60]
 #define MIN_Y int(counts[61])
 
-// A key's bit 31: only the section's visibility is asked for, and only its own blocks are in the batch.
-#define KEY_VISIBILITY 0x80000000u
 ivec3 origin_of(uint key) {
     return ivec3(key & 255u, key >> 16 & 255u, key >> 8 & 255u) * 16;
 }
