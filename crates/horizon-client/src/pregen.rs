@@ -45,7 +45,7 @@ pub enum Shape {
 const STRIP_WIDTH: i32 = 256;
 /// How many chunks a band holds at least: enough to keep every worker busy
 /// while the rows before it finish.
-const BAND_CHUNKS: i32 = 1024;
+const BAND_CHUNKS: i32 = 2048;
 /// How far a chunk reads structure starts (`ChunkGenerator.createReferences`).
 const START_REACH: i32 = 8;
 /// Rows the sweep is past the last chunk a start reaches before it is forgotten: the start's own
