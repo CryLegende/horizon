@@ -36,6 +36,16 @@ impl Record {
         result
     }
 
+    /// The bytes [`Record::with_bytes`] hands out, appended to an empty `bytes`; false for a record
+    /// without a tag.
+    pub(super) fn bytes_into(&self, limits: Limits, bytes: &mut Vec<u8>) -> io::Result<bool> {
+        let [mut ticks, kept] = BUFFERS.take();
+        ticks.clear();
+        let written = self.write_bytes(limits, &mut ticks, bytes);
+        BUFFERS.set([ticks, kept]);
+        written
+    }
+
     fn write_bytes(
         &self,
         limits: Limits,

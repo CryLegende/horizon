@@ -15,7 +15,9 @@
 //! `level.dat`) are migrated on open.
 use crate::mod_chunk_tickets::{ModTicket, ModTickets, TicketOwner};
 mod backpressure;
+mod batched;
 use backpressure::compress_records;
+pub use batched::BatchDeflater;
 pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
@@ -3121,7 +3123,15 @@ fn write_region_records(
     records: &[((i32, i32), &Record)],
 ) -> Result<()> {
     let mut failures = WriteFailures::default();
-    write_region_batch(root, cache, folder, backend, records, &mut failures);
+    write_region_batch(
+        root,
+        cache,
+        folder,
+        backend,
+        records,
+        Vec::new(),
+        &mut failures,
+    );
     match failures
         .batch
         .or_else(|| failures.records.into_values().next())
@@ -3163,6 +3173,8 @@ fn write_region_batch(
     folder: &str,
     backend: Option<&dyn Backend>,
     records: &[((i32, i32), &Record)],
+    // Empty, or per record its zlib stream if it was deflated ahead.
+    ready: Vec<Option<Vec<u8>>>,
     failures: &mut WriteFailures,
 ) {
     if records.is_empty() {
@@ -3235,7 +3247,25 @@ fn write_region_batch(
     let timestamp = (cache.lock().ok())
         .and_then(|cache| cache.second)
         .unwrap_or(timestamp);
-    let compressed = compress_records(records, timestamp);
+    let compressed = if ready.is_empty() {
+        compress_records(records, timestamp)
+    } else {
+        let rest: Vec<_> = (records.iter().zip(&ready))
+            .filter(|(_, ready)| ready.is_none())
+            .map(|(record, _)| *record)
+            .collect();
+        let mut rest = compress_records(&rest, timestamp).into_iter();
+        (ready.into_iter())
+            .filter_map(|ready| match ready {
+                Some(compressed) => Some(Ok(Some(ChunkRecord {
+                    compression: Compression::Zlib,
+                    compressed,
+                    timestamp,
+                }))),
+                None => rest.next(),
+            })
+            .collect()
+    };
     let mut by_region: BTreeMap<(i32, i32), Vec<(ChunkPos, Option<ChunkRecord>)>> = BTreeMap::new();
     // Files one of whose records does not encode.
     let mut spoiled = HashSet::new();
@@ -4075,6 +4105,8 @@ pub struct SaveDir {
     finished_columns: Mutex<HashMap<(i32, i32), [u64; 16]>>,
     sequence: AtomicU64,
     writer: Mutex<Option<Writer>>,
+    /// Set for a world whose chunk records are deflated in batches ([`batched`]).
+    batching: Option<batched::Batching>,
     outstanding: Arc<Outstanding>,
     /// Set by `Persistent` before the first load.
     pub tables: OnceLock<Arc<SaveTables>>,
@@ -4380,6 +4412,7 @@ impl SaveDir {
             finished_columns: Default::default(),
             sequence: AtomicU64::new(0),
             writer: Mutex::new(None),
+            batching: None,
             outstanding: Default::default(),
             tables: OnceLock::new(),
             inactive_mod_tickets: Mutex::new(None),
