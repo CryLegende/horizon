@@ -768,6 +768,19 @@ pub(super) fn mesh_later(
         let context = context.clone();
         Box::new(move |made| {
             let Some(shared) = back.upgrade() else { return };
+            // What can be seen through is a few words to read: handed on from here, so such a section
+            // goes through the queue once, not once more for this.
+            if waits
+                && let Some(made) = &made
+                && !made.comparing(x, z)
+            {
+                if !shared.aborted.load(Relaxed) {
+                    let recycled = shared.meshes.lock().unwrap().take();
+                    let answered = mesh(made, at, false, recycled);
+                    shared.done.send(Finished::Meshed(x, sy, z, answered, seq));
+                }
+                return;
+            }
             let job = match made {
                 None => {
                     let settings = MeshSettings {
