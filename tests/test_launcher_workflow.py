@@ -599,7 +599,7 @@ class BranchBuilds(unittest.TestCase):
                 self.assertTrue(any("cargo test --release --locked" in step["run"] for step in job["steps"]), name)
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         self.assertIn("test", jobs["sign"]["needs"])
-        self.assertEqual(jobs["test"]["continue-on-error"], "${{ matrix.name == 'windows-arm64' }}")
+        self.assertEqual(jobs["test"]["continue-on-error"], "${{ matrix.name == 'windows-arm64' || matrix.name == 'linux-arm64' }}")
 
     def test_a_windows_arm64_launcher_that_fails_its_tests_or_smoke_test_is_left_out(self):
         _, jobs = run("push", "refs/heads/main")
