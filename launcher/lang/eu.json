@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "{dep} behar du: {why}",
+  "Not in Horizon's registry.": "Ez dago Horizon-en erregistroan.",
+  "This project isn't a mod.": "Proiektu hau ez da mod bat.",
+  "No published file matches that requirement.": "Argitaratutako fitxategi batek ere ez du baldintza hori betetzen.",
+  "This modpack doesn't include it.": "Mod sorta honek ez dakar.",
+  "Version {version} was already selected and doesn't match.": "Lehendik hautatutako {version} bertsioak ez du baldintza betetzen.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} bertsioa ez da bateragarria Minecraft {game} jokoarekin.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} paketeak {dep} {version} behar du, baina {selected} hautatuta dago jada.",
+  "Taken down: {reason}": "Kenduta: {reason}",
+  "Dependencies": "Mendekotasunak",
+  "Required": "Nahitaezkoa",
+  "Optional": "Aukerakoa",
+  "Required dependencies are installed automatically.": "Nahitaezko mendekotasunak automatikoki instalatzen dira.",
+  "Incompatible": "Bateraezina",
+  "Works with my build": "Nire bertsioarekin dabil",
+  "Couldn't load dependencies.": "Ezin izan dira mendekotasunak kargatu."
 }

@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "נדרש {dep}: {why}",
+  "Not in Horizon's registry.": "לא נמצא במאגר של Horizon.",
+  "This project isn't a mod.": "המיזם הזה אינו מוד.",
+  "No published file matches that requirement.": "אף קובץ שפורסם לא עונה על הדרישה הזו.",
+  "This modpack doesn't include it.": "חבילת המודים הזאת לא כוללת אותו.",
+  "Version {version} was already selected and doesn't match.": "הגרסה {version} שכבר נבחרה אינה מתאימה.",
+  "Version {version} isn't compatible with Minecraft {game}.": "גרסה {version} אינה תואמת ל־Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "עבור {pack} נדרש {dep} {version}, אבל כבר נבחרה גרסה {selected}.",
+  "Taken down: {reason}": "הוסר: {reason}",
+  "Dependencies": "תלויות",
+  "Required": "חובה",
+  "Optional": "רשות",
+  "Required dependencies are installed automatically.": "תלויות חובה מותקנות אוטומטית.",
+  "Incompatible": "לא תואם",
+  "Works with my build": "עובד עם הגרסה שלי",
+  "Couldn't load dependencies.": "טעינת התלויות נכשלה."
 }

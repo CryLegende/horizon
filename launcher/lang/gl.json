@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Require {dep}: {why}",
+  "Not in Horizon's registry.": "Non figura no rexistro de Horizon.",
+  "This project isn't a mod.": "Este proxecto non é un mod.",
+  "No published file matches that requirement.": "Ningún ficheiro publicado cumpre ese requisito.",
+  "This modpack doesn't include it.": "Este paquete de mods non o inclúe.",
+  "Version {version} was already selected and doesn't match.": "A versión {version} xa seleccionada non cumpre o requisito.",
+  "Version {version} isn't compatible with Minecraft {game}.": "A versión {version} non é compatible con Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} precisa {dep} {version}, pero xa se escolleu a versión {selected}.",
+  "Taken down: {reason}": "Retirado: {reason}",
+  "Dependencies": "Dependencias",
+  "Required": "Obrigatorio",
+  "Optional": "Opcional",
+  "Required dependencies are installed automatically.": "As dependencias obrigatorias instálanse automaticamente.",
+  "Incompatible": "Incompatible",
+  "Works with my build": "Funciona coa miña versión",
+  "Couldn't load dependencies.": "Non se puideron cargar as dependencias."
 }

@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Requirit {dep}: {why}",
+  "Not in Horizon's registry.": "In albo Horizon deest.",
+  "This project isn't a mod.": "Hoc opus modificatio non est.",
+  "No published file matches that requirement.": "Nullum documentum editum huic condicioni satisfacit.",
+  "This modpack doesn't include it.": "Haec collectio modificationum id non continet.",
+  "Version {version} was already selected and doesn't match.": "Versio {version} iam electa non convenit.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versio {version} cum Minecraft {game} non congruit.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} requirit {dep} {version}, sed {selected} iam electa est.",
+  "Taken down: {reason}": "Sublatum: {reason}",
+  "Dependencies": "Quibus nititur",
+  "Required": "Necessarium",
+  "Optional": "Ad arbitrium",
+  "Required dependencies are installed automatically.": "Quae necessaria sunt sponte instituuntur.",
+  "Incompatible": "Incongruens",
+  "Works with my build": "Cum mea versione operatur",
+  "Couldn't load dependencies.": "Quibus nititur onerari non potuerunt."
 }

@@ -1395,5 +1395,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "ต้องใช้ {dep}: {why}",
+  "Not in Horizon's registry.": "ไม่มีในทะเบียนของ Horizon",
+  "This project isn't a mod.": "โปรเจกต์นี้ไม่ใช่ม็อด",
+  "No published file matches that requirement.": "ไม่มีไฟล์ที่เผยแพร่แล้วที่ตรงตามข้อกำหนดนี้",
+  "This modpack doesn't include it.": "ม็อดแพ็กนี้ไม่ได้รวมไว้",
+  "Version {version} was already selected and doesn't match.": "เวอร์ชัน {version} ที่เลือกไว้แล้วไม่ตรงตามข้อกำหนด",
+  "Version {version} isn't compatible with Minecraft {game}.": "เวอร์ชัน {version} ใช้ร่วมกับ Minecraft {game} ไม่ได้",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} ต้องใช้ {dep} {version} แต่เลือก {selected} ไว้แล้ว",
+  "Taken down: {reason}": "ถูกถอดออก: {reason}",
+  "Dependencies": "ส่วนที่ต้องใช้ร่วมกัน",
+  "Required": "จำเป็น",
+  "Optional": "ไม่บังคับ",
+  "Required dependencies are installed automatically.": "ส่วนที่จำเป็นจะติดตั้งโดยอัตโนมัติ",
+  "Incompatible": "ไม่เข้ากัน",
+  "Works with my build": "ใช้ได้กับบิลด์ของฉัน",
+  "Couldn't load dependencies.": "โหลดส่วนที่ต้องใช้ร่วมกันไม่ได้"
 }

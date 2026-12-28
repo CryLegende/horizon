@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Krevur {dep}: {why}",
+  "Not in Horizon's registry.": "Er ikki í skránni hjá Horizon.",
+  "This project isn't a mod.": "Henda verkætlan er ikki ein moddur.",
+  "No published file matches that requirement.": "Ongin útgivin fíla lýkur hetta kravið.",
+  "This modpack doesn't include it.": "Hesin moddarpakkin hevur hann ikki við.",
+  "Version {version} was already selected and doesn't match.": "Útgáva {version} er longu vald og hóskar ikki.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Útgáva {version} virkar ikki við Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} krevur {dep} {version}, men {selected} er longu vald.",
+  "Taken down: {reason}": "Tikið burtur: {reason}",
+  "Dependencies": "Bindingar",
+  "Required": "Kravt",
+  "Optional": "Valfrítt",
+  "Required dependencies are installed automatically.": "Kravdar bindingar verða lagdar inn sjálvvirkandi.",
+  "Incompatible": "Ósambærilegt",
+  "Works with my build": "Virkar við mínari útgávu",
+  "Couldn't load dependencies.": "Fekk ikki lisið bindingarnar inn."
 }

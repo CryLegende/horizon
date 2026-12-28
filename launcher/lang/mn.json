@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "{dep} хэрэгтэй: {why}",
+  "Not in Horizon's registry.": "Horizon бүртгэлд байхгүй.",
+  "This project isn't a mod.": "Энэ төсөл мод биш.",
+  "No published file matches that requirement.": "Нийтэлсэн файлуудаас энэ шаардлагыг хангах файл алга.",
+  "This modpack doesn't include it.": "Энэ модын багцад ороогүй.",
+  "Version {version} was already selected and doesn't match.": "Өмнө сонгосон {version} хувилбар тохирохгүй.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} хувилбар нь Minecraft {game}-тэй нийцэхгүй.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack}-д {dep} {version} хэрэгтэй боловч {selected}-г аль хэдийн сонгосон байна.",
+  "Taken down: {reason}": "Хассан: {reason}",
+  "Dependencies": "Хамаарлууд",
+  "Required": "Заавал",
+  "Optional": "Сонголтоор",
+  "Required dependencies are installed automatically.": "Шаардлагатай хамаарлууд автоматаар сууна.",
+  "Incompatible": "Нийцэхгүй",
+  "Works with my build": "Миний хувилбарт ажиллана",
+  "Couldn't load dependencies.": "Хамаарлуудыг ачаалж чадсангүй."
 }

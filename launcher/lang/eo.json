@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Postulas {dep}: {why}",
+  "Not in Horizon's registry.": "Ne estas en la registro de Horizon.",
+  "This project isn't a mod.": "Ĉi tiu projekto ne estas modifaĵo.",
+  "No published file matches that requirement.": "Neniu publikigita dosiero plenumas tiun postulon.",
+  "This modpack doesn't include it.": "Ĉi tiu modifaĵaro ne inkluzivas ĝin.",
+  "Version {version} was already selected and doesn't match.": "La jam elektita versio {version} ne taŭgas.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versio {version} ne kongruas kun Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} bezonas {dep} {version}, sed {selected} jam estas elektita.",
+  "Taken down: {reason}": "Retirita: {reason}",
+  "Dependencies": "Dependaĵoj",
+  "Required": "Deviga",
+  "Optional": "Nedeviga",
+  "Required dependencies are installed automatically.": "Devigaj dependaĵoj instaliĝas aŭtomate.",
+  "Incompatible": "Nekongrua",
+  "Works with my build": "Funkcias kun mia versio",
+  "Couldn't load dependencies.": "Ne eblis ŝargi la dependaĵojn."
 }

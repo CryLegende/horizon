@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Necesită {dep}: {why}",
+  "Not in Horizon's registry.": "Nu apare în registrul Horizon.",
+  "This project isn't a mod.": "Acest proiect nu este un mod.",
+  "No published file matches that requirement.": "Niciun fișier publicat nu îndeplinește această cerință.",
+  "This modpack doesn't include it.": "Acest pachet de moduri nu îl include.",
+  "Version {version} was already selected and doesn't match.": "Versiunea {version} deja selectată nu corespunde.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versiunea {version} nu este compatibilă cu Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} necesită {dep} {version}, dar este deja selectată versiunea {selected}.",
+  "Taken down: {reason}": "Retras: {reason}",
+  "Dependencies": "Dependențe",
+  "Required": "Obligatoriu",
+  "Optional": "Opțional",
+  "Required dependencies are installed automatically.": "Dependențele obligatorii se instalează automat.",
+  "Incompatible": "Incompatibil",
+  "Works with my build": "Funcționează cu versiunea mea",
+  "Couldn't load dependencies.": "Nu s-au putut încărca dependențele."
 }

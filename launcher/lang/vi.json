@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Cần {dep}: {why}",
+  "Not in Horizon's registry.": "Không có trong danh mục của Horizon.",
+  "This project isn't a mod.": "Dự án này không phải là bản mod.",
+  "No published file matches that requirement.": "Không có tệp đã phát hành nào đáp ứng yêu cầu này.",
+  "This modpack doesn't include it.": "Gói mod này không bao gồm bản mod đó.",
+  "Version {version} was already selected and doesn't match.": "Phiên bản {version} đã chọn không đáp ứng yêu cầu.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Phiên bản {version} không tương thích với Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} cần {dep} {version}, nhưng phiên bản {selected} đã được chọn.",
+  "Taken down: {reason}": "Đã gỡ: {reason}",
+  "Dependencies": "Thành phần phụ thuộc",
+  "Required": "Bắt buộc",
+  "Optional": "Tùy chọn",
+  "Required dependencies are installed automatically.": "Các thành phần phụ thuộc bắt buộc sẽ được cài đặt tự động.",
+  "Incompatible": "Không tương thích",
+  "Works with my build": "Hoạt động với bản dựng của tôi",
+  "Couldn't load dependencies.": "Không tải được các thành phần phụ thuộc."
 }

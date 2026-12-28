@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "{dep} кирлӗ: {why}",
+  "Not in Horizon's registry.": "Horizon реестрӗнче ҫук.",
+  "This project isn't a mod.": "Ку проект мод мар.",
+  "No published file matches that requirement.": "Пичетленнӗ файлсенчен пӗри те ку ыйтӑва тивӗҫтермест.",
+  "This modpack doesn't include it.": "Ку модсен пуххинче вӑл ҫук.",
+  "Version {version} was already selected and doesn't match.": "Унччен суйласа илнӗ {version} верси килӗшмест.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} верси Minecraft {game} вӑйӑпа пӗрле ӗҫлемест.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} валли {dep} {version} кирлӗ, анчах {selected} суйланӑ ӗнтӗ.",
+  "Taken down: {reason}": "Кӑларса пӑрахнӑ: {reason}",
+  "Dependencies": "Пӑхӑнулӑхсем",
+  "Required": "Тивӗҫлӗ",
+  "Optional": "Ирӗклӗ",
+  "Required dependencies are installed automatically.": "Кирлӗ пӑхӑнулӑхсем автоматла вырнаҫаҫҫӗ.",
+  "Incompatible": "Килӗшмест",
+  "Works with my build": "Ман версипе ӗҫлет",
+  "Couldn't load dependencies.": "Пӑхӑнулӑхсене тиесе илеймерӗмӗр."
 }

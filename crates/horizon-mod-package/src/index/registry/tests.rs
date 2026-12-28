@@ -615,6 +615,65 @@ icon = "icons/cozy.png"
 "#;
 
 #[test]
+fn optional_libraries_survive_release_publication_without_becoming_requirements() {
+    let s = Scratch::new("optional-libraries");
+    let mut entry: Entry = toml::from_str(&hud_entry()).unwrap();
+    entry.id = "overlay".into();
+    entry.name = "Overlay".into();
+    entry.repo = Some("acme/overlay".into());
+    entry.source = "https://github.com/acme/overlay".into();
+    entry.key = None;
+    entry.icon = Some("icons/overlay.png".into());
+    entry.versions.clear();
+    s.write("mods/overlay.toml", &entry.to_toml().unwrap());
+    s.write_bytes("icons/overlay.png", &png(128, 128));
+    let path = s.0.join("overlay.hmod");
+    let manifest = "id='overlay'\nname='Overlay'\nversion='1.0.0'\napi='0.2'\n\
+        capabilities=['registries']\n[dependencies]\ncoords_hud='^0.1'\n\
+        optional_lib={version='^2.3',optional=true}\n";
+    std::fs::write(&path, crate::Package::write_files(manifest, &[]).unwrap()).unwrap();
+    let release = Release {
+        tag: "v1.0.0",
+        asset: "overlay.hmod",
+        published: "2026-10-30",
+        game: "26.4.1",
+        signature: None,
+        notes: "",
+    };
+    let v = release_version(&entry, &release, &path).unwrap();
+    let repo = s.0.join("repo");
+    let (entries, revoked) = load(&repo).unwrap();
+    check_release_dependencies(&repo, &entries, &revoked, &v).unwrap();
+    std::fs::create_dir_all(repo.join(CACHE)).unwrap();
+    let cache = Cache {
+        versions: vec![v],
+        ..Cache::default()
+    };
+    s.write(
+        "versions/overlay.json",
+        &serde_json::to_string(&cache).unwrap(),
+    );
+    let text = encode(&s.build().unwrap()).unwrap();
+    let index = Index::parse(&text).unwrap();
+    let p = index.project("overlay").unwrap();
+    let v = index.installable(p, "26.4.1").unwrap();
+    assert!(v.requires.is_empty());
+    assert_eq!(v.dependencies.len(), 1);
+    assert_eq!(v.dependencies[0].id, "coords_hud");
+    assert_eq!(v.optional_dependencies.len(), 1);
+    assert_eq!(v.optional_dependencies[0].id, "optional_lib");
+    assert_eq!(v.optional_dependencies[0].version, "^2.3");
+    super::super::check_file(&index, p, v, &path).unwrap();
+
+    let mut changed = v.clone();
+    changed.optional_dependencies[0].version = "^3".into();
+    assert!(super::super::check_file(&index, p, &changed, &path).is_err());
+    // An index written before optional metadata existed is still valid.
+    changed.optional_dependencies.clear();
+    super::super::check_file(&index, p, &changed, &path).unwrap();
+}
+
+#[test]
 fn a_project_listed_by_its_repository_takes_its_versions_from_releases() {
     let s = Scratch::new("repo");
     s.write("mods/coords_hud.toml", &hud_entry());

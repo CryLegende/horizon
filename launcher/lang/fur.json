@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Al covente {dep}: {why}",
+  "Not in Horizon's registry.": "Nol è tal regjistri di Horizon.",
+  "This project isn't a mod.": "Chest progjet nol è un mod.",
+  "No published file matches that requirement.": "Nissun file publicât al sodisfe chest requisît.",
+  "This modpack doesn't include it.": "Chest pachet di mod no lu inclût.",
+  "Version {version} was already selected and doesn't match.": "La version {version} za sielte no va ben.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La version {version} no je compatibile cun Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "A {pack} al covente {dep} {version}, ma e je za stade sielte {selected}.",
+  "Taken down: {reason}": "Gjavât: {reason}",
+  "Dependencies": "Dipendencis",
+  "Required": "Obligatori",
+  "Optional": "Facoltatîf",
+  "Required dependencies are installed automatically.": "Lis dipendencis obligatoris a vegnin instaladis in automatic.",
+  "Incompatible": "Incompatibil",
+  "Works with my build": "Al funzione cu la mê version",
+  "Couldn't load dependencies.": "Impussibil cjariâ lis dipendencis."
 }

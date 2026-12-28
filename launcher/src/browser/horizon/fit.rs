@@ -328,6 +328,9 @@ impl Offer {
 
 pub struct About {
     pub lines: Vec<String>,
+    /// The release the selected build would get, which can be older than the
+    /// first eligible release in the index.
+    pub dependencies: Vec<Dependency>,
     pub verdict: Verdict,
     pub offer: Option<Offer>,
     pub checking: bool,
@@ -551,6 +554,7 @@ impl Browser {
         if !matches!(p.kind, index::Kind::NativeMod | index::Kind::Mod) {
             return Some(About {
                 lines,
+                dependencies: details_dependencies(index, p),
                 verdict: Verdict::Unchecked,
                 offer: None,
                 checking: false,
@@ -581,6 +585,7 @@ impl Browser {
         let reports = self.reports(p);
         Some(About {
             lines,
+            dependencies: dependencies_of(index, version),
             verdict,
             offer,
             reports,

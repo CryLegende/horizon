@@ -539,6 +539,7 @@ fn version_at(
         game: v.game.clone(),
         requires: facts.requires,
         dependencies: facts.dependencies,
+        optional_dependencies: facts.optional_dependencies,
         file: File {
             url,
             name: v.file.clone(),

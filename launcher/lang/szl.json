@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Wymŏgŏ {dep}: {why}",
+  "Not in Horizon's registry.": "Niy ma w regestrze Horizon.",
+  "This project isn't a mod.": "Tyn projekt niy je modym.",
+  "No published file matches that requirement.": "Żŏdyn wydany zbiór niy społniŏ tego wymŏgania.",
+  "This modpack doesn't include it.": "Ta paczka modōw go niy zawierŏ.",
+  "Version {version} was already selected and doesn't match.": "Wybranŏ już wersyjŏ {version} niy pasuje.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Wersyjŏ {version} niy pasuje do Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} potrzebuje {dep} {version}, ale już je wybranŏ wersyjŏ {selected}.",
+  "Taken down: {reason}": "Wycofano: {reason}",
+  "Dependencies": "Zŏleżności",
+  "Required": "Wymŏgane",
+  "Optional": "Do ôbiyru",
+  "Required dependencies are installed automatically.": "Wymŏgane zŏleżności instalujōm sie autōmatycznie.",
+  "Incompatible": "Niyzgodne",
+  "Works with my build": "Funguje z mojōm wersyjōm",
+  "Couldn't load dependencies.": "Niy szło wgrać zŏleżności."
 }

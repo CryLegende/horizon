@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "{dep} қажет: {why}",
+  "Not in Horizon's registry.": "Horizon тізілімінде жоқ.",
+  "This project isn't a mod.": "Бұл жоба мод емес.",
+  "No published file matches that requirement.": "Жарияланған файлдардың ешқайсысы бұл талапқа сай келмейді.",
+  "This modpack doesn't include it.": "Бұл модтар жинағында ол жоқ.",
+  "Version {version} was already selected and doesn't match.": "Бұрын таңдалған {version} нұсқасы сәйкес келмейді.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} нұсқасы Minecraft {game} ойынымен үйлесімді емес.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} үшін {dep} {version} қажет, бірақ {selected} таңдалып қойған.",
+  "Taken down: {reason}": "Алып тасталды: {reason}",
+  "Dependencies": "Тәуелділіктер",
+  "Required": "Міндетті",
+  "Optional": "Қосымша",
+  "Required dependencies are installed automatically.": "Міндетті тәуелділіктер автоматты түрде орнатылады.",
+  "Incompatible": "Үйлесімсіз",
+  "Works with my build": "Менің нұсқаммен жұмыс істейді",
+  "Couldn't load dependencies.": "Тәуелділіктерді жүктеу мүмкін болмады."
 }

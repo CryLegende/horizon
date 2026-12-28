@@ -1418,5 +1418,21 @@
   "Asking your router to open the port…": "Dein Router wird gebeten, den Port zu öffnen…",
   "The port is opened once the server runs.": "Der Port wird geöffnet, sobald der Server läuft.",
   "This computer has no private network address, so there is no router to ask.": "Dieser Computer hat keine private Netzwerkadresse, daher gibt es keinen Router, der gefragt werden kann.",
-  "Finding the mod that stops the build": "Suche den Mod, an dem der Build scheitert"
+  "Finding the mod that stops the build": "Suche den Mod, an dem der Build scheitert",
+  "Requires {dep}: {why}": "Benötigt {dep}: {why}",
+  "Not in Horizon's registry.": "Nicht im Horizon-Register vorhanden.",
+  "This project isn't a mod.": "Dieses Projekt ist keine Mod.",
+  "No published file matches that requirement.": "Keine veröffentlichte Datei erfüllt diese Anforderung.",
+  "This modpack doesn't include it.": "Dieses Modpack enthält sie nicht.",
+  "Version {version} was already selected and doesn't match.": "Die bereits gewählte Version {version} passt nicht.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Version {version} ist nicht mit Minecraft {game} kompatibel.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} benötigt {dep} {version}, aber {selected} ist bereits ausgewählt.",
+  "Taken down: {reason}": "Zurückgezogen: {reason}",
+  "Dependencies": "Abhängigkeiten",
+  "Required": "Erforderlich",
+  "Optional": "Optional",
+  "Required dependencies are installed automatically.": "Erforderliche Abhängigkeiten werden automatisch installiert.",
+  "Incompatible": "Inkompatibel",
+  "Works with my build": "Funktioniert mit meinem Build",
+  "Couldn't load dependencies.": "Abhängigkeiten konnten nicht geladen werden."
 }

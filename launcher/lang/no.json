@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Krever {dep}: {why}",
+  "Not in Horizon's registry.": "Finnes ikke i Horizons register.",
+  "This project isn't a mod.": "Dette prosjektet er ikke en mod.",
+  "No published file matches that requirement.": "Ingen publiserte filer oppfyller kravet.",
+  "This modpack doesn't include it.": "Denne modpakken inneholder den ikke.",
+  "Version {version} was already selected and doesn't match.": "Versjon {version} er allerede valgt og oppfyller ikke kravet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versjon {version} er ikke kompatibel med Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} krever {dep} {version}, men {selected} er allerede valgt.",
+  "Taken down: {reason}": "Fjernet: {reason}",
+  "Dependencies": "Avhengigheter",
+  "Required": "Påkrevd",
+  "Optional": "Valgfri",
+  "Required dependencies are installed automatically.": "Påkrevde avhengigheter installeres automatisk.",
+  "Incompatible": "Inkompatibel",
+  "Works with my build": "Fungerer med min versjon",
+  "Couldn't load dependencies.": "Kunne ikke laste inn avhengigheter."
 }

@@ -1387,5 +1387,21 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Requires {dep}: {why}": "Tha feum air {dep}: {why}",
+  "Not in Horizon's registry.": "Chan eil e ann an clàr Horizon.",
+  "This project isn't a mod.": "Chan e mod a th’ anns a’ phròiseact seo.",
+  "No published file matches that requirement.": "Chan eil faidhle foillsichte a fhreagras ris an riatanas sin.",
+  "This modpack doesn't include it.": "Chan eil e sa phacaid mhod seo.",
+  "Version {version} was already selected and doesn't match.": "Cha fhreagair an tionndadh {version} a thagh thu mu thràth.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Chan eil tionndadh {version} co-chòrdail ri Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Feumaidh {pack} {dep} {version} ach chaidh {selected} a thaghadh mu thràth.",
+  "Taken down: {reason}": "Air a thoirt air falbh: {reason}",
+  "Dependencies": "Eisimeileachdan",
+  "Required": "Riatanach",
+  "Optional": "Roghainneil",
+  "Required dependencies are installed automatically.": "Thèid na h-eisimeileachdan riatanach a stàladh gu fèin-obrachail.",
+  "Incompatible": "Neo-chòrdail",
+  "Works with my build": "Ag obair leis an tionndadh agam",
+  "Couldn't load dependencies.": "Cha b’ urrainn dhuinn na h-eisimeileachdan a luchdadh."
 }
