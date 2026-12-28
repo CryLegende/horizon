@@ -957,6 +957,9 @@ use upload_retry::UploadRetries;
 pub mod cube_capture;
 mod view;
 mod view_sections;
+mod viewed_sections;
+pub use viewed_sections::ViewedFrame;
+pub(crate) use viewed_sections::ViewedSections;
 mod visbuffer;
 mod water_mirror;
 mod wgsl_prefix;
@@ -7886,6 +7889,18 @@ impl Renderer {
     ) -> bool {
         pixels != table || !uploaded
     }
+    /// Viewer effects and preferences follow the viewer, sky and ambient light follow the level.
+    fn frame_lightmap(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame, sky: &Sky) {
+        self.update_lightmap(
+            encoder,
+            sky,
+            frame.darkness.1,
+            (self.gamma - frame.darkness.0).max(0.0),
+            frame.night_vision,
+            frame.block_flicker,
+            frame.boss_darken,
+        );
+    }
     fn update_lightmap(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -8873,15 +8888,7 @@ impl Renderer {
                 world: None,
             });
         }
-        self.update_lightmap(
-            &mut encoder,
-            &frame.sky,
-            frame.darkness.1,
-            (self.gamma - frame.darkness.0).max(0.0),
-            frame.night_vision,
-            frame.block_flicker,
-            frame.boss_darken,
-        );
+        self.frame_lightmap(&mut encoder, frame, &frame.sky);
         let views = self.views(frame);
         let pose = frame.bob * frame.spin;
         let view_proj = views.primary().view_proj(pose);
@@ -9487,6 +9494,9 @@ impl Renderer {
                             self.active_animated_layers[layer / u64::BITS as usize] |=
                                 1_u64 << (layer % u64::BITS as usize);
                         }
+                    }
+                    for view in &self.world_views.viewed.scenes {
+                        view.activate(&mut self.active_animated_layers);
                     }
                     for v in visible_lods.iter().chain(shadow_lods.iter()) {
                         let tile = self.lods.listed(v);

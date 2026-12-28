@@ -242,7 +242,7 @@ fn frame_item_rotations() -> &'static [glam::DMat4; 8] {
     })
 }
 
-fn frame_item_pose(
+pub(super) fn frame_item_pose(
     origin: glam::DVec3,
     facing: usize,
     rotation: i8,
@@ -331,6 +331,76 @@ fn prepare_frame_quads(
         });
     }
     out
+}
+
+fn frame_vertices(
+    quads: &[PreparedFrameQuad],
+    origin: glam::DVec3,
+    backing_opaque: bool,
+    layer: u32,
+    frame_packed: u32,
+    out: &mut Vec<Vertex>,
+) {
+    out.reserve(quads.len() * 4);
+    for q in quads {
+        if backing_opaque && q.back_face {
+            continue;
+        }
+        for (corner, uv) in q.corners.into_iter().zip(q.uv) {
+            out.push(Vertex {
+                normal: q.normal,
+                pos: (origin + corner).as_vec3().to_array(),
+                uv,
+                layer,
+                color: 0xFFFF_FFFF,
+                light: frame_packed,
+                glint_uv: [0.0, 0.0],
+            });
+        }
+    }
+}
+
+impl Game<'_> {
+    /// A frame in a world view has its own camera, light and backing block. It never
+    /// registers a posed draw in the screen pass.
+    pub(super) fn viewed_frame_vertices(
+        &self,
+        origin: glam::DVec3,
+        facing: usize,
+        glow: bool,
+        map: bool,
+        light: u8,
+        out: &mut Vec<Vertex>,
+    ) {
+        let model = match (glow, map) {
+            (false, false) => &self.frame_model,
+            (true, false) => &self.glow_frame_model,
+            (false, true) => &self.map_frame_model,
+            (true, true) => &self.glow_map_frame_model,
+        };
+        let quads = prepare_frame_quads(
+            model,
+            facing,
+            frame_facing_rotations()[facing],
+            &self.gui.atlas.sprites,
+        );
+        let (light, layer) = if glow {
+            (
+                (light & 0xF0) | (light & 15).max(5),
+                u32::from(horizon_client::mesher::INCANDESCENT) << 16,
+            )
+        } else {
+            (light, 0)
+        };
+        frame_vertices(
+            &quads,
+            origin,
+            false,
+            layer,
+            horizon_client::block_entity_render::vertex_light(light),
+            out,
+        );
+    }
 }
 
 /// The axis of a packed axis normal (`SkinVertex::axis`), `None` for a turned face.
@@ -1384,23 +1454,7 @@ impl Game<'_> {
                         self.cull_skinned(out, entity_start, skinned);
                     }
                 } else {
-                    out.reserve(quads.len() * 4);
-                    for q in quads {
-                        if backing_opaque && q.back_face {
-                            continue;
-                        }
-                        for (corner, uv) in q.corners.into_iter().zip(q.uv) {
-                            out.push(Vertex {
-                                normal: q.normal,
-                                pos: (origin + corner).as_vec3().to_array(),
-                                uv,
-                                layer,
-                                color: 0xFFFF_FFFF,
-                                light: frame_packed,
-                                glint_uv: [0.0, 0.0],
-                            });
-                        }
-                    }
+                    frame_vertices(quads, origin, backing_opaque, layer, frame_packed, out);
                     self.finish_lit_entity(culling, f, out, entity_start);
                 }
                 // The frame; what it shows is an item or a map, Horizon's to light: not the

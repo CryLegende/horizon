@@ -141,6 +141,7 @@ impl Game<'_> {
             self.border.tick();
             if let Some(remote) = &mut self.remote {
                 remote.viewed.tick_shulkers(&self.be_anims);
+                remote.viewed.tick_entities();
             }
         }
         // ClientLevel.tick: the End's sky flash, frozen or not.

@@ -384,6 +384,22 @@ struct StandTickPass {
     /// asked once per pass.
     powder_snow_walkable: bool,
 }
+pub(super) fn stand_pose(a: &ArmorStand, time: i64, alpha: f64) -> glam::Mat4 {
+    // setupRotations: 180 - body yaw, plus the wobble for 5 ticks after a hit.
+    let wiggle = (time - a.last_hit) as f32 + alpha as f32;
+    let wobble = if wiggle < 5.0 {
+        (wiggle / 1.5 * std::f32::consts::PI).sin() * 3.0
+    } else {
+        0.0
+    };
+    // LivingEntityRenderer.submit scales by `state.scale` before setupRotations.
+    // `setupRotations` without the position: what kept draws are posed under.
+    glam::Mat4::from_scale(glam::Vec3::splat(a.scale))
+        * glam::Mat4::from_rotation_y((180.0 - a.render_yaw(alpha as f32) + wobble).to_radians())
+        * glam::Mat4::from_scale(glam::Vec3::new(-1.0, -1.0, 1.0))
+        * glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.501, 0.0))
+}
+
 impl Game<'_> {
     /// OptiFine CIT: the winning armour or elytra rule (`kind`) of the worn `stack`. No lookup
     /// without CIT rules.
@@ -2925,21 +2941,7 @@ impl Game<'_> {
             // EntityRenderer: drawn between last tick's position and this one's.
             let at = a.render_position(alpha);
             let p = super::entity_culling::at(at) - camera;
-            // setupRotations: 180 - body yaw, plus the wobble for 5 ticks after a hit.
-            let wiggle = (self.world.game_time - a.last_hit) as f32 + alpha as f32;
-            let wobble = if wiggle < 5.0 {
-                (wiggle / 1.5 * std::f32::consts::PI).sin() * 3.0
-            } else {
-                0.0
-            };
-            // LivingEntityRenderer.submit scales by `state.scale` before setupRotations.
-            // `setupRotations` without the position: what kept draws are posed under.
-            let local = glam::Mat4::from_scale(glam::Vec3::splat(a.scale))
-                * glam::Mat4::from_rotation_y(
-                    (180.0 - a.render_yaw(alpha as f32) + wobble).to_radians(),
-                )
-                * glam::Mat4::from_scale(glam::Vec3::new(-1.0, -1.0, 1.0))
-                * glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.501, 0.0));
+            let local = stand_pose(a, self.world.game_time, alpha);
             // `EntityRenderer.getPackedLightCoords`: the block
             // `ArmorStand.getLightProbePosition` gives - the brightest cell of a
             // marker's own box, else the stand's eye - at 15 block light while
@@ -3094,7 +3096,7 @@ impl Game<'_> {
     /// the wings, at packed light `packed`. With `skin`, the stand's own models
     /// (body and armour) are posed on the GPU; items and wings stay here.
     /// Returns where the body model ends: among `out`'s vertices and `skin`'s jobs.
-    fn armor_stand_vertices(
+    pub(super) fn armor_stand_vertices(
         &self,
         a: &ArmorStand,
         base: glam::Mat4,

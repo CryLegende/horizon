@@ -461,7 +461,7 @@ fn tropical_fish(m: &mut Mob, packed: i32) {
 /// synchronized registry (the variants of the cat, wolf, frog, pig, cow,
 /// chicken and zombie nautilus) or count game time (a wolf's anger).
 /// `game_time` is the client level's.
-fn apply_registry_data(
+pub(super) fn apply_registry_data(
     m: &mut Mob,
     values: &[(u8, i32, Value)],
     registries: &Dynamic,

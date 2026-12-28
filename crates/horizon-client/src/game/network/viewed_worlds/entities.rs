@@ -1,7 +1,6 @@
 //! The entities of a viewed level (arismoko/horizon#3716, 9d): what its wrapped entity packets leave on the client,
 //! as `ClientPacketListener` handles them with that level current. They live in their viewed
-//! world only: nothing reaches the player's own entities, the renderer, sounds or a mod's hooks
-//! (drawing a viewed level is gap 13).
+//! world only. A model drawn in a world view never joins the player's entities.
 //!
 //! A server cannot fill the client's memory through them: a world keeps at most
 //! `viewed_levels::MAX_ENTITIES` entities, each with at most [`MAX_TABLE`] effects and as many
@@ -20,10 +19,11 @@ use horizon_protocol::{
 /// The most effects one entity keeps, and the most attributes.
 pub(in crate::game) const MAX_TABLE: usize = 256;
 
-/// One entity of a viewed level, as its packets left it. Nothing reads it but the tests until a
-/// viewed level is drawn (gap 13).
-#[cfg_attr(not(test), allow(dead_code))]
+/// One entity of a viewed level, as its packets left it.
 pub(in crate::game) struct ViewedEntity {
+    /// Only built for a visible mob or vehicle. Replaced when its tables change.
+    pub(super) model: std::sync::OnceLock<super::entity_draw::Model>,
+    pub(super) ticks: u32,
     pub(in crate::game) uuid: u128,
     /// Its type's id in the `minecraft:entity_type` registry.
     pub(in crate::game) kind: i32,
@@ -51,7 +51,7 @@ pub(in crate::game) struct ViewedEntity {
 /// A viewed world's entities, by id.
 #[derive(Default)]
 pub(in crate::game) struct ViewedEntities {
-    entities: FxHashMap<i32, ViewedEntity>,
+    pub(super) entities: FxHashMap<i32, ViewedEntity>,
 }
 
 impl ViewedEntities {
@@ -83,6 +83,8 @@ impl ViewedEntities {
                 self.entities.insert(
                     p.id,
                     ViewedEntity {
+                        model: Default::default(),
+                        ticks: 0,
                         uuid: p.uuid,
                         kind: p.kind,
                         data: p.data,
@@ -140,6 +142,7 @@ impl ViewedEntities {
             // `handleTeleportEntity`: `PositionMoveRotation.calculateAbsolute` over where it is.
             C::TeleportEntity(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
+                    e.model.take();
                     let rel = |bit: i32, base: f64, v: f64| {
                         if p.relatives & bit != 0 { base + v } else { v }
                     };
@@ -156,6 +159,7 @@ impl ViewedEntities {
             }
             C::SetEntityData(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
+                    e.model.take();
                     for (index, serializer, value) in p.values {
                         e.values.insert(index, (serializer, value));
                     }
@@ -163,6 +167,7 @@ impl ViewedEntities {
             }
             C::SetEquipment(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
+                    e.model.take();
                     e.equipment.extend(p.slots);
                 }
             }
@@ -170,6 +175,7 @@ impl ViewedEntities {
             // modifiers.
             C::UpdateAttributes(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
+                    e.model.take();
                     for a in p.values {
                         keep(&mut e.attributes, a, |b| b.attribute)?;
                     }
@@ -217,7 +223,7 @@ impl ViewedEntities {
                     e.effects.retain(|e| e.0 != p.effect);
                 }
             }
-            // Entity events and animations show something for a moment: drawing is gap 13.
+            // One-shot sounds and particles do not change the stored pose.
             _ => {}
         }
         Ok(())

@@ -18,7 +18,10 @@ use horizon_protocol::{
     chunk::BlockEntityInfo,
     packets::play::{self, Clientbound as C, ClockState},
 };
-use horizon_world::registry::BlockStateId;
+use horizon_world::{
+    dimension_type::{CardinalLight, DimensionFacts},
+    registry::BlockStateId,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -33,8 +36,10 @@ pub(in crate::game) struct ViewedWorld {
     pub(in crate::game) level: String,
     /// Its key as a mod's `LevelRef` names it.
     pub(super) key: mod_api::DimensionKey,
-    /// Its dimension has the Nether's cardinal light: its sections are shaded so.
-    pub(in crate::game) nether_shading: bool,
+    /// The synced type, its visual attributes and the horizon of the level.
+    pub(super) facts: Option<Arc<DimensionFacts>>,
+    pub(super) environment: Option<crate::game::remote::LevelEnvironment>,
+    pub(super) flat: bool,
     /// What its chunk packets decode with.
     format: Arc<ChunkFormat>,
     /// The world clock its day time follows: its dimension type's `default_clock`.
@@ -69,7 +74,9 @@ impl ViewedWorld {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             key: mod_api::__private::dimension_key(&level),
             level,
-            nether_shading: false,
+            facts: None,
+            environment: None,
+            flat: false,
             format,
             default_clock,
             clock: None,
@@ -79,11 +86,22 @@ impl ViewedWorld {
         }
     }
 
+    pub(super) fn facts(&self) -> &DimensionFacts {
+        self.facts.as_deref().unwrap_or_else(|| {
+            let key = horizon_core::LevelKey::parse(&self.level)
+                .unwrap_or(horizon_core::LevelKey::OVERWORLD);
+            DimensionFacts::of_builtin_level(key)
+        })
+    }
+
+    pub(super) fn nether_shading(&self) -> bool {
+        self.facts().cardinal_light == CardinalLight::Nether
+    }
+
     /// A wrapped packet of the level, as `ClientPacketListener` handles it with that level
     /// current: what the world keeps of its chunks, light, biomes, blocks, time, weather and
-    /// entities. The router handles shulker events. Destruction progress and level events change nothing yet: what
-    /// they show is drawn, and drawing a viewed level is gap 13. A chunk of a new column past
-    /// its cap ([`Self::columns`]) is refused before it is decoded.
+    /// entities. The router handles shulker events. Destruction progress and transient level
+    /// events leave no state here. A chunk of a new column past its cap ([`Self::columns`]) is refused before it is decoded.
     pub(in crate::game) fn apply(&mut self, packet: C) -> Result<(), RouteError> {
         match packet {
             // `handleLevelChunkWithLight`: the column replaces any it held, with the light the
@@ -395,6 +413,24 @@ pub(in crate::game) enum Binding {
 }
 
 impl ViewedWorlds {
+    pub(in crate::game) fn keys(&self) -> impl Iterator<Item = mod_api::DimensionKey> + '_ {
+        self.worlds.values().map(|(_, w)| w.key)
+    }
+
+    /// The new atlas changes the meaning of sprite indices, including for lingering levels.
+    pub(in crate::game) fn reload_viewed_packs<'a>(
+        &mut self,
+        packed: impl Fn(&str) -> Option<&'a horizon_client::environment::Environment>,
+    ) {
+        self.meshing = None;
+        for (_, world) in self.worlds.values_mut().chain(self.left.iter_mut()) {
+            world.entities.clear_models();
+            if let Some(environment) = &mut world.environment {
+                environment.reload_packs(&world.level, packed(&world.level));
+            }
+        }
+    }
+
     /// A viewed lid stays non-sturdy through its closing animation. No local entities are pushed.
     pub(in crate::game) fn tick_shulkers(
         &mut self,
@@ -490,6 +526,7 @@ impl ViewedWorlds {
     /// Drops every world: a Login, a Respawn or a new configuration phase. The epochs go on.
     pub(in crate::game) fn clear(&mut self) {
         self.meshing = None;
+        self.wanted.clear();
         for (_, (_, world)) in self.worlds.drain() {
             free(world);
         }
@@ -520,6 +557,7 @@ impl ViewedWorlds {
         }
     }
     fn forget_sections(&mut self, world: &ViewedWorld) {
+        self.wanted.remove(&world.key);
         if let Some(meshing) = &mut self.meshing {
             meshing.forget(world.id);
         }
