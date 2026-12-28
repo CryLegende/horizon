@@ -76,19 +76,29 @@ jobs:
   tag:
     # The version is built in long before the release comes out, and Linux and macOS releases go on meanwhile: the tag
     # keeps the number. Until the release is published it is only a tag. No code from the repository: only gh.
+    # An annotated tag, unlike launcher.yml's: tools/ci/windows_requests.py finds this run by its message, and a
+    # launcher.yml run that chose the same number at the same time stops instead of sharing it. When that run was
+    # first, this one stops: start another.
     needs: decide
     if: needs.decide.outputs.build == 'true' && needs.decide.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      ref: ${{ steps.tag.outputs.ref }}
     steps:
       - name: Tag ${{ needs.decide.outputs.tag }}
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.decide.outputs.tag }}
-        run: gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+        run: |
+          ref=$(gh api "repos/$GH_REPO/git/tags" -f tag="$TAG" -f message="windows-signing run $GITHUB_RUN_ID" \
+            -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$ref" > /dev/null
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   build:
     # launcher.yml's Windows legs: the same flags and checks. A test signing gets no CurseForge key, as its dry runs.
@@ -332,6 +342,16 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+      # "Re-run failed jobs" doesn't tag again after `untag` gave the number back.
+      - name: The number is still this run's
+        if: needs.decide.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          REF: ${{ needs.tag.outputs.ref }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" == "$REF" ]] ||
+            { echo "::error::$TAG is no longer this run's: start a new run"; exit 1; }
       - id: signpath
         uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
@@ -383,8 +403,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.decide.outputs.tag }}
+          REF: ${{ needs.tag.outputs.ref }}
         run: |
-          [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
+          [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" == "$REF" ]] || exit 0
           # Only a published release answers by its tag. Any other error keeps the tag.
           if answer=$(gh api "repos/$GH_REPO/releases/tags/$TAG" 2>&1); then exit 0; fi
           [[ "$answer" == *"(HTTP 404)"* ]] || { echo "$answer"; exit 1; }

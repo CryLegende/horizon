@@ -179,42 +179,59 @@ class Requests(unittest.TestCase):
     NOW = dt.datetime(2026, 12, 30, 12, tzinfo=dt.timezone.utc)
     ID = "01486688-aa8b-44f3-9d15-071412df043"
 
-    def request(self, version, hours):
-        return {"version": version, "tag": f"launcher@{version}", "request": self.ID + "0",
-                "at": self.NOW - dt.timedelta(hours=hours)}
+    def entry(self, version, hours, request=True):
+        return {"version": version, "tag": f"launcher@{version}", "ref": f"t{version}", "head": "c",
+                "request": self.ID + "0" if request else None, "at": self.NOW - dt.timedelta(hours=hours)}
 
     def test_only_the_newest_request_can_become_a_release(self):
-        new, old = self.request("0.2.9", 1), self.request("0.2.5", 25)
-        # Tags without a release; launcher@0.2.4 was released, so it has no open tag.
-        tags = {"launcher@0.2.9": "c9", "launcher@0.2.5": "c5"}
-        found = [new, old, self.request("0.2.4", 49)]
-        self.assertEqual(windows_requests.choose(found, tags.get, self.NOW), ({**new, "head": "c9"}, ["launcher@0.2.5"]))
-        # The newest came out already, or was refused: the older one is still dropped, never published.
-        del tags["launcher@0.2.9"]
-        self.assertEqual(windows_requests.choose(found, tags.get, self.NOW), (None, ["launcher@0.2.5"]))
-        self.assertEqual(windows_requests.choose([], tags.get, self.NOW), (None, []))
+        new, old = self.entry("0.2.9", 1), self.entry("0.2.5", 25)
+        self.assertEqual(windows_requests.choose([new, old], self.NOW), (new, ["launcher@0.2.5:t0.2.5"]))
+        self.assertEqual(windows_requests.choose([], self.NOW), (None, []))
+        # A newer run that is still building takes nothing from the request before it.
+        self.assertEqual(windows_requests.choose([self.entry("0.2.12", 0, request=False), new], self.NOW), (new, []))
 
-    def test_a_forgotten_request_is_dropped_after_three_days(self):
-        for hours, dropped in ((71, False), (73, True)):
-            current, drop = windows_requests.choose([self.request("0.2.9", hours)], lambda tag: "c9", self.NOW)
-            self.assertEqual((current is None, bool(drop)), (dropped, dropped), hours)
+    def test_a_forgotten_reservation_is_dropped_after_three_days(self):
+        for request in (True, False):
+            for hours, dropped in ((71, False), (73, True)):
+                current, drop = windows_requests.choose([self.entry("0.2.9", hours, request)], self.NOW)
+                self.assertEqual((current is not None, bool(drop)), (request and not dropped, dropped), (request, hours))
 
-    def test_requests_come_from_this_repositorys_main_only(self):
-        repo = windows_requests.REPO
-        runs = [{"id": 1, "head_branch": "main", "head_repository": {"full_name": "someone/horizon"}},
-                {"id": 2, "head_branch": "main", "head_repository": {"full_name": repo}},
-                {"id": 3, "head_branch": "main", "head_repository": {"full_name": repo}}]
-        artifacts = {1: ["signing-request.0.2.99." + self.ID + "1"],
-                     2: ["unsigned-x64", "windows-signed"],
-                     3: ["unsigned-x64", "signing-request.0.2.98." + self.ID + "3"]}
+    def answers(self, tags, runs, released=(), shown=()):
+        """A GitHub with these tags ({name: (type, message, commit)}) and runs ({id: (overrides, {artifact: hour})})."""
+        def get(path, *_):
+            if path == "graphql":
+                nodes = [{"name": name, "target": {"__typename": kind, "oid": f"tag of {name}"} | ({
+                    "message": message, "tagger": {"date": "2026-12-30T08:00:00Z"}, "target": {"oid": commit}}
+                    if kind == "Tag" else {})} for name, (kind, message, commit) in tags.items()]
+                return {"data": {"repository": {"refs": {"nodes": nodes}, "releases": {
+                    "nodes": [{"tagName": tag, "isDraft": tag not in released} for tag in shown]}}}}
+            if "/releases/tags/" in path:
+                return {} if path.split("/")[-1] in released else None
+            run, artifacts = runs[int(path.split("/")[5])]
+            if "/artifacts" in path:
+                return {"artifacts": [{"name": name, "created_at": f"2026-12-30T{hour:02}:00:00Z"}
+                                      for name, hour in artifacts.items()]}
+            return {"path": ".github/workflows/windows-signing.yml", "head_branch": "main", "head_sha": "c",
+                    "head_repository": {"full_name": windows_requests.REPO}, **run}
+        return get
 
-        def get(path):
-            if "/workflows/" in path:
-                return {"workflow_runs": [{**run, "created_at": "2026-12-30T10:00:00Z"} for run in runs]}
-            return {"artifacts": [{"name": name} for name in artifacts[int(path.split("/")[5])]]}
+    def test_a_reservation_is_found_by_its_own_run_with_its_newest_request(self):
+        request = f"signing-request.0.2.98.{self.ID}"
+        found = windows_requests.reservations(self.answers(
+            {"launcher@0.2.98": ("Tag", "windows-signing run 7\n", "c"),
+             # launcher.yml took the number a refused request gave back.
+             "launcher@0.2.97": ("Commit", "", ""),
+             "launcher@0.2.96": ("Tag", "windows-signing run 6", "c"), "launcher@0.2.95": ("Tag", "windows-signing run 5", "c")},
+            {7: ({}, {request + "2": 11, request + "1": 9, "windows-signed": 12, f"signing-request.0.2.90.{self.ID}3": 12})},
+            released=("launcher@0.2.96", "launcher@0.2.95"), shown=("launcher@0.2.98", "launcher@0.2.96")))
+        self.assertEqual([(r["tag"], r["ref"], r["head"], r["request"], r["at"].hour) for r in found],
+                         [("launcher@0.2.98", "tag of launcher@0.2.98", "c", self.ID + "2", 11)])
 
-        found = list(windows_requests.requests(get))
-        self.assertEqual([(r["tag"], r["request"]) for r in found], [("launcher@0.2.98", self.ID + "3")])
+    def test_reservations_come_from_this_repositorys_main_only(self):
+        tags = {"launcher@0.2.98": ("Tag", "windows-signing run 7", "c")}
+        for run in ({"head_branch": "other"}, {"head_repository": {"full_name": "someone/horizon"}}, {"head_sha": "d"},
+                    {"path": ".github/workflows/checks.yml"}):
+            self.assertEqual(windows_requests.reservations(self.answers(tags, {7: (run, {})})), [], run)
 
 
 @unittest.skipUnless(BASH, "the steps run in bash")
@@ -228,31 +245,34 @@ class ReleaseSteps(unittest.TestCase):
                 *"/releases/tags/"*)
                   [[ -f api-down ]] && { echo "gh: Server Error (HTTP 502)" >&2; return 1; }
                   [[ -f "released/${!###*/}" ]] || { echo "gh: Not Found (HTTP 404)" >&2; return 1; } ;;
+                *"/git/ref/tags/"*) set -- "$2"; cat "tags/${1##*/}" ;;
               esac
             }
         """
 
         def drop(folder, status, drop=""):
             return subprocess.run([BASH, "-e", "-c", fake + script], cwd=folder, capture_output=True, env={
-                **os.environ, "GH_REPO": "o/r", "TAG": "new", "DROP": drop, "STATUS": status,
+                **os.environ, "GH_REPO": "o/r", "CURRENT": "new:mine", "DROP": drop, "STATUS": status,
                 "GITHUB_STEP_SUMMARY": "summary"}).returncode
 
         for status, drops, released, down, left in (
                 ("Denied", "", [], False, ["old"]),
+                # The number belongs to another run by now.
+                ("Denied", "old:theirs", [], False, ["old"]),
                 ("Failed", "", [], False, ["old"]),
-                ("Canceled", "old", [], False, []),
+                ("Canceled", "old:mine", [], False, []),
                 # Still waiting, or done: only what `find` gave up goes.
-                ("WaitingForApproval", "old", [], False, ["new"]),
-                ("Completed", "old", [], False, ["new"]),
-                ("Denied", "old", ["new", "old"], False, ["new", "old"]),
-                ("Denied", "old", [], True, ["new", "old"])):
+                ("WaitingForApproval", "old:mine", [], False, ["new"]),
+                ("Completed", "old:mine", [], False, ["new"]),
+                ("Denied", "old:mine", ["new", "old"], False, ["new", "old"]),
+                ("Denied", "old:mine", [], True, ["new", "old"])):
             with self.subTest(status=status, drop=drops, released=released, down=down), \
                     tempfile.TemporaryDirectory() as temporary:
                 folder = Path(temporary)
                 for name in ("tags", "released"):
                     (folder / name).mkdir()
                 for tag in ("new", "old"):
-                    (folder / "tags" / tag).touch()
+                    (folder / "tags" / tag).write_text("mine")
                 for tag in released:
                     (folder / "released" / tag).touch()
                 if down:

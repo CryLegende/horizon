@@ -2,7 +2,8 @@ name: windows release
 # Publishes the Windows launchers a person approved in SignPath (packaging/windows/README.md): looks every 20 minutes at
 # the newest request windows-signing.yml left, and once it is signed, checks the files, signs SHA256SUMS as launcher.yml
 # does and publishes the release. A request that was refused, failed, was replaced by a newer one or waited for three
-# days loses its tag, and nothing of it was ever published. Off unless the repository variable SIGNPATH_RELEASES is 1.
+# days loses its tag, and nothing of it was ever published. A run that fails after the signing is repeated by the next
+# one, until those three days are over. Off unless the repository variable SIGNPATH_RELEASES is 1.
 #   gh workflow run windows-release.yml --ref main    # look now, right after approving
 
 on:
@@ -29,6 +30,7 @@ jobs:
       request: ${{ steps.find.outputs.request }}
       version: ${{ steps.find.outputs.version }}
       tag: ${{ steps.find.outputs.tag }}
+      ref: ${{ steps.find.outputs.ref }}
       head: ${{ steps.find.outputs.head }}
       drop: ${{ steps.find.outputs.drop }}
     steps:
@@ -100,11 +102,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DROP: ${{ needs.find.outputs.drop }}
-          TAG: ${{ needs.find.outputs.tag }}
+          CURRENT: ${{ needs.find.outputs.tag }}:${{ needs.find.outputs.ref }}
           STATUS: ${{ needs.collect.outputs.status }}
         run: |
-          case "$STATUS" in Denied|Failed|Canceled) DROP="$DROP $TAG" ;; esac
-          for tag in $DROP; do
+          case "$STATUS" in Denied|Failed|Canceled) DROP="$DROP $CURRENT" ;; esac
+          for reservation in $DROP; do
+            tag=${reservation%:*}
+            # Another run may have taken the number since.
+            [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" == "${reservation##*:}" ]] || continue
             # Only a published release answers by its tag. Any other error keeps the tag.
             if answer=$(gh api "repos/$GH_REPO/releases/tags/$tag" 2>&1); then continue; fi
             [[ "$answer" == *"(HTTP 404)"* ]] || { echo "$answer"; exit 1; }
@@ -225,8 +230,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.find.outputs.tag }}
-          HEAD: ${{ needs.find.outputs.head }}
+          REF: ${{ needs.find.outputs.ref }}
         run: |
-          [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" == "$HEAD" ]]
+          [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" == "$REF" ]]
           gh release create "$TAG" --verify-tag --title "$(cat notes/title.txt)" \
             --notes-file notes/body.md --latest=false dist/horizon-launcher-* dist/SHA256SUMS dist/SHA256SUMS.sig

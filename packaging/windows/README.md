@@ -53,6 +53,8 @@ To go back, set `SIGNPATH_RELEASES` to anything else: the next launcher release 
 - the mirror behind dl.playhorizon.dev, which every launcher reads. It has to keep the newest releases of each platform,
   and to take a Windows release whose number is below a newer Linux one;
 - `horizon-rust/linux-packages`' `fetch.py`, which has to skip releases without the Linux archive;
+- the website's download buttons (`horizon-rust/horizon-site`), which have to take each system's file from the newest
+  release that has it;
 - `min_launcher` in `launcher/links.json`: name a version Windows has too.
 
 ## What SignPath asks for
