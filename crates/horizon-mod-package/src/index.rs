@@ -423,23 +423,22 @@ pub enum Trust {
     Unsigned,
 }
 
-/// How long a dependency chain, and how many builds, one [`Index::missing_dependency`] follows.
-const MAX_WALK_DEPTH: usize = 32;
+/// Cap the number of provisional choices, including retries, on conflicting graphs.
 const MAX_WALK_STEPS: usize = 4096;
 
-#[derive(Default)]
 struct Walk<'a> {
-    /// The installer's earlier choices, plus the ones made during this walk.
+    /// Versions chosen by the caller are fixed throughout the search.
     queued: Option<&'a HashMap<&'a str, &'a Version>>,
+    /// Each reachable project contributes its requirements only once, even in a cycle.
     selected: HashMap<&'a str, &'a Version>,
-    /// Insertion order for discarding just the choices made by a failed candidate.
-    order: Vec<&'a str>,
-    /// Failures independent of choices already made on this path.
-    failed: HashMap<(&'a str, &'a str), MissingDependency>,
-    /// Counts dependencies on earlier choices and bounds reached.
-    partial: usize,
-    steps: usize,
-    depth: usize,
+}
+
+/// Where to resume the pending requirements if a later edge rules out this release.
+struct Choice<'a> {
+    project: &'a Project,
+    version: usize,
+    cursor: usize,
+    pending: usize,
 }
 
 /// Why a version's required dependencies cannot all be satisfied for a game/shader-API profile.
@@ -466,6 +465,7 @@ pub enum DependencyFailure {
     /// Another requirement or pack pin already chose a different version.
     Conflict(String),
     NotInPack,
+    SearchLimit,
 }
 
 impl Requirement {
@@ -768,11 +768,59 @@ impl Index {
         if !matches!(project.kind, Kind::Mod | Kind::NativeMod) || v.requirements().is_empty() {
             return None;
         }
+        // Walk the whole selection before accepting a version. A later sibling can
+        // narrow a range that an earlier one left wide open. Keep a trail of choices
+        // and their appended requirements so a retry never changes a caller's pins.
         let mut walk = Walk {
             queued,
-            ..Walk::default()
+            selected: HashMap::from([(project.id.as_str(), v)]),
         };
-        self.missing_dependency_inner(project, v, fits, &mut walk)
+        let mut pending: Vec<_> = v.requirements().iter().collect();
+        let mut choices = Vec::new();
+        let mut first_failure = None;
+        let (mut cursor, mut start, mut steps) = (0, 0, 0);
+        while let Some(&req) = pending.get(cursor) {
+            match self.provider(req, start, &walk, fits) {
+                Ok(None) => {}
+                Ok(Some((dep, version))) => {
+                    if steps == MAX_WALK_STEPS {
+                        return Some(req.missing(Some(dep), DependencyFailure::SearchLimit));
+                    }
+                    steps += 1;
+                    choices.push(Choice {
+                        project: dep,
+                        version,
+                        cursor,
+                        pending: pending.len(),
+                    });
+                    let release = &dep.versions[version];
+                    walk.selected.insert(dep.id.as_str(), release);
+                    pending.extend(release.requirements());
+                }
+                Err(reason) => {
+                    first_failure.get_or_insert(reason);
+                    loop {
+                        let Some(previous) = choices.pop() else {
+                            return first_failure;
+                        };
+                        let id = previous.project.id.as_str();
+                        walk.selected.remove(id);
+                        pending.truncate(previous.pending);
+                        if previous.version + 1 < previous.project.versions.len()
+                            && !queued.is_some_and(|pins| pins.contains_key(id))
+                        {
+                            cursor = previous.cursor;
+                            start = previous.version + 1;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+            cursor += 1;
+            start = 0;
+        }
+        None
     }
 
     /// A pack installs exactly its pins. A different published build cannot
@@ -834,100 +882,56 @@ impl Index {
         }
     }
 
-    fn missing_dependency_inner<'a>(
+    /// The next matching release, or no new choice when this edge is already satisfied.
+    fn provider<'a>(
         &'a self,
-        project: &'a Project,
-        v: &'a Version,
+        r: &Requirement,
+        start: usize,
+        walk: &Walk<'_>,
         fits: &dyn Fn(&Project, &Version) -> bool,
-        walk: &mut Walk<'a>,
-    ) -> Option<MissingDependency> {
-        let key = (project.id.as_str(), v.version.as_str());
-        if let Some(failed) = walk.failed.get(&key) {
-            return Some(failed.clone());
+    ) -> Result<Option<(&'a Project, usize)>, MissingDependency> {
+        use DependencyFailure as Failure;
+        let Some(dep) = self.project(&r.id) else {
+            return Err(self.unlisted(r));
+        };
+        if !matches!(dep.kind, Kind::Mod | Kind::NativeMod) {
+            return Err(r.missing(Some(dep), Failure::NotMod));
         }
-        // Past these bounds the check gives up and leaves the answer to the install planner.
-        if walk.depth >= MAX_WALK_DEPTH || walk.steps >= MAX_WALK_STEPS {
-            walk.partial += 1;
-            return None;
-        }
-        walk.steps += 1;
-        walk.depth += 1;
-        let partial = walk.partial;
-        let start = walk.order.len();
-        walk.order.push(key.0);
-        walk.selected.insert(key.0, v);
-        let mut missing = None;
-        for r in v.requirements() {
-            use DependencyFailure as Failure;
-            let Some(dep) = self.project(&r.id) else {
-                missing = Some(self.unlisted(r));
-                break;
-            };
-            if !matches!(dep.kind, Kind::Mod | Kind::NativeMod) {
-                missing = Some(r.missing(Some(dep), Failure::NotMod));
-                break;
+        let id = dep.id.as_str();
+        let fixed = walk.queued.and_then(|pins| pins.get(id));
+        if let Some(selected) = walk.selected.get(id).or(fixed) {
+            if !r.accepts(&selected.version, &selected.file.sha256) {
+                return Err(r.missing(Some(dep), Failure::Conflict(selected.version.clone())));
             }
-            let selected = walk
-                .selected
-                .get(dep.id.as_str())
-                .or_else(|| walk.queued?.get(dep.id.as_str()));
-            if let Some(selected) = selected {
-                walk.partial += 1;
-                if !r.accepts(&selected.version, &selected.file.sha256) {
-                    missing =
-                        Some(r.missing(Some(dep), Failure::Conflict(selected.version.clone())));
-                    break;
-                }
+            if walk.selected.contains_key(id) {
+                return Ok(None);
+            }
+        }
+        let range = if r.sha256.is_empty() && !r.version.is_empty() {
+            let req = semver::VersionReq::parse(&r.version)
+                .map_err(|_| r.missing(Some(dep), Failure::NoMatch))?;
+            (req != semver::VersionReq::STAR).then_some(req)
+        } else {
+            None
+        };
+        let mut refused = None;
+        for (i, w) in dep.versions.iter().enumerate().skip(start) {
+            if fixed.is_some_and(|pin| pin.version != w.version || pin.file.sha256 != w.file.sha256)
+                || (!r.sha256.is_empty() && !r.accepts(&w.version, &w.file.sha256))
+                || range.as_ref().is_some_and(|req| {
+                    !crate::dependencies::parse_version(&w.version)
+                        .is_ok_and(|ver| req.matches(&ver))
+                })
+            {
                 continue;
             }
-            let range = if r.sha256.is_empty() && !r.version.is_empty() {
-                let Ok(range) = semver::VersionReq::parse(&r.version) else {
-                    missing = Some(r.missing(Some(dep), Failure::NoMatch));
-                    break;
-                };
-                (range != semver::VersionReq::STAR).then_some(range)
-            } else {
-                None
-            };
-            let mut refused = None;
-            let mut nested = None;
-            let satisfied = dep.versions.iter().any(|w| {
-                if (!r.sha256.is_empty() && !r.accepts(&w.version, &w.file.sha256))
-                    || range.as_ref().is_some_and(|req| {
-                        !crate::dependencies::parse_version(&w.version)
-                            .is_ok_and(|ver| req.matches(&ver))
-                    })
-                {
-                    return false;
-                }
-                if !fits(dep, w) {
-                    refused.get_or_insert(w);
-                    return false;
-                }
-                if let Some(cause) = self.missing_dependency_inner(dep, w, fits, walk) {
-                    nested.get_or_insert(cause);
-                    return false;
-                }
-                true
-            });
-            if !satisfied {
-                missing = Some(nested.unwrap_or_else(|| {
-                    let reason = refused.map_or(Failure::NoMatch, |v| self.refusal(dep, v));
-                    r.missing(Some(dep), reason)
-                }));
-                break;
+            if fits(dep, w) {
+                return Ok(Some((dep, i)));
             }
+            refused.get_or_insert(w);
         }
-        walk.depth -= 1;
-        if let Some(cause) = &missing {
-            for id in walk.order.drain(start..) {
-                walk.selected.remove(id);
-            }
-            if walk.partial == partial {
-                walk.failed.insert(key, cause.clone());
-            }
-        }
-        missing
+        let reason = refused.map_or(Failure::NoMatch, |v| self.refusal(dep, v));
+        Err(r.missing(Some(dep), reason))
     }
 
     /// A project's newest version for Minecraft `game` that wasn't taken down, asks for no

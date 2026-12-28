@@ -2913,6 +2913,26 @@ fn plan_install_honours_a_mods_version_requirement() {
     );
     fs::remove_dir_all(&home).unwrap();
 
+    // The first requirement allows Core 2, but the later dependency needs Core 1.
+    // The planner must select the same compatible graph that the browser offered.
+    let mut siblings = base.clone();
+    siblings.projects = vec![
+        mod_with("app", &["1.0.0"], &[("core", "*"), ("lib", "*")]),
+        mod_with("lib", &["1.0.0"], &[("core", "^1")]),
+        core.clone(),
+    ];
+    let home = scratch("dep-req-siblings");
+    assert!(newest(&siblings, &siblings.projects[0]).is_ok());
+    assert_eq!(
+        planned(&siblings, &empty, &home),
+        [
+            ("core".into(), "1.9.0".into()),
+            ("lib".into(), "1.0.0".into()),
+            ("app".into(), "1.0.0".into()),
+        ]
+    );
+    fs::remove_dir_all(&home).unwrap();
+
     // A requirement nothing satisfies, and one that does not parse, fail before any install.
     for (name, want) in [("dep-req-none", "^3"), ("dep-req-bad", "not a req!!")] {
         let index = {
@@ -3456,6 +3476,32 @@ fn staged_install_activates_mod_with_dependency_or_leaves_previous_set_untouched
     app_proj.name = "App Mod".into();
     app_proj.key = None;
     app_proj.versions = vec![make_version("1.0.0", &app_path, &app_bytes, app_dep)];
+
+    // A different release in the registry cannot satisfy an edge between
+    // two staged members. This batch pins Core 1, but App requires Core 2.
+    let mut pinned = sample();
+    pinned.projects = vec![app_proj.clone(), core_proj.clone()];
+    let steps = [(0, 0), (1, 1)].map(|(i, j)| StagedStep {
+        project: &pinned.projects[i],
+        version: &pinned.projects[i].versions[j],
+        as_dependency: None,
+        staged: None,
+    });
+    let why = install_staged(
+        &pinned,
+        &Files::LOCAL,
+        &steps,
+        &home,
+        |_, _| Ok(None),
+        || Ok(()),
+        &|_, _| {},
+    )
+    .unwrap_err();
+    assert!(
+        why.contains("Core Lib ^2") && why.contains("1.0.0"),
+        "{why}"
+    );
+    assert!(!home.join("horizon-mods/app_mod.hmod").exists());
 
     // 1. Fresh install where `app_mod` fails verification after `core_lib` succeeds:
     // neither mod may be written, enabled, or recorded in mod-browser.json.

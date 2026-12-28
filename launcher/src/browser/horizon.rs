@@ -536,6 +536,9 @@ fn missing_dependency_message(index: &Index, dep: &index::MissingDependency) -> 
         Failure::NoMatch => tr("No published file matches that requirement.").to_owned(),
         Failure::TakenDown(reason) => trf("Taken down: {reason}", &[("reason", reason)]),
         Failure::NotInPack => tr("This modpack doesn't include it.").to_owned(),
+        Failure::SearchLimit => {
+            return trf("{pack}'s dependencies go too deep.", &[("pack", name)])
+        }
         Failure::Conflict(version) => trf(
             "Version {version} was already selected and doesn't match.",
             &[("version", version)],
@@ -1403,6 +1406,7 @@ struct InstallPlanner<'a> {
     index: &'a Index,
     home: &'a Path,
     installed: &'a installed::Installed,
+    root: Option<(&'a index::Project, &'a index::Version)>,
     selected: HashMap<&'a str, &'a index::Version>,
     steps: Vec<InstallStep<'a>>,
     downloads: Option<Downloads<'a>>,
@@ -1474,6 +1478,7 @@ impl<'a> InstallPlanner<'a> {
             index,
             home,
             installed,
+            root: None,
             selected: HashMap::new(),
             steps: Vec::new(),
             downloads: None,
@@ -1512,11 +1517,16 @@ impl<'a> InstallPlanner<'a> {
                 }
                 continue;
             }
+            // Before queuing this candidate, check the rest of the root's
+            // requirements too. A sibling may need an older version of it.
+            let (root, release) = self.root.unwrap_or((p, v));
+            let mut selected = self.selected.clone();
+            selected.insert(p.id.as_str(), v);
             if let Some(dep) = self.index.missing_dependency_with(
-                p,
-                v,
+                root,
+                release,
                 &|p, v| fits(self.index, p, v),
-                Some(&self.selected),
+                Some(&selected),
             ) {
                 missing.get_or_insert(dep);
                 continue;
@@ -1728,6 +1738,9 @@ impl<'a> InstallPlanner<'a> {
                 "{pack}'s dependencies go too deep.",
                 &[("pack", &p.name)],
             ));
+        }
+        if depth == 0 {
+            self.root = Some((p, v));
         }
         self.selected.insert(&p.id, v);
         if matches!(p.kind, index::Kind::Mod | index::Kind::NativeMod) {
@@ -2756,6 +2769,12 @@ fn install_staged_with_jars<G>(
     let mut moved_projects = std::collections::HashSet::new();
     let mut released = std::collections::HashSet::new();
 
+    // A pack and a planned install already chose their releases. Keep every
+    // staged version fixed when checking the requirements of any one member.
+    let staged: HashMap<_, _> = steps
+        .iter()
+        .map(|s| (s.project.id.as_str(), s.version))
+        .collect();
     // Phase 1: Validate, download, verify, and run guards for every step before
     // touching any installed file, horizon-mods.txt, or mod-browser.json.
     for (idx, step) in steps.iter().enumerate() {
@@ -2777,7 +2796,9 @@ fn install_staged_with_jars<G>(
             return Err(format!("{}: {}", p.name, why));
         }
         // Pinned installs can bypass the normal newest-release selector.
-        if let Some(dep) = missing_dependency_for(index, p, v) {
+        if let Some(dep) =
+            index.missing_dependency_with(p, v, &|p, v| fits(index, p, v), Some(&staged))
+        {
             return Err(format!(
                 "{}: {}",
                 p.name,

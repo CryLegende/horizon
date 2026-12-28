@@ -59,7 +59,7 @@ pub(super) enum Event {
     /// A Java mod's check: its jar read, or why it couldn't be.
     Checked((SourceId, String), Result<Box<Check>, String>),
     /// The search generation spans all pages, including when More beats a download.
-    About(Weak<()>, String, Option<horizon::fit::About>),
+    About(Weak<()>, String, Option<Box<horizon::fit::About>>),
     /// Registry files taken down that the launcher turned off.
     TakenDown(Vec<String>),
     /// What the automatic updates did (`horizon::auto`).
@@ -1255,7 +1255,7 @@ impl Launcher {
                     m.results_list.reset();
                 }
                 Event::Loaded(l) => loaded.push(l),
-                Event::About(search, id, about) => m.found_about(&search, id, about),
+                Event::About(search, id, about) => m.found_about(&search, id, about.map(|a| *a)),
                 Event::AutoUpdated(lines) => {
                     if !lines.is_empty() {
                         m.report = Some(lines.join("\n"));
@@ -1417,7 +1417,10 @@ impl Launcher {
                 if about.as_ref().is_some_and(|a| a.checking) {
                     gaps.push(id.clone());
                 }
-                if tx.send(Event::About(discovery.clone(), id, about)).is_err() {
+                if tx
+                    .send(Event::About(discovery.clone(), id, about.map(Box::new)))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -1430,7 +1433,10 @@ impl Launcher {
                     break;
                 }
                 let about = browser.as_ref().and_then(|b| b.about(&id, true));
-                if tx.send(Event::About(discovery.clone(), id, about)).is_err() {
+                if tx
+                    .send(Event::About(discovery.clone(), id, about.map(Box::new)))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -1454,13 +1460,17 @@ impl Launcher {
             let browser = horizon::fit::Browser::new(Some(&instance)).ok();
             let about = browser.as_ref().and_then(|b| b.about(&id, false));
             let gap = about.as_ref().is_some_and(|a| a.checking);
-            let _ = tx.send(Event::About(discovery.clone(), id.clone(), about));
+            let _ = tx.send(Event::About(
+                discovery.clone(),
+                id.clone(),
+                about.map(Box::new),
+            ));
             if let Some(browser) = browser.filter(|_| gap && discovery.strong_count() > 0) {
                 browser.prepare();
                 let _ = tx.send(Event::About(
                     discovery,
                     id.clone(),
-                    browser.about(&id, true),
+                    browser.about(&id, true).map(Box::new),
                 ));
             }
         });

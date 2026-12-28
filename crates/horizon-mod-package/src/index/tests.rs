@@ -538,6 +538,36 @@ fn browser_can_explain_missing_providers_but_drops_invalid_edges() {
 }
 
 #[test]
+fn the_browser_names_a_missing_provider_even_at_the_end_of_a_long_chain() {
+    let mut index = sample();
+    let template = index.projects[0].clone();
+    index.projects = (0..33)
+        .map(|i| {
+            let mut p = template.clone();
+            p.id = format!("p{i}");
+            p.versions[0].dependencies = vec![Requirement {
+                id: if i == 32 {
+                    "absent".into()
+                } else {
+                    format!("p{}", i + 1)
+                },
+                version: "*".into(),
+                sha256: String::new(),
+            }];
+            p
+        })
+        .collect();
+    let browser = Index::parse_for_browser(&serde_json::to_string(&index).unwrap(), false).unwrap();
+    let root = browser.project("p0").unwrap();
+    assert!(browser.installable(root, "26.4.1").is_none());
+    let missing = browser
+        .missing_dependency(root, &root.versions[0], "26.4.1")
+        .unwrap();
+    assert_eq!(missing.id, "absent");
+    assert_eq!(missing.reason, DependencyFailure::Unlisted);
+}
+
+#[test]
 fn a_mod_whose_unpinned_dependency_was_left_out_is_left_out_too() {
     let mut index = sample();
     index.projects[0].versions[0].dependencies = vec![Requirement {
@@ -1414,6 +1444,25 @@ fn missing_dependency_checks_cycles_and_shares_completed_answers() {
         .extend(release("core", "1.0.0", "26.4.1", &[]).versions);
     index.projects = vec![release("app", "1", "26.4.1", &[("lib", "^1")]), lib, core];
     assert!(index.installable(&index.projects[0], "26.4.1").is_some());
+
+    // A requirement in a later sibling narrows App's original choice. Core 1
+    // satisfies both unless another installation already pinned Core 2.
+    let mut core = release("core", "2.0.0", "26.4.1", &[]);
+    core.versions
+        .extend(release("core", "1.0.0", "26.4.1", &[]).versions);
+    index.projects = vec![
+        release("app", "1", "26.4.1", &[("core", "*"), ("lib", "*")]),
+        release("lib", "1.0.0", "26.4.1", &[("core", "^1")]),
+        core,
+    ];
+    let app = &index.projects[0];
+    assert!(index.installable(app, "26.4.1").is_some());
+    let fixed = HashMap::from([("core", &index.projects[2].versions[0])]);
+    let missing = index
+        .missing_dependency_with(app, &app.versions[0], &|_, _| true, Some(&fixed))
+        .unwrap();
+    assert_eq!(missing.id, "core");
+    assert_eq!(missing.reason, DependencyFailure::Conflict("2.0.0".into()));
 
     // Two shared dependencies a level: 2^30 paths, each build checked once.
     index.projects = (0..60)
