@@ -401,6 +401,9 @@ jobs:
         include:
           - name: linux
             os: blacksmith-16vcpu-ubuntu-2204
+          # Linux on ARM (#15597): GitHub's ARM runner, as the build leg.
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
           - name: macos
             mac: true
             os: blacksmith-12vcpu-macos-15
