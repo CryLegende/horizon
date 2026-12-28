@@ -515,13 +515,15 @@ fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() 
     use horizon_release_sign::{sha256_hex, sums_file};
     const KEY: &str = "HORIZON_TEST_PICKER_DOWNLOAD";
     if std::env::var_os(KEY).is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::picker_download_stays_private_until_both_the_file_and_pin_can_be_published",
-            KEY,
-            "1",
-        );
+        for mode in ["success", "failed-rollback"] {
+            let root = tempfile::tempdir().unwrap();
+            run_in_home(
+                root.path(),
+                "instances::tests::picker_download_stays_private_until_both_the_file_and_pin_can_be_published",
+                KEY,
+                mode,
+            );
+        }
         return;
     }
     let Some(asset) = backend::ASSET else { return };
@@ -566,32 +568,91 @@ fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() 
         assert!(!backend::installed().iter().any(|t| t == tag));
     }
     assert!(!dir.exists(), "cancellation must permit a retry");
-    {
-        let mut pending = download();
-        let gone = keys.snapshot(serde_json::json!([]));
-        assert!(pending
-            .publish_in(tag, &gone, || panic!("withdrawn build"))
-            .is_err());
-        assert!(!backend::is_installed(tag));
-        assert_eq!(
-            pending.publish_in(tag, &listed, || Err("pin failed".into())),
-            Err("pin failed".into())
-        );
-        assert!(!backend::is_installed(tag));
-    }
+    let old = NOV_21;
+    picker_build(old);
+    let data = backend::data_dir();
+    let home = backend::game_home().join(OWN).join("guarded");
+    picker_mod(&home, "leaf", false, "", "");
+    put(&home.join("horizon-mods.txt"), "mod.leaf:true\n");
+    let mut store = Store::load(&data).unwrap();
+    store.instances.entry("guarded".into()).or_default().channel = Some(Channel::Stable);
+    store.save(&data).unwrap();
+    let before = fs::read(data.join(FILE)).unwrap();
     let mut pending = download();
     let resources = backend::resources(tag);
     put(&resources.join("horizon-resources.json"), "{}");
     put(&resources.join("registries.json"), r#"{"registry":{}}"#);
     backend::need_prepared(tag).unwrap();
-    pending
-        .publish_in(tag, &listed, || {
-            pin_installed_version(DEFAULT, Some(tag)).map(drop)
+    let publish = |pending: &mut Pending, stop: &picker::Stop| {
+        let _lock = lock_store(&data).unwrap();
+        let pin = picker::Pin {
+            store: Store::load(&data).unwrap(),
+            id: DEFAULT,
+            version: tag,
+            stop,
+        };
+        pending.publish_in(tag, &listed, |p| {
+            pin.install(
+                tag,
+                p,
+                &backend::Settings::load_checked()?,
+                backend::installed_checked()?,
+            )
         })
-        .unwrap();
+    };
+    let gone = keys.snapshot(serde_json::json!([]));
+    assert!(pending
+        .publish_in(tag, &gone, |_| panic!("withdrawn build"))
+        .is_err());
+    let cancelled = picker::Stop::default();
+    assert!(cancelled.cancel());
+    assert!(publish(&mut pending, &cancelled).is_err());
+    assert_eq!(fs::read(data.join(FILE)).unwrap(), before);
+    assert!(!backend::is_installed(tag));
+
+    let inject = |failure: &'static str, rollback: bool| {
+        backend::installation::STEP.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |step| {
+                if matches!(step, "complete" | "picker pin") {
+                    let disk = Store::load(&backend::data_dir())?;
+                    assert_eq!(disk.instances["guarded"].held.on.as_deref(), Some(old));
+                    assert!(disk
+                        .instances
+                        .get(DEFAULT)
+                        .and_then(|m| m.version.as_ref())
+                        .is_none());
+                    assert_eq!(backend::is_installed(tag), step == "picker pin");
+                }
+                if step == failure || (rollback && step == "picker restore") {
+                    return Err(step.to_owned());
+                }
+                Ok(())
+            }));
+        });
+    };
+    for failure in ["complete", "picker pin", "picker sync"] {
+        inject(failure, false);
+        assert_eq!(
+            publish(&mut pending, &picker::Stop::default()),
+            Err(failure.into())
+        );
+        assert!(!backend::is_installed(tag));
+        assert_eq!(fs::read(data.join(FILE)).unwrap(), before);
+    }
+    if std::env::var(KEY).unwrap() == "failed-rollback" {
+        inject("picker sync", true);
+        assert_eq!(
+            publish(&mut pending, &picker::Stop::default()),
+            Err("picker restore".into())
+        );
+    } else {
+        backend::installation::STEP.with(|hook| *hook.borrow_mut() = None);
+        publish(&mut pending, &picker::Stop::default()).unwrap();
+    }
     drop(pending);
     assert!(backend::is_installed(tag));
     assert_eq!(selected().version.as_deref(), Some(tag));
+    assert_eq!(find("guarded").unwrap().resolve_version(None).unwrap(), old);
 }
 
 fn picker_build(tag: &str) {
@@ -622,6 +683,15 @@ fn picker_run(
     offer: Option<picker::Offer>,
     intervene: impl FnOnce(&picker::Stop),
 ) -> Result<String, String> {
+    picker_run_with(choice, offer, intervene, || {})
+}
+
+fn picker_run_with(
+    choice: picker::Choice,
+    offer: Option<picker::Offer>,
+    intervene: impl FnOnce(&picker::Stop),
+    setup: impl FnOnce() + Send,
+) -> Result<String, String> {
     let instance = selected();
     let request = picker::Request {
         current: instance.resolve_version(None).ok(),
@@ -634,7 +704,10 @@ fn picker_run(
     let (messages, _log) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         let run = &stop;
-        let worker = scope.spawn(move || request.run(run, &events, &messages));
+        let worker = scope.spawn(move || {
+            setup();
+            request.run(run, &events, &messages)
+        });
         while let Ok(event) = rx.recv() {
             if let picker::Event::Ready(ready) = event {
                 intervene(&stop);
@@ -726,6 +799,29 @@ fn picker_commits_only_the_prepared_choice_for_the_unchanged_instance() {
     assert_eq!(fs::read(&versions).unwrap(), before);
     picker_build(NOV_22);
 
+    // A real removal can win after the last file checks (the version lock
+    // alone does not exclude it), but not between store validation and pin.
+    const OLDER: &str = "nightly-2026-11-18-ddddddd";
+    picker_build(OLDER);
+    let result = picker_run_with(
+        picker_choice(OLDER),
+        None,
+        |_| (),
+        || {
+            backend::installation::STEP.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(|step| {
+                    if step == "picker before store lock" {
+                        backend::remove(OLDER).unwrap();
+                    }
+                    Ok(())
+                }));
+            });
+        },
+    );
+    assert!(!backend::is_installed(OLDER));
+    assert_eq!(result, Err(backend::version_gone(OLDER)));
+    assert_eq!(fs::read(&versions).unwrap(), before);
+
     let global = backend::data_dir().join("settings.json");
     let original = fs::read(&global).unwrap();
     assert_eq!(picker_run(choose(), None, |_| ()).unwrap(), NOV_22);
@@ -805,6 +901,36 @@ fn picker_offer_requires_the_actual_enabled_artifacts_and_every_dependency() {
     put(&switches, "mod.leaf:true\nmod.leaf:false\nmod.base:true\n");
     assert!(Wanted::load(&home).is_err());
 
+    let folder = home.join("horizon-mods").join("local");
+    put(&switches, "mod.local:true\n");
+    let fingerprint = || crate::native_status::picker_fingerprint(&home, Some(NOV_21));
+    let absent = fingerprint();
+    put(
+        &folder.join("horizon-mod.toml"),
+        "id='local'\nname='Local'\nversion='1.0.0'\napi='0.2'\ncapabilities=['registries']\n",
+    );
+    let project = fingerprint();
+    assert_ne!(absent, project);
+    let unpacked = Wanted::load(&home).unwrap();
+    let uses = folder.join("uses.json");
+    put(&uses, "[]");
+    assert_ne!(project, fingerprint());
+    assert!(!unpacked.unchanged(&home).unwrap());
+    let stamped = Wanted::load(&home).unwrap();
+    put(&uses, "{}");
+    assert!(
+        !stamped.unchanged(&home).unwrap(),
+        "same size, different uses table"
+    );
+    fs::remove_file(uses).unwrap();
+    assert!(unpacked.unchanged(&home).unwrap());
+    let content = folder.join("data/local/test.json");
+    put(&content, "{}");
+    let existing = fingerprint();
+    put(&content, "{\"new\":true}");
+    assert_ne!(fingerprint(), existing);
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(fingerprint(), absent);
     let source = picker_mod(&home, "tools", true, "", "fn first() {}");
     let digest = crate::native_status::digest_of_archive(&source).unwrap();
     let names = ["native-before", "native-expired"];

@@ -14,7 +14,7 @@ pub(super) struct Builds {
 
 struct Probe {
     instance: String,
-    fingerprint: String,
+    fingerprint: (String, u64),
     outdated: bool,
     stop: Arc<Stop>,
     result: Option<Receiver<Option<Offer>>>,
@@ -118,7 +118,7 @@ impl Launcher {
             return;
         };
         let current = self.selected().cloned();
-        let fingerprint = native_status::fingerprint(&instance.home, current.as_deref());
+        let fingerprint = native_status::picker_fingerprint(&instance.home, current.as_deref());
         let outdated = self.settings.show_outdated_versions;
         if self.picker.builds.probe.as_ref().is_some_and(|p| {
             p.instance == instance.id && p.fingerprint == fingerprint && p.outdated == outdated
@@ -150,6 +150,7 @@ impl Launcher {
         if self.preparing
             || self.installing.is_some()
             || self.native_step.is_some()
+            || self.native_tools_install.is_some()
             || self.starting_client.is_some()
             || self.pending_build_import.is_some()
             || self.importing_build
@@ -496,6 +497,17 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [(local, true), ("v0.2.3", false)]
             );
+            this.native_tools_install = Some((
+                other.id.clone(),
+                Some(local.into()),
+                native_mods::BackUp::Ask,
+            ));
+            this.choose_version(instances::DEFAULT, choices[0].clone(), None);
+            assert!(
+                !this.picker.builds.busy(),
+                "the tools retry still owns the build"
+            );
+            assert_eq!(this.native_tools_install.take().unwrap().0, other.id);
             this.choose_version(instances::DEFAULT, choices[0].clone(), None);
             let recv = |this: &Launcher| {
                 this.picker
@@ -514,6 +526,23 @@ mod tests {
                     Event::Finished(result) => panic!("worker ended before commit: {result:?}"),
                 }
             };
+            // A press from a tools card drawn before the switch must neither
+            // claim the continuation nor erase the reason to offer it again.
+            let retry = (
+                other.id.clone(),
+                Some(local.to_owned()),
+                native_mods::BackUp::Ask,
+            );
+            this.native_failed_request = Some(retry.clone());
+            this.native_error = Some("missing tools".into());
+            assert!(!this.begin_tools_install());
+            assert!(this.native_tools_install.is_none());
+            assert!(this.native_failed_request.as_ref() == Some(&retry));
+            assert_eq!(this.native_error.as_deref(), Some("missing tools"));
+            let manifest = resources.join("horizon-resources.json");
+            let previous = fs::read(&manifest).unwrap();
+            assert!(!this.prepare_again(local.into(), None));
+            assert_eq!(fs::read(manifest).unwrap(), previous);
             this.select_instance(&other);
             let _ = ready.send(());
             assert!(matches!(recv(this), Event::Finished(Err(_))));

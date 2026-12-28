@@ -108,7 +108,27 @@ impl Wanted {
                 return Err(missing(&m.id));
             }
             let sha = if path.is_dir() {
-                let files = package.directory_files(&path)?;
+                use horizon_platform::mod_package::mod_surface::uses::USES_FILE;
+                use std::io::Read;
+
+                let mut files = package.directory_files(&path)?;
+                // The packer selects project files, not its generated uses
+                // table. Fit reads that table even from an unpacked mod.
+                let uses = path.join(USES_FILE);
+                match uses.symlink_metadata() {
+                    Ok(meta) if meta.is_file() => {
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(&uses)
+                            .and_then(|f| f.take(manifest::MAX_USES + 1).read_to_end(&mut bytes))
+                            .map_err(|e| format!("{}: {e}", uses.display()))?;
+                        if bytes.len() as u64 > manifest::MAX_USES {
+                            return Err(missing(&m.id));
+                        }
+                        files.insert(USES_FILE.into(), bytes);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    _ => return Err(missing(&m.id)),
+                }
                 native_mods::digest(
                     files
                         .iter()

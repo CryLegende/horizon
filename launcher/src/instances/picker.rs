@@ -1,7 +1,11 @@
 //! Explicit Home version changes. An install, preparation and even a successful
 //! native build are inputs, not permission to move the instance independently.
-use super::{backend, Instance};
-use crate::backend::{installation::Pending, prepare_job::Preparation, Msg};
+use super::{backend, Instance, Store};
+use crate::backend::{
+    installation::{step, Pending},
+    prepare_job::Preparation,
+    Msg,
+};
 use crate::browser::horizon::wanted::{Stamp, Wanted};
 use crate::i18n::{tr, trf};
 use crate::{browser, native_mods, native_status, version_groups};
@@ -323,10 +327,27 @@ impl Request {
             return Err(changed());
         }
         let data = backend::data_dir();
+        step("picker before store lock")?;
         let _lock = super::lock_store(&data)?;
-        let mut store = super::Store::load(&data)?;
+        let mut store = Store::load(&data)?;
         let settings = backend::Settings::load_checked()?;
         let installed = backend::installed_checked()?;
+        // Version locks prevent replacement, not removal. Removal and pruning
+        // hold this store lock through deletion. Recheck both the selected
+        // executable and the base that supplies a native client's resources.
+        let base = selected_build.as_ref().map(|b| &b.base);
+        for required in [
+            pending.is_none().then_some(tag),
+            build.then_some(&actual),
+            base,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !installed.contains(required) {
+                return Err(backend::version_gone(required));
+            }
+        }
         let all = super::list_checked_with_store(&backend::game_home(), &mut store)?;
         let selected = super::selected_in(&all, &settings);
         self.check_selection(selected, &installed, settings.selected.as_deref())?;
@@ -338,37 +359,103 @@ impl Request {
                 return Err(changed());
             }
         }
-        // A directory sync can still fail after atomic replacement. Keep the
-        // former pins and holds until the picker has published both sides.
-        let previous = store.clone();
-        if pending.is_some() {
-            super::mark_followers(
-                tag,
-                crate::held_update::has_mods,
-                &mut store,
-                &settings,
-                installed,
-            )?;
-        }
-        // Even today's Latest is an explicit pin, never a request to follow a channel.
-        let meta = store.instances.entry(selected.id.clone()).or_default();
-        meta.version = Some(actual.clone());
-        meta.held = Default::default();
-        let save = || {
-            if !stop.begin_commit() {
-                return Err(cancelled());
-            }
-            store.persist(&data)?;
-            if let Err(error) = crate::data_location::sync_dir(&data) {
-                previous.persist(&data)?;
-                return Err(format!("{}: {error}", super::FILE));
-            }
-            Ok(())
+        let pin = Pin {
+            store,
+            id: &selected.id,
+            version: &actual,
+            stop,
         };
         match &mut pending {
-            Some(download) => download.publish(tag, save)?,
-            None => save()?,
+            Some(download) => download.publish(tag, |pending| {
+                pin.install(tag, pending, &settings, installed)
+            })?,
+            None => pin.commit(None, None)?,
         }
         Ok(actual)
+    }
+}
+
+/// A change made under `lock_store`, after all files and the instance have
+/// been checked. The store is replaced atomically at each durability boundary.
+pub(super) struct Pin<'a> {
+    pub(super) store: Store,
+    pub(super) id: &'a str,
+    pub(super) version: &'a str,
+    pub(super) stop: &'a Stop,
+}
+
+impl Pin<'_> {
+    pub(super) fn install(
+        mut self,
+        tag: &str,
+        pending: &mut Pending,
+        settings: &backend::Settings,
+        installed: Vec<String>,
+    ) -> Result<(), String> {
+        let original = self.store.clone();
+        let changed = super::mark_followers(
+            tag,
+            crate::held_update::has_mods,
+            &mut self.store,
+            settings,
+            installed,
+        )?;
+        self.commit(Some(pending), changed.then_some(original))
+    }
+
+    fn commit(
+        mut self,
+        mut pending: Option<&mut Pending>,
+        before_holds: Option<Store>,
+    ) -> Result<(), String> {
+        if !self.stop.begin_commit() {
+            return Err(cancelled());
+        }
+        let data = backend::data_dir();
+        let mut replaced = None;
+        let result = (|| {
+            if before_holds.is_some() {
+                self.store.save(&data)?;
+            }
+            if let Some(download) = pending.as_mut() {
+                download.mark()?;
+            }
+            // Even today's Latest is a pin, never a request to follow a channel.
+            let existed = self.store.instances.contains_key(self.id);
+            let meta = self.store.instances.entry(self.id.to_owned()).or_default();
+            let old = (
+                existed,
+                meta.version.replace(self.version.to_owned()),
+                std::mem::take(&mut meta.held),
+            );
+            step("picker pin")?;
+            self.store.persist(&data)?;
+            replaced = Some(old);
+            step("picker sync")?;
+            crate::data_location::sync_dir(&data).map_err(|e| format!("{}: {e}", super::FILE))
+        })();
+        if let Err(error) = result {
+            // Undo writes in reverse order. A failure restoring the protected
+            // store leaves the build in place: the pin may still be visible.
+            if let Some((existed, version, held)) = replaced {
+                if existed {
+                    let meta = self.store.instances.get_mut(self.id).unwrap();
+                    meta.version = version;
+                    meta.held = held;
+                } else {
+                    self.store.instances.remove(self.id);
+                }
+                step("picker restore")?;
+                self.store.save(&data)?;
+            }
+            if let Some(download) = pending {
+                download.retract()?;
+            }
+            if let Some(original) = before_holds {
+                original.save(&data)?;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 }

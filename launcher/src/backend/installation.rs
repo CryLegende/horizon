@@ -329,18 +329,18 @@ impl Pending {
     pub(crate) fn publish(
         &mut self,
         tag: &str,
-        save: impl FnOnce() -> Result<(), String>,
+        commit: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         // A refresh while preparing may have withdrawn the release or moved
         // `nightly`. Accept a retained tag only with the very same signed file.
-        crate::dist::with_snapshot(|snapshot| self.publish_in(tag, &snapshot?, save))
+        crate::dist::with_snapshot(|snapshot| self.publish_in(tag, &snapshot?, commit))
     }
 
     pub(crate) fn publish_in(
         &mut self,
         tag: &str,
         snapshot: &crate::dist::Snapshot,
-        save: impl FnOnce() -> Result<(), String>,
+        commit: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         let releases = snapshot.releases()?;
         let listed = game_releases(releases)
@@ -356,14 +356,30 @@ impl Pending {
         if !self.owns_dir() {
             return Err(version_gone(tag));
         }
-        let marker = self.dir.join(COMPLETE);
-        fs::File::create_new(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
-        if let Err(e) = save() {
-            let _ = fs::remove_file(marker);
-            return Err(e);
-        }
-        self.committed = true;
+        commit(self)?;
         spawn_cache_preparation(tag);
+        Ok(())
+    }
+
+    /// The caller holds the instance store lock and has durably saved the
+    /// followers' holds. From here on a failed pin may already name this build:
+    /// keep it unless the caller proves that it is safe to retract.
+    pub(crate) fn mark(&mut self) -> Result<(), String> {
+        let marker = self.dir.join(COMPLETE);
+        step("complete")?;
+        fs::File::create_new(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+        self.committed = true;
+        crate::data_location::sync_dir(&self.dir).map_err(|e| format!("{}: {e}", marker.display()))
+    }
+
+    pub(crate) fn retract(&mut self) -> Result<(), String> {
+        if self.committed {
+            let marker = self.dir.join(COMPLETE);
+            fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+            self.committed = false;
+            crate::data_location::sync_dir(&self.dir)
+                .map_err(|e| format!("{}: {e}", marker.display()))?;
+        }
         Ok(())
     }
 }

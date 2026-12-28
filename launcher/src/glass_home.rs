@@ -435,12 +435,12 @@ impl Launcher {
     /// version has a newer one, the progress while preparing, updating or starting.
     fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        if self.picker.builds.busy() {
+        let state = self.selected_game_state();
+        if self.picker.builds.busy() && matches!(state, SelectedGameState::Idle) {
             return div()
                 .child(ui::quiet("picker-wait", tr("Getting ready…"), TALL, &t).cursor_default());
         }
         let accent = ui::color(self.look.accent);
-        let state = self.selected_game_state();
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_running = matches!(state, SelectedGameState::SelectedRunning { .. });
         let is_selected_starting = matches!(state, SelectedGameState::SelectedStarting);
@@ -1111,16 +1111,14 @@ impl Launcher {
             None => (self.sheet_version(&instance), None),
         };
         let button = if let Some(outdated_reason) = outdated_chip {
+            let warning = tr("Outdated · Unsupported");
+            let action = tr("Choose a version");
             let tip = match outdated_reason {
-                OutdatedChip::Minecraft(mc_ver) => trf(
-                    "Minecraft {version} is outdated and no longer supported. Choose another version.",
-                    &[("version", &mc_ver)],
+                OutdatedChip::Minecraft(mc_ver) => format!(
+                    "{} — {warning} — {action}",
+                    trf("Minecraft {version}", &[("version", &mc_ver)]),
                 ),
-                OutdatedChip::Legacy => format!(
-                    "{} — {}",
-                    tr("Outdated · Unsupported"),
-                    tr("Choose a version"),
-                ),
+                OutdatedChip::Legacy => format!("{warning} — {action}"),
             };
             let id = SharedString::from("home-version");
             let warn = ui::warn();
