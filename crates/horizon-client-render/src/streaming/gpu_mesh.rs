@@ -367,7 +367,10 @@ impl GpuMesher {
                         c.min_y() == centre.min_y()
                             && c.sections.len() == centre.sections.len()
                             && c.sections.len() <= SECTIONS as usize
-                            && c.block_biomes()
+                            && c.sections.iter().all(|s| {
+                                s.biomes.strategy().kind
+                                    == horizon_core::paletted::Kind::BlockBiomes
+                            })
                     })
             })
     }

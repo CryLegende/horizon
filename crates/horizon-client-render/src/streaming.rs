@@ -2375,9 +2375,13 @@ impl Streaming {
             self.mesh_on_gpu();
         }
     }
-    /// Whether GPU Chunk Loading is on for this level.
+    /// Whether the level has a running GPU light or mesh program.
     pub fn on_gpu(&self) -> bool {
-        self.gpu.is_some()
+        self.shared
+            .gpu_light
+            .get()
+            .is_some_and(gpu_light::GpuLight::is_open)
+            || self.shared.gpu_mesher().is_some_and(|gpu| gpu.is_open())
     }
     fn mesh_on_gpu(&self) {
         let Some((folder, compare)) = &self.gpu else {
@@ -2650,6 +2654,9 @@ impl Streaming {
         s.distant_detail.from = self.distant_detail.from;
         s.mesh = self.mesh;
         s.remote = self.remote;
+        if let Some((folder, compare)) = &self.gpu {
+            s.use_gpu(folder, *compare);
+        }
         // A region's streamer keeps its columns by the level's alias, as this one does.
         s.alias = self.alias.clone();
         s.lod_alias = self.lod_alias.clone();

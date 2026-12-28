@@ -24,8 +24,8 @@ void iceberg(uint biome, int surface_y) {
     int snow_height = 81 + int(next_int_bound(r, 10u));
     uint base = column * 96u;
     for (int y = max(surface_y, high + 1); y >= minimum_surface; y--) {
-        int i = y + 64;
-        if (i > 383) continue;
+        int i = y - MIN_Y;
+        if (i >= int(QUARTS) * 4) continue;
         if (i < 0) break;
         uint word = result_blocks[base + uint(i >> 2)], block = word >> ((i & 3) * 8) & 255u;
         bool fill = block == AIR && y < high && next_double(r) > F64_0_01;
@@ -41,7 +41,7 @@ void iceberg(uint biome, int surface_y) {
     }
     unset = 63u;
     for (uint k = 0u; k < 6u; k++) heights[chunk * 1536u + k * 256u + (column & 255u)] = 0u;
-    for (int i = 383; i >= 0 && unset != 0u; i--) {
+    for (int i = int(QUARTS) * 4 - 1; i >= 0 && unset != 0u; i--) {
         uint block = result_blocks[base + uint(i >> 2)] >> ((i & 3) * 8) & 255u;
         if (block != AIR) height(i, block);
     }

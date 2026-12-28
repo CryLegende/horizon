@@ -41,6 +41,7 @@ float get2(double x, double y) {
     return float(70.0LF * (first + second + third));
 }
 uint color_at(uint biome_, uint kind, ivec2 block_) {
+    if (biome_ >= uint(colors.length()) / 5u) biome_ = PLAINS;
     if (kind == 1u && colors[biome_ * 5u + 4u] != 0u)
         return double(get2(double(block_.x) * 0.0225LF, double(block_.y) * 0.0225LF)) < -0.1LF ? 0x4C763Cu : 0x6A7039u;
     return colors[biome_ * 5u + kind - 1u];

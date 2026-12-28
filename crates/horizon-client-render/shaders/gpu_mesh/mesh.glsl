@@ -237,7 +237,7 @@ void ambient_occlusion(ivec3 g, uint own, uint f_, out float brightness[4], out 
 // --- tints (`Tints`) ---
 /// The biome colour kind (1..4, `gpu_tables::tint`) of a job's cell.
 bool uniform_tint(uint biome, uint kind) {
-    return biome != NO_BIOME && !(kind == 1u && colors[biome * 5u + 4u] != 0u);
+    return biome != NO_BIOME && biome < uint(colors.length()) / 5u && !(kind == 1u && colors[biome * 5u + 4u] != 0u);
 }
 uint biome_tint(uint job, uint cell, uint kind) {
     uint biome = JOB(job, J_BIOME);

@@ -7,6 +7,9 @@ impl Gpu {
     pub fn get(_cache: &Path) -> Result<Arc<Self>, Error> {
         Err("this system has no Vulkan".into())
     }
+    pub fn refuse(&self, _program: u64) {
+        match self.0 {}
+    }
     pub fn name(&self) -> &str {
         match self.0 {}
     }

@@ -212,7 +212,12 @@ fn carvers(parts: &Parts<'_>) -> Result<([u32; 56], [u32; 2]), Error> {
         words.extend(range(&canyon.vertical_rotation)?.map(f32::to_bits));
         words.push(y_scale.to_bits());
         words.extend(spread(&shape.thickness)?.map(f32::to_bits));
-        words.extend(range(&shape.distance_factor)?.map(f32::to_bits));
+        let distance = range(&shape.distance_factor)?;
+        // One tunnel owns 112 path entries. Longer distances must run on the CPU.
+        if !distance.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return Err(other());
+        }
+        words.extend(distance.map(f32::to_bits));
         words.push(shape.width_smoothness as u32);
         words.extend(range(&shape.horizontal_radius_factor)?.map(f32::to_bits));
         words.extend(

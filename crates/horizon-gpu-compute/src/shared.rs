@@ -155,6 +155,15 @@ impl Block {
 }
 impl Drop for Block {
     fn drop(&mut self) {
+        if self
+            .shared
+            .buffer
+            .gpu
+            .abandoned
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
         let free = &mut *(self.shared.free.lock()).unwrap_or_else(PoisonError::into_inner);
         let next = free.partition_point(|part| part.0 < self.at);
         free.insert(next, (self.at, self.len));

@@ -16,7 +16,11 @@ uint depth_distance(uint d, int v) {
     uint off = uint(clamp(max(box_.x - v, v - box_.y), 0, 29000));
     return off * off;
 }
-int depth_of(uint column, int qy) { return int(to_i64(depth_at(ivec3(0, qy * 4 + MIN_Y, 0), climates[column].offset) * 10000.0)); }
+int depth_of(uint column, int qy) {
+    int width = 4 * chunks_nz + 8;
+    ivec2 q = ivec2(int(column) / width, int(column) % width) - 4 + ivec2(chunk_x, chunk_z) * 4;
+    return int(to_i64(depth_at(ivec3(q.x * 4, qy * 4 + MIN_Y, q.y * 4), climates[column].offset) * 10000.0));
+}
 // The nearest leaf: `leaf`'s word (whose flags cover all depths) and its place in `leaves`, and its distance.
 uint nearest(uint column, int qy, out uint index, out uint best) {
     int v = depth_of(column, qy);
@@ -45,11 +49,11 @@ bool as_near(uint i, uint column, int qy, uint best) {
     Leaf l = leaves[i];
     uint d = 0u;
     while (i >= depth_start(d + 1u)) d++;
-    uint far = depth_distance(d, depth_of(column, qy)) + l.offset * l.offset;
+    uint far = depth_distance(d, depth_of(column, qy)) + min(l.offset, 29000u) * min(l.offset, 29000u);
     for (int k = 0; k < 5; k++) {
         int v = climates[column].at[k];
         uint off = uint(clamp(max(int(l.box_[k].x) - v, v - int(l.box_[k].y)), 0, 29000));
-        far += off * off;
+        far = min(far, FAR) + off * off;
     }
     return far == best;
 }
@@ -62,6 +66,11 @@ uint settle(ivec2 chunk, uint place) {
     while (j > 0u) {
         ivec3 q = QUART(j);
         if ((nearest(COLUMN(q), q.y, index, best) >> 24 & 1u) == 0u) break;
+        // A long tied run would take quadratic work. Discard this tile and let the CPU settle it.
+        if (place - j >= 64u) {
+            atomicOr(overflow, 8u);
+            return 0u;
+        }
         j--;
     }
     if (j == 0u) nearest(COLUMN(ivec3(0)), 0, index, best);

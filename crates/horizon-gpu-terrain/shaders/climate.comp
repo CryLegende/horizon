@@ -18,11 +18,12 @@ void main() {
         uint best = ~0u, leaf = 0u, index = 0u;
         for (uint i = depth_start(d), end = depth_start(d + 1u); i < end; i++) {
             Leaf l = leaves[i];
-            // No axis can be off by more than 29000 at the nearest leaf (`biomes.comp` checks), and five of
-            // those and the depth's fit 32 bits.
+            // Five clamped squares fit in a uint. Saturate before adding the offset:
+            // a winning distance at or above 29000 squared sends the tile to the CPU.
             #define AXIS(k, v) uint d##k = uint(clamp(max(int(l.box_[k].x) - v, v - int(l.box_[k].y)), 0, 29000));
             AXIS(0, a0) AXIS(1, a1) AXIS(2, a2) AXIS(3, a3) AXIS(4, a4)
-            uint far = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + l.offset * l.offset;
+            uint axes = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4;
+            uint far = min(axes, 29000u * 29000u) + min(l.offset, 29000u) * min(l.offset, 29000u);
             uint name = uint(l.order) | uint(l.biome) << 16;
             if (far < best) {
                 best = far;

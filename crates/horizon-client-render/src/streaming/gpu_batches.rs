@@ -8,7 +8,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
     thread::JoinHandle,
@@ -90,6 +90,7 @@ struct State<W: Work> {
 }
 struct Shared<W: Work> {
     work: W,
+    program: OnceLock<(Arc<Gpu>, u64)>,
     state: Mutex<State<W>>,
     changed: Condvar,
     open: AtomicBool,
@@ -101,6 +102,7 @@ impl<W: Work> Shared<W> {
     fn new(work: W) -> Self {
         Self {
             work,
+            program: OnceLock::new(),
             state: Mutex::new(State {
                 filling: None,
                 ready: VecDeque::new(),
@@ -127,8 +129,12 @@ impl<W: Work> Shared<W> {
             None => _ = self.counts.compared.fetch_add(1, Relaxed),
             Some(what) => {
                 log::error!("Horizon: {} from the GPU: {what}", W::NAME);
-                // In this order for the drop of `Batches`, which waits for the thread to refuse the program.
-                self.counts.wrong.fetch_add(1, Relaxed);
+                // Results can outlive the batch thread and its Kit.
+                if self.counts.wrong.fetch_add(1, Relaxed) == 0
+                    && let Some((gpu, program)) = self.program.get()
+                {
+                    gpu.refuse(*program);
+                }
                 self.open.store(false, Relaxed);
                 // The lock, so that the thread doesn't miss it.
                 drop(self.lock());
@@ -292,6 +298,7 @@ impl<W: Work> Shared<W> {
     ) -> Result<(), Error> {
         let start = Instant::now();
         let gpu = Gpu::get(&folder)?;
+        let _ = self.program.set((gpu.clone(), program.fingerprint()));
         let mut kit = Kit::open(&gpu, program)?;
         self.comparing.store(compare || !kit.proven(), Relaxed);
         log::info!(
@@ -318,7 +325,6 @@ impl<W: Work> Shared<W> {
     /// Whether the results so far let the program go on.
     fn settle(&self, kit: &mut Kit, compare: bool) -> Result<(), Error> {
         if self.counts.wrong.load(Relaxed) > 0 {
-            kit.refuse();
             return Err("it was not the CPU's".into());
         }
         if !kit.proven() && self.counts.compared.load(Relaxed) >= W::PROOF {
@@ -395,6 +401,11 @@ impl<W: Work> Shared<W> {
             }
             other => {
                 self.counts.refused.fetch_add(count, Relaxed);
+                // A failed fence can leave this frame in use on the device.
+                // Stop new writers before returning it and waking parked jobs.
+                if other.is_err() {
+                    self.lock().closed = true;
+                }
                 drop(lent);
                 batch.done.into_iter().for_each(|done| done(None));
                 horizon_threads::jobs::pool().notify();

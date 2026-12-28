@@ -142,7 +142,14 @@ fn face(f: &BakedFace, animated: &HashMap<u16, u32>) -> Result<[u32; FACE], Erro
         p.abs() <= 32.0 && (p * 16.0).fract() == 0.0 && p.to_bits() != (-0.0f32).to_bits()
     });
     let record = packed::pack_quad(&quad, packed::WHITE).filter(|r| r[5] & packed::RECT == 0);
-    let cube = record.filter(|_| fixed);
+    // The cube shader encodes each coordinate as just the near or far face.
+    let cube = record.filter(|_| {
+        fixed
+            && q.positions
+                .iter()
+                .flatten()
+                .all(|p| (0.0..=1.0).contains(p))
+    });
     if q.tint_index >= 14 || f.layer >= 1 << 15 {
         return Err("a face's tint or sprite number".into());
     }
@@ -207,6 +214,9 @@ pub fn export(
     nether: bool,
 ) -> Result<Export, Error> {
     let states = tables.info.len();
+    if states > usize::from(u16::MAX) + 1 || biomes.list.is_empty() {
+        return Err("the block or biome registry does not fit the mesh tables".into());
+    }
     let animated: Vec<u16> = (0..OPAQUE_LAYER)
         .filter(|&l| tables.is_animated(l))
         .collect();
@@ -295,7 +305,7 @@ pub fn export(
             faces.extend(face(f, &index)?);
         }
     }
-    let (shapes, joins) = tables.visibility.export_joins();
+    let (shapes, joins) = tables.visibility.export_joins()?;
     let mut join_bits = vec![0u32; joins.len().div_ceil(32)];
     for (i, _) in joins.iter().enumerate().filter(|j| *j.1) {
         join_bits[i / 32] |= 1 << (i % 32);

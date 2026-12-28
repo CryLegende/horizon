@@ -121,6 +121,7 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     counts: Counts,
+    program: OnceLock<(Arc<Gpu>, u64)>,
     /// Whether every chunk is made on the CPU too, and compared.
     comparing: AtomicBool,
 }
@@ -366,6 +367,7 @@ impl GpuTerrain {
             state: Mutex::new(State::Asleep),
             changed: Condvar::new(),
             counts: Counts::default(),
+            program: OnceLock::new(),
             comparing: AtomicBool::new(true),
         });
         let its = shared.clone();
@@ -390,7 +392,15 @@ impl GpuTerrain {
         let (theirs, worker) = (tiles.clone(), generator.worker());
         let preparing = std::thread::Builder::new()
             .name("gpu prepare".into())
-            .spawn(move || theirs.prepare_ahead(worker))?;
+            .spawn(move || theirs.prepare_ahead(worker));
+        let preparing = match preparing {
+            Ok(handle) => handle,
+            Err(why) => {
+                shared.set(State::Broken);
+                let _ = thread.join();
+                return Err(why.into());
+            }
+        };
         Ok(Self {
             shared,
             tiles,
@@ -492,7 +502,11 @@ impl GpuTerrain {
         tile.index(pos)?;
         let broken = |why: &dyn std::fmt::Display| {
             log::error!("Horizon: chunk {} {} from the GPU: {why}", pos.x, pos.z);
-            self.counts().wrong_chunks.fetch_add(1, Relaxed);
+            if self.counts().wrong_chunks.fetch_add(1, Relaxed) == 0
+                && let Some((gpu, program)) = self.shared.program.get()
+            {
+                gpu.refuse(*program);
+            }
             self.shared.set(State::Broken);
         };
         if self.shared.state() == State::Broken {
@@ -500,7 +514,6 @@ impl GpuTerrain {
         }
         // One chunk in 256 always is, as a data pack can bring the proven shaders something new.
         let compared = (pos.x | pos.z) & 15 == 0 || self.shared.comparing.load(Relaxed);
-        // First, so that its biomes are the ones in the generator's cache.
         let cpu = compared.then(|| worker.generate_proto(pos));
         let made = match worker.gpu_proto(tile, pos, prepared) {
             Ok(made) => made,
@@ -607,6 +620,7 @@ fn work(
         level,
     } = terrain;
     let gpu = Gpu::get(folder)?;
+    let _ = shared.program.set((gpu.clone(), program.fingerprint()));
     let kit = Kit::open(&gpu, program)?;
     shared.comparing.store(compare || !kit.proven(), Relaxed);
     log::info!(

@@ -56,12 +56,17 @@ The deflater takes about 140 MB of video memory and the second terrain tile 140 
 - **The shaders are exact.** `tools/gpu_shaders.py` forbids contraction in every float operation and fixes the rounding.
   Java's `Math` is done in integers or `f64` where `f32` would differ.
 - **A device proves itself.** Until a program has made enough results on this device and driver (512 chunks, 512
-  columns, 4096 sections), the CPU makes them too, they are compared, and the CPU's are used. One difference, or three
-  starts that ended in a crash, and that program is refused on this device until the shaders or the driver change. After that, one column in 256 is still
-  compared, as a data or resource pack can bring something new.
+  columns, 4096 sections), the CPU makes them too, they are compared, and the CPU's are used. After that, one column
+  in 256 is still compared, as a data or resource pack can bring something new. The CPU always fills its own biome
+  cache so a rejected GPU result cannot affect a later comparison.
+- **A mismatch disables the program.** Even a comparison that finishes after a world closes records a separate
+  `.refused` file for that program and driver. Another worker finishing its checks cannot clear it. Three starts
+  that ended in a crash also disable the program until the shaders or driver change.
 - **Compressed chunks are read back.** The first 512 streams on a device, and one in 256 after that, must inflate to
   what went in. If one doesn't, the CPU compresses its whole batch, and the GPU's deflater is refused on this device.
-- **Errors go to the CPU.** A lost device, a full list or no memory costs time, never a chunk.
+- **Errors go to the CPU.** A full list or a long run of tied biomes sends the tile back to the CPU. If waiting
+  for a Vulkan fence fails or takes more than five seconds, GPU chunk loading stops for the rest of the process.
+  The game keeps the compute allocations until exit because the driver may still be using them.
 - `HORIZON_CHECK_GPU_CHUNKS=1` compares everything, always.
 
 ## Shaders and game data

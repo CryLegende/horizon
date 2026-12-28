@@ -12,6 +12,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -82,12 +83,14 @@ def digest(path):
 
 def compile_one(path):
     target = path.parent / "spv" / f"{path.stem}.spv"
-    raw = target.with_suffix(".raw")
-    # No -O: it may fold and reorder what must stay exact, and drops the functions the game calls. The driver optimises.
-    subprocess.run(["glslc", "--target-env=vulkan1.3", "-fshader-stage=compute", str(path), "-o", str(raw)], check=True)
-    target.write_bytes(exact(raw.read_bytes()))
-    raw.unlink()
-    subprocess.run(["spirv-val", "--target-env", "vulkan1.3", "--scalar-block-layout", str(target)], check=True)
+    # Keep the last validated shader until both compilation and validation succeed.
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        raw = Path(directory) / target.name
+        # No -O: it may reorder arithmetic and drop functions the game calls.
+        subprocess.run(["glslc", "--target-env=vulkan1.3", "-fshader-stage=compute", str(path), "-o", str(raw)], check=True)
+        raw.write_bytes(exact(raw.read_bytes()))
+        subprocess.run(["spirv-val", "--target-env", "vulkan1.3", "--scalar-block-layout", str(raw)], check=True)
+        raw.replace(target)
 
 
 def main():

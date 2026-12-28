@@ -228,6 +228,11 @@ pub fn terrain(parts: &Parts<'_>) -> Result<Terrain, Error> {
         SamplerShape::Constant(0.0) => (None, router(RouterField::Depth)),
         _ => return Err("the biomes' depth is not a gradient and an offset".into()),
     };
+    if matches!(parts.biomes, Biomes::End(_))
+        && !graph.independent_of_y(router(RouterField::Erosion))?
+    {
+        return Err("the End biome source needs erosion at each height".into());
+    }
     let climate = [
         offset,
         router(RouterField::Temperature),

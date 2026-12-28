@@ -252,16 +252,15 @@ impl FaceVisibility {
     }
     /// The number of face shapes, and by `own * shapes + neighbour`
     /// whether a face shows against its neighbour's (`should_render_face`'s join).
-    pub fn export_joins(&self) -> (usize, Vec<bool>) {
+    pub fn export_joins(&self) -> Result<(usize, Vec<bool>), horizon_core::geometry::ShapeError> {
         let n = self.faces.len();
         let joins = (0..n * n)
             .map(|i| {
                 let (own, neighbour) = (&self.faces[i / n], &self.faces[i % n]);
                 own.join_is_not_empty(neighbour, ShapeOp::ONLY_FIRST)
-                    .unwrap_or(true)
             })
-            .collect();
-        (n, joins)
+            .collect::<Result<_, _>>()?;
+        Ok((n, joins))
     }
     /// The state's occlusion face toward `direction` (`getFaceOcclusionShape`) and
     /// its shared ID: 0 is the empty singleton, 1 the full-block singleton.

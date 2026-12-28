@@ -162,7 +162,7 @@ pub(super) fn write_sections(
         out.push(y as u8);
 
         let biome_name = |out: &mut Vec<u8>, id: u32| {
-            string_bytes(out, &biomes.saved_name(id as u16));
+            palette_string(out, &biomes.saved_name(id as u16))?;
             Ok((8, 1))
         };
         named(out, 10, "biomes");
@@ -189,7 +189,7 @@ pub(super) fn write_sections(
                     Ok((scratch[0], tag_count(&tag)))
                 } else {
                     let name = registry.state(BlockStateId(id));
-                    string_bytes(out, name.map_or("minecraft:air", |state| &state.name));
+                    palette_string(out, name.map_or("minecraft:air", |state| &state.name))?;
                     Ok((8, 1))
                 }
             })
@@ -258,7 +258,19 @@ pub(super) fn named(out: &mut Vec<u8>, id: u8, name: &str) {
     string_bytes(out, name);
 }
 
-/// A string's payload. Block and biome names are identifiers, so ASCII.
+/// Retained names from a save need not be valid identifiers. Let the NBT writer
+/// handle modified UTF-8 and its encoded length limit outside the ASCII fast path.
+fn palette_string(out: &mut Vec<u8>, text: &str) -> io::Result<()> {
+    if text.len() <= u16::MAX as usize && text.is_ascii() && !text.as_bytes().contains(&0) {
+        string_bytes(out, text);
+    } else {
+        let bytes = nbt::write_network(&string(text), Limits::saved())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        out.extend_from_slice(&bytes[1..]);
+    }
+    Ok(())
+}
+
 fn string_bytes(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(&(text.len() as u16).to_be_bytes());
     out.extend_from_slice(text.as_bytes());
@@ -331,6 +343,9 @@ pub(super) mod tests {
         chunk.set(3, 70, 2, 1);
         let section = Arc::make_mut(&mut chunk.sections[8]);
         section.biomes.set(5, 1);
+        section
+            .biomes
+            .set(6, u32::from(biomes.saved_id("gone:\0😀")));
         section.light = crate::chunk::Light::Uniform(0x3c);
         for tables in [None, Some(&tables)] {
             let shape = LevelShape::OVERWORLD;

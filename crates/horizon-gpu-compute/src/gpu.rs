@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
     },
 };
 
@@ -26,6 +26,9 @@ pub struct Gpu {
     pub(crate) family: u32,
     queues: Vec<Mutex<vk::Queue>>,
     next_queue: AtomicUsize,
+    // After a fence fails, retain Vulkan allocations until process exit. The driver
+    // may still be using any of the buffers bound to the failed submission.
+    pub(crate) abandoned: AtomicBool,
     /// The driver's compiled shaders, on disk between runs.
     pub(crate) pipelines: vk::PipelineCache,
     saved: Mutex<usize>,
@@ -52,6 +55,9 @@ unsafe impl Send for Buffer {}
 unsafe impl Sync for Buffer {}
 impl Drop for Buffer {
     fn drop(&mut self) {
+        if self.gpu.abandoned.load(Relaxed) {
+            return;
+        }
         // SAFETY: a `Kit` waits for each of its runs, so nothing on the GPU uses the buffer.
         unsafe {
             self.gpu.device.destroy_buffer(self.handle, None);
@@ -72,6 +78,8 @@ impl Buffer {
 
 struct Found {
     physical: vk::PhysicalDevice,
+    family: u32,
+    count: u32,
     properties: vk::PhysicalDeviceProperties,
     identity: u64,
 }
@@ -82,12 +90,21 @@ impl Gpu {
     pub fn get(folder: &Path) -> Result<Arc<Self>, Error> {
         // Never closed: drivers have crashed when the process ended while a device was being destroyed.
         static GPU: OnceLock<Result<Arc<Gpu>, String>> = OnceLock::new();
-        GPU.get_or_init(|| match Self::open(folder) {
-            Ok(gpu) => Ok(Arc::new(gpu)),
-            Err(why) => Err(why.to_string()),
-        })
-        .clone()
-        .map_err(Into::into)
+        let gpu = GPU
+            .get_or_init(|| match Self::open(folder) {
+                Ok(gpu) => Ok(Arc::new(gpu)),
+                Err(why) => Err(why.to_string()),
+            })
+            .clone()
+            .map_err(Error::from)?;
+        gpu.available()?;
+        Ok(gpu)
+    }
+    pub(crate) fn available(&self) -> Result<(), Error> {
+        if self.abandoned.load(Relaxed) {
+            return Err("a compute submission did not finish".into());
+        }
+        Ok(())
     }
     pub fn name(&self) -> &str {
         &self.name
@@ -171,7 +188,14 @@ impl Gpu {
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
+            let families = instance.get_physical_device_queue_family_properties(physical);
+            let (family, queue) = families.iter().enumerate().find(|(_, f)| {
+                f.queue_flags.contains(vk::QueueFlags::COMPUTE)
+                    && !f.queue_flags.contains(vk::QueueFlags::GRAPHICS)
+            })?;
             able.then_some(Found {
+                family: family as u32,
+                count: queue.queue_count.min(QUEUES),
                 physical,
                 properties,
                 identity,
@@ -184,25 +208,17 @@ impl Gpu {
         // SAFETY: as `open`.
         unsafe {
             let Found {
+                family,
+                count,
                 physical,
                 properties,
                 identity,
             } = (instance.enumerate_physical_devices()?.into_iter())
                 .find_map(|d| Self::able(&instance, d))
-                .ok_or("no graphics card with 6 GB that computes exactly as the CPU does")?;
-            let families = instance.get_physical_device_queue_family_properties(physical);
-            let compute = |graphics: bool| {
-                families.iter().position(|f| {
-                    f.queue_flags.contains(vk::QueueFlags::COMPUTE)
-                        && f.queue_flags.contains(vk::QueueFlags::GRAPHICS) == graphics
-                })
-            };
-            // Without a queue only for computing, long runs would hold up the frames.
-            let family = compute(false).ok_or("no queue of its own to compute on")?;
-            let count = families[family].queue_count.min(QUEUES);
+                .ok_or("no suitable 6 GB graphics card with a dedicated compute queue")?;
             let priorities = vec![0.5; count as usize];
             let queues = [vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(family as u32)
+                .queue_family_index(family)
                 .queue_priorities(&priorities)];
             let features = vk::PhysicalDeviceFeatures::default()
                 .shader_float64(true)
@@ -248,14 +264,15 @@ impl Gpu {
             };
             Ok(Self {
                 queues: (0..count)
-                    .map(|i| Mutex::new(device.get_device_queue(family as u32, i)))
+                    .map(|i| Mutex::new(device.get_device_queue(family, i)))
                     .collect(),
                 next_queue: AtomicUsize::new(0),
                 _entry: entry,
                 instance,
                 physical,
                 device,
-                family: family as u32,
+                family,
+                abandoned: AtomicBool::new(false),
                 pipelines,
                 saved: Mutex::new(cached.len()),
                 folder: folder.to_owned(),
@@ -280,6 +297,7 @@ impl Gpu {
         fence: vk::Fence,
     ) -> Result<(), Error> {
         let queue = self.queues[queue].lock().expect("a queue's lock");
+        self.available()?;
         // SAFETY: the caller recorded `commands` and waits for `fence`; the lock keeps others off the queue.
         unsafe {
             self.device.queue_submit(
@@ -317,6 +335,9 @@ impl Gpu {
     /// counts as a try, and too many of those without [`Self::prove`] are an error.
     pub(crate) fn proven(&self, program: u64) -> Result<bool, Error> {
         let mark = self.mark(program);
+        if self.folder.join(format!("{mark}.refused")).exists() {
+            return Err("it gave a wrong result on this driver before".into());
+        }
         let said = fs::read_to_string(self.folder.join(&mark)).unwrap_or_default();
         if said == "proven" {
             return Ok(true);
@@ -332,8 +353,15 @@ impl Gpu {
         self.write(&self.mark(program), b"proven");
     }
     /// The program gave something else than the CPU: it is never used again with this driver.
-    pub(crate) fn refuse(&self, program: u64) {
-        self.write(&self.mark(program), TRIES.to_string().as_bytes());
+    pub fn refuse(&self, program: u64) {
+        // A different kit can still finish a proof or drop its pending attempt.
+        // Neither operation owns this marker, even across processes.
+        let mark = self.mark(program);
+        let _ = fs::create_dir_all(&self.folder);
+        if let Err(why) = fs::File::create(self.folder.join(format!("{mark}.refused"))) {
+            log::warn!("Horizon: cannot remember GPU refusal: {why}");
+        }
+        self.write(&mark, TRIES.to_string().as_bytes());
     }
     /// A start that ended well, but too soon to prove anything, is no try.
     pub(crate) fn forget(&self, program: u64) {

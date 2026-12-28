@@ -391,6 +391,21 @@ impl<'a> Graph<'a> {
         }) as u32)
     }
 
+    /// The End shader looks up one erosion value for a whole column.
+    pub fn independent_of_y(&mut self, sampler: &'a Sampler) -> Result<bool, Error> {
+        Ok(match *self.shape(sampler)? {
+            SamplerShape::Constant(_) | SamplerShape::EndIslands(_) => true,
+            SamplerShape::Slice { axes, .. } => axes[1].is_some(),
+            SamplerShape::Cache(input) | SamplerShape::Unary { input, .. } => {
+                self.independent_of_y(input)?
+            }
+            SamplerShape::Binary { left, right, .. } => {
+                self.independent_of_y(left)? && self.independent_of_y(right)?
+            }
+            _ => false,
+        })
+    }
+
     fn only_y(&mut self, sampler: &'a Sampler) -> Result<bool, Error> {
         Ok(match *self.shape(sampler)? {
             SamplerShape::Constant(_) => true,

@@ -222,6 +222,29 @@ fn indices_below(words: &[u64], bits: u32, len: usize) -> bool {
     over == 0
 }
 
+/// A bad per-slot count would underflow on a subsequent block edit, even
+/// when all indices are valid and the counts add up to a full section.
+fn checked_counts(words: &[u64], bits: u32, reported: &[u32]) -> Option<Vec<u16>> {
+    if !indices_below(words, bits, reported.len()) {
+        return None;
+    }
+    let mut counts = vec![0u16; reported.len()];
+    let mask = (1 << bits) - 1;
+    let mut remaining = 4096;
+    for &word in words {
+        let fields = remaining.min(64 / bits);
+        for i in 0..fields {
+            counts[((word >> (bits * i)) & mask) as usize] += 1;
+        }
+        remaining -= fields;
+    }
+    counts
+        .iter()
+        .map(|&n| u32::from(n))
+        .eq(reported.iter().copied())
+        .then_some(counts)
+}
+
 impl Tile {
     /// The place of a chunk of this tile, unless the GPU left it to the CPU.
     pub fn index(&self, pos: ChunkPos) -> Option<usize> {
@@ -234,7 +257,7 @@ impl Tile {
     }
     fn section(
         &self,
-        registry: &'static BlockRegistry,
+        data: &GeneratorData,
         chunk: usize,
         section: usize,
     ) -> Result<Section, GeneratorError> {
@@ -242,7 +265,7 @@ impl Tile {
         let [low, high, start, baked] = [0, 1, 2, 3].map(|i| self.sections[at + i]);
         let broken = || stage("gpu")("not a section");
         let mut held = u64::from(low) | u64::from(high & 255) << 32;
-        let air = held & 1 != 0;
+        let registry = data.registry;
         let mut palette = Vec::with_capacity(held.count_ones() as usize);
         while held != 0 {
             palette.push(*(self.palette.get(held.trailing_zeros() as usize)).ok_or_else(broken)?);
@@ -254,11 +277,9 @@ impl Tile {
             self.packed.get(at - words..at).ok_or_else(broken)
         };
         let (blocks, air_count) = if palette.len() < 2 {
-            let air_count = if air { 4096 } else { 0 };
-            {
-                let block = *palette.first().ok_or_else(broken)?;
-                (BlockSection::uniform(block, registry), air_count)
-            }
+            let block = *palette.first().ok_or_else(broken)?;
+            let air_count = if data.states.get(block).air { 4096 } else { 0 };
+            (BlockSection::uniform(block, registry), air_count)
         } else {
             // `pack.comp` wrote what `BlockSection` stores: its words, then its counts.
             let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4);
@@ -266,13 +287,13 @@ impl Tile {
             let words = (words.as_chunks::<2>().0.iter())
                 .map(|&[low, high]| u64::from(low) | u64::from(high) << 32)
                 .collect::<Vec<_>>();
-            if !indices_below(&words, bits, palette.len()) {
-                return Err(broken());
-            }
-            let counts: Vec<u16> = (take(palette.len())?.iter())
-                .map(|&count| count as u16)
-                .collect();
-            let air_count = if air { counts[0] } else { 0 };
+            let counts = checked_counts(&words, bits, take(palette.len())?).ok_or_else(broken)?;
+            let air_count = palette
+                .iter()
+                .zip(&counts)
+                .filter(|(state, _)| data.states.get(**state).air)
+                .map(|(_, &count)| count)
+                .sum();
             let blocks = BlockSection::from_packed(palette, counts, bits as u8, words, registry);
             (blocks, air_count)
         };
@@ -474,16 +495,14 @@ where
             biomes.set_section(section, values);
         }
         let biomes = Arc::new(biomes);
-        // The CPU's stay if it made this chunk too, to compare.
-        if self.biome_cache.get(&(pos.x, pos.z)).is_none() {
-            self.biome_cache.insert((pos.x, pos.z), biomes.clone());
-        }
+        // Keep the tile's biomes private to this candidate. CPU comparisons, neighbours
+        // and retries must only see independently generated entries in biome_cache.
         let mut sections = Vec::with_capacity(count);
         let mut non_air = Vec::with_capacity(count);
         let mut updates = Vec::with_capacity(count);
         let mut baked = Vec::with_capacity(count);
         for section in 0..count {
-            let made = tile.section(data.registry, index, section)?;
+            let made = tile.section(data, index, section)?;
             sections.push(made.blocks);
             non_air.push(made.non_air);
             updates.push(made.updates);
@@ -623,6 +642,14 @@ impl ProtoChunk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_must_match_the_referenced_slots() {
+        let mut words = [0; 256];
+        words[255] = 1 << 60;
+        assert_eq!(checked_counts(&words, 4, &[4095, 1]), Some(vec![4095, 1]));
+        assert_eq!(checked_counts(&words, 4, &[4096, 0]), None);
+    }
 
     #[test]
     fn an_index_past_the_palette_is_seen_wherever_it_is() {

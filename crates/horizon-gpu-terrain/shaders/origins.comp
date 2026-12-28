@@ -78,7 +78,7 @@ void canyon(inout Legacy r, Canyon c, ivec2 origin) {
         return;
     }
     float factor = 1.0;
-    for (uint i = 0u; i < 384u; i++) {
+    for (uint i = 0u; i < NOISE_HEIGHT; i++) {
         if (i == 0u || next_int_bound(local, c.smoothness) == 0) {
             float a = next_float(local);
             float b = next_float(local);

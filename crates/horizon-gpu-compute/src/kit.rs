@@ -58,6 +58,7 @@ pub struct Kit {
     /// A timestamp for each [`Step::Time`], and the last run's.
     clock: vk::QueryPool,
     clocks: Vec<u64>,
+    active_clocks: usize,
     awake: Option<Awake>,
 }
 
@@ -65,6 +66,7 @@ impl Kit {
     /// Compiles the program, which can take seconds the first time. It has no memory yet: see
     /// [`Self::wake`].
     pub fn open(gpu: &Arc<Gpu>, program: Program) -> Result<Self, Error> {
+        gpu.available()?;
         let most = gpu.limits.max_per_stage_descriptor_storage_buffers;
         if program.bind.len() as u32 > most {
             return Err(format!("a shader of this device sees {most} buffers at most").into());
@@ -89,6 +91,7 @@ impl Kit {
             fence: vk::Fence::null(),
             clock: vk::QueryPool::null(),
             clocks: Vec::new(),
+            active_clocks: 0,
             awake: None,
         };
         kit.make()?;
@@ -201,6 +204,7 @@ impl Kit {
             fence: vk::Fence::null(),
             clock: vk::QueryPool::null(),
             clocks: Vec::new(),
+            active_clocks: 0,
             awake: None,
         };
         kit.make()?;
@@ -229,6 +233,7 @@ impl Kit {
     /// Takes the memory the program needs, unless it has it. The frames are the program's inputs and
     /// outputs.
     pub fn wake(&mut self) -> Result<Vec<Arc<Frame>>, Error> {
+        self.gpu.available()?;
         if let Some(awake) = &self.awake {
             return Ok(awake.frames.clone());
         }
@@ -321,14 +326,14 @@ impl Kit {
     }
     fn submit(&self, commands: vk::CommandBuffer) -> Result<(), Error> {
         let device = &self.gpu.device;
-        // SAFETY: the command buffer is recorded and not in use, and is waited for; a device that doesn't
-        // finish in time is waited for once more, since what it uses may be freed next.
+        // SAFETY: wait only for this submission. If completion is uncertain, abandon the
+        // process-wide compute device before dropping any of its pending resources.
         unsafe {
             device.reset_fences(&[self.fence])?;
             self.gpu.submit(self.queue, commands, self.fence)?;
             let done = device.wait_for_fences(&[self.fence], true, PATIENCE);
-            if done == Err(vk::Result::TIMEOUT) {
-                let _ = device.device_wait_idle();
+            if done.is_err() {
+                self.gpu.abandoned.store(true, Relaxed);
             }
             Ok(done?)
         }
@@ -423,16 +428,28 @@ impl Kit {
         used: &[(&str, u64)],
         elsewhere: &mut Elsewhere<'_>,
     ) -> Result<Vec<u64>, Error> {
+        self.gpu.available()?;
+        let times = self
+            .program
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::Time))
+            .count();
+        if times > self.clocks.len() {
+            return Err("too many timestamps for the query pool".into());
+        }
+        self.active_clocks = 0;
         let done = self.steps(frame, used, elsewhere);
-        if done.is_ok() && !self.clocks.is_empty() {
+        if done.is_ok() && times != 0 {
             // SAFETY: the run that wrote them was waited for.
             unsafe {
                 self.gpu.device.get_query_pool_results(
                     self.clock,
                     0,
-                    &mut self.clocks,
-                    vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
+                    &mut self.clocks[..times],
+                    vk::QueryResultFlags::TYPE_64,
                 )?;
+                self.active_clocks = times;
             }
         }
         // An error counts as a failed try.
@@ -455,7 +472,7 @@ impl Kit {
     /// Milliseconds between each two of the last run's [`Step::Time`].
     pub fn times(&self) -> Vec<f64> {
         let period = f64::from(self.gpu.limits.timestamp_period) / 1e6;
-        (self.clocks.windows(2))
+        (self.clocks[..self.active_clocks].windows(2))
             .map(|w| w[1].saturating_sub(w[0]) as f64 * period)
             .collect()
     }
@@ -522,6 +539,9 @@ impl Drop for Kit {
             self.gpu.forget(self.fingerprint);
         }
         let device = &self.gpu.device;
+        if self.gpu.abandoned.load(Relaxed) {
+            return;
+        }
         // SAFETY: every run was waited for, so nothing is in use, and nothing is used after.
         unsafe {
             for shader in &self.shaders {
