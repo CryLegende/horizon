@@ -464,7 +464,7 @@ jobs:
           set -euo pipefail
           rustup component add llvm-tools
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/tuned_build.py --recording "$RUNNER_TEMP/stored.profdata"
-          # The checks that the programs get below, already here: one that a tuned program fails means a normal build,
+          # All the checks that the programs get below, already here: one that a tuned program fails means a normal build,
           # not the end of the Nightly.
           programs=()
           for binary in horizon-official horizon-ctl horizon-prepare horizon-server; do
@@ -472,9 +472,16 @@ jobs:
           done
           for program in "${programs[@]}"; do
             ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_imports.py "$program"
-            "$program" --help > /dev/null
           done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/check_pe_arch.py "${{ matrix.pe_arch }}" "${programs[@]}"
+          fi
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_cpu_baseline.py "${programs[@]}"
+          "${programs[0]}" --help | grep -q -- '--resources'
+          "${programs[1]}" --help > /dev/null
+          "${programs[2]}" --help | grep -q -- '--minecraft-dir'
+          [[ "$("${programs[2]}" --version | tr -d '\r')" == "horizon-prepare $HORIZON_VERSION" ]]
+          [[ "$("${programs[3]}" --version | tr -d '\r')" == "horizon-server $HORIZON_VERSION" ]]
           mkdir -p "$BIN"
           # New files, not written into the old ones: those can be cargo's own copies of an earlier build too.
           cp --remove-destination "${programs[@]}" "$BIN/"
