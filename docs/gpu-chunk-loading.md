@@ -61,8 +61,9 @@ The deflater takes about 140 MB of video memory and the second terrain tile 140 
 - **A mismatch disables the program.** Even a comparison that finishes after a world closes records a separate
   `.refused` file for that program and driver. Another worker finishing its checks cannot clear it. Three starts
   that ended in a crash also disable the program until the shaders or driver change.
-- **Compressed chunks are read back.** The first 512 streams on a device, and one in 256 after that, must inflate to
-  what went in. If one doesn't, the CPU compresses its whole batch, and the GPU's deflater is refused on this device.
+- **Every compressed chunk is verified.** Before the writer can replace a saved chunk, the CPU inflates the
+  complete GPU stream, checks its checksum and compares every byte with the original NBT. A mismatch sends
+  the whole batch to CPU compression and disables the GPU deflater on this device and driver.
 - **Errors go to the CPU.** A full list or a long run of tied biomes sends the tile back to the CPU. If waiting
   for a Vulkan fence fails or takes more than five seconds, GPU chunk loading stops for the rest of the process.
   The game keeps the compute allocations until exit because the driver may still be using them.
@@ -104,7 +105,8 @@ system had the bytes, not when the disk did.
 
 After merging main, the `fast` build at `45a49e33a29` ran the same 40,401-chunk workload with the setting off and
 on. These are medians of three runs each, alternating the order, on the same machine with a 60 FPS cap. Compare
-the two rows within this build because the earlier measurements used the release profile.
+the two rows within this build because the earlier measurements used the release profile. These measurements
+predate verification of every compressed stream and the switch to staged mesh uploads.
 
 | GPU Chunk Loading | Generated chunks/s | Saved chunks/s | CPU seconds through the last write |
 | --- | ---: | ---: | ---: |

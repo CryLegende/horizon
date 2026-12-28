@@ -8,7 +8,6 @@ mod huffman;
 use horizon_gpu_compute::{Frame, Gpu, Groups, Kit, Memory, Program, Step};
 use huffman::{DISTANCES, END, LITERALS};
 use std::{
-    io::Read,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Instant,
 };
@@ -24,9 +23,8 @@ const DATA: usize = 16 << 20;
 /// Output bytes of one run.
 const OUT: usize = 8 << 20;
 const PIECES: usize = DATA / PIECE + Deflater::BATCH;
-/// Streams that must inflate to their input before the rest go unread, but for one in [`SAMPLE`].
+/// Successful streams before the driver is marked proven. Save verification continues afterwards.
 const PROOF: u64 = 512;
-const SAMPLE: u64 = 256;
 
 macro_rules! shader {
     ($name:literal) => {
@@ -140,12 +138,23 @@ struct Totals {
     millis: f64,
 }
 
+/// Require exactly one complete zlib stream, including its checksum. One
+/// spare byte lets the decoder reach the trailer and bounds excess output.
+fn matches_input(input: &[u8], stream: &[u8], read: &mut Vec<u8>) -> bool {
+    use flate2::{Decompress, FlushDecompress, Status};
+    read.resize(input.len() + 1, 0);
+    let mut decoder = Decompress::new(true);
+    matches!(
+        decoder.decompress(stream, read, FlushDecompress::Finish),
+        Ok(Status::StreamEnd)
+    ) && decoder.total_in() == stream.len() as u64
+        && decoder.total_out() == input.len() as u64
+        && &read[..input.len()] == input
+}
+
 pub struct Deflater {
     kit: Kit,
-    /// Every stream is inflated again (`HORIZON_CHECK_GPU_CHUNKS`).
-    compare: bool,
     compared: u64,
-    made: u64,
     /// After a GPU error or a wrong result, the CPU does everything.
     closed: bool,
     totals: Totals,
@@ -161,9 +170,7 @@ impl Deflater {
     pub fn open(gpu: &Arc<Gpu>) -> Result<Self, Error> {
         Ok(Self {
             kit: Kit::open(gpu, program()?)?,
-            compare: std::env::var_os("HORIZON_CHECK_GPU_CHUNKS").is_some(),
             compared: 0,
-            made: 0,
             closed: false,
             totals: Totals::default(),
         })
@@ -207,21 +214,16 @@ impl Deflater {
         out
     }
 
-    /// Inflates what has to be proven; one wrong stream and none of the run is used.
+    /// A save can replace the only copy of a chunk. Check every stream, even
+    /// on proven devices, and discard the whole run on the first mismatch.
     fn checked(&mut self, inputs: &[&[u8]], made: Vec<Option<Vec<u8>>>) -> Vec<Option<Vec<u8>>> {
+        let mut read = Vec::new();
         for (input, stream) in inputs.iter().zip(&made) {
             let Some(stream) = stream else { continue };
-            self.made += 1;
-            if !(self.compare || !self.kit.proven() || self.made.is_multiple_of(SAMPLE)) {
-                continue;
-            }
-            let mut read = Vec::with_capacity(input.len());
-            let inflated = flate2::read::ZlibDecoder::new(&stream[..]).read_to_end(&mut read);
-            if inflated.is_err() || read != *input {
+            if !matches_input(input, stream, &mut read) {
                 log::error!(
-                    "Horizon: a chunk compressed on the GPU does not inflate to itself ({} bytes, {:?})",
+                    "Horizon: a chunk compressed on the GPU does not inflate to itself ({} bytes)",
                     input.len(),
-                    inflated.map_err(|e| e.to_string()),
                 );
                 self.kit.refuse();
                 self.closed = true;
@@ -423,5 +425,26 @@ impl Plan {
         stream.truncate(self.len.div_ceil(8));
         stream.extend(self.adler.to_be_bytes());
         stream
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_input;
+
+    #[test]
+    fn only_a_complete_zlib_stream_of_the_saved_bytes_is_accepted() {
+        let stream = [
+            0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 7, 0, 6, 0x2c, 2, 0x15,
+        ];
+        let mut read = Vec::new();
+        assert!(matches_input(b"hello", &stream, &mut read));
+        assert!(!matches_input(b"other", &stream, &mut read));
+        assert!(!matches_input(b"hell", &stream, &mut read));
+        // The payload is complete, but the checksum is truncated.
+        assert!(!matches_input(b"hello", &stream[..12], &mut read));
+        let mut trailing = stream.to_vec();
+        trailing.push(0);
+        assert!(!matches_input(b"hello", &trailing, &mut read));
     }
 }
