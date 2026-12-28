@@ -620,8 +620,10 @@ fn work(
         }
     );
     shared.set(State::Open);
-    let make = |kit, small| {
-        let made = make_tiles(&world, &palette, level, kit, small, compare, shared, jobs);
+    let make = |kit, small, spare| {
+        let made = make_tiles(
+            &world, &palette, level, kit, small, spare, compare, shared, jobs,
+        );
         if let Err(why) = made {
             log::warn!("Horizon: no terrain on the GPU: {why}");
             shared.set(State::Broken);
@@ -632,18 +634,19 @@ fn work(
         let second = kit.twin().and_then(|twin| {
             let (small, make) = (small.clone(), &make);
             let thread = std::thread::Builder::new().name("gpu terrain".into());
-            thread.spawn_scoped(scope, move || make(twin, small))?;
+            thread.spawn_scoped(scope, move || make(twin, small, true))?;
             Ok(())
         });
         if let Err(why) = second {
             log::warn!("Horizon: one terrain tile at a time: {why}");
         }
-        make(kit, small);
+        make(kit, small, false);
     });
     Ok(())
 }
 
-/// Makes the tiles asked for with `kit`, until there are no more to come.
+/// Makes the tiles asked for with `kit`, until there are no more to come. The `spare` one of two also stops
+/// when there is no memory for it, and leaves the rest to the other.
 #[expect(
     clippy::too_many_arguments,
     reason = "what one of the two threads shares with the other, and its own kit and steps"
@@ -654,6 +657,7 @@ fn make_tiles(
     level: Level,
     mut kit: Kit,
     mut small: Vec<Step>,
+    spare: bool,
     compare: bool,
     shared: &Shared,
     jobs: &Receiver<Option<Arc<Job>>>,
@@ -695,7 +699,16 @@ fn make_tiles(
             return Err("it was not the CPU's".into());
         }
         let start = Instant::now();
-        let made = kit.wake().and_then(|frames| {
+        let frames = match kit.wake() {
+            // The CPU makes this tile; the other thread has its memory and goes on.
+            Err(why) if spare => {
+                log::warn!("Horizon: one terrain tile at a time: {why}");
+                job.finish(None);
+                return Ok(());
+            }
+            frames => frames,
+        };
+        let made = frames.and_then(|frames| {
             tile(
                 world, palette, level, &mut kit, &frames[0], &mut small, &job,
             )

@@ -182,14 +182,14 @@ impl Kit {
     }
 
     /// The same program again, with buffers and a queue of its own, to run beside this one. The two share the
-    /// program's proof, and opening the second is no new try at it.
+    /// program's proof, and opening the second is no new try at it, so dropping it takes none back.
     pub fn twin(&self) -> Result<Self, Error> {
         let mut kit = Self {
             gpu: self.gpu.clone(),
             program: self.program.clone(),
             fingerprint: self.fingerprint,
             proven: self.proven,
-            settled: self.proven,
+            settled: true,
             queue: self.gpu.queue(),
             shaders: Vec::new(),
             set_layout: vk::DescriptorSetLayout::null(),
