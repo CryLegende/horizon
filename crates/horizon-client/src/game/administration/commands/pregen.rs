@@ -21,6 +21,12 @@ pub(in crate::game) struct PregenState {
     plan: Pregen,
     task: Box<dyn Task>,
 }
+impl Drop for PregenState {
+    /// Done, cancelled or left with its world.
+    fn drop(&mut self) {
+        horizon_threads::keep_free_pages(false);
+    }
+}
 
 fn failure(message: &str) -> CommandError {
     CommandError::new(Text::literal(message))
@@ -233,6 +239,7 @@ impl Game<'_> {
             };
             state.task.tick(&mut host)
         };
+        horizon_threads::keep_free_pages(!state.task.paused() && self.streaming.on_gpu());
         if !done {
             self.cmds.pregen = Some(state);
         }

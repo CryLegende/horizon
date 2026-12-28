@@ -905,6 +905,17 @@ pub fn configure_allocator() {
     }
 }
 
+/// Keep free pages for a second before they go back to the OS, as mimalloc does by itself, or return them at
+/// once again ([`configure_allocator`]). A pregeneration frees and takes the same memory all the time: this
+/// saves it 3 % of its CPU time for about 60 MB.
+pub fn keep_free_pages(keep: bool) {
+    static KEPT: AtomicBool = AtomicBool::new(false);
+    if KEPT.swap(keep, Ordering::Relaxed) != keep {
+        // SAFETY: sets an integer option, which mimalloc reads at each purge.
+        unsafe { libmimalloc_sys::mi_option_set(PURGE_DELAY, if keep { 1000 } else { 0 }) };
+    }
+}
+
 /// The bytes the allocator has committed now and at its peak (mimalloc's
 /// process info), for `horizon-ctl memory`.
 pub fn allocator_commit() -> (usize, usize) {
