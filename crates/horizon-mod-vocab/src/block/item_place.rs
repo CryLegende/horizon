@@ -680,6 +680,10 @@ impl ItemPlace {
     /// (`forHandlerIndex`, refused instead around [`Strict`](Self::Strict)); a mod's place's
     /// where its [`PlaceProvider`] puts it; a [`Scratch`](Self::Scratch) stack's nowhere; a
     /// [`ScratchSlots`](Self::ScratchSlots) stack's into its second slot.
+    ///
+    /// Handing a filled map with `minecraft:map_post_processing` to a menu, cursor or player
+    /// processes the accepted quantity as a crafted result. Its new map and crafted statistic
+    /// commit with the write. A zero return leaves the original resource available to retry.
     pub fn insert(
         &self,
         host: &mut dyn ServerHost,
@@ -853,7 +857,40 @@ impl ItemPlace {
         insert: bool,
         spills: bool,
     ) -> u32 {
-        let _ = tx;
+        // Resolve a crafted map before testing the slot rules or dispatching to any of
+        // the possible backing handlers. The game reinserts the finished resource (no
+        // directive) through the ordinary path, keeping all placement and spill rules.
+        static POST: std::sync::LazyLock<horizon_core::nbt::JavaString> =
+            std::sync::LazyLock::new(|| "minecraft:map_post_processing".into());
+        static MAP: std::sync::LazyLock<crate::Identifier> =
+            std::sync::LazyLock::new(|| crate::Identifier::parse("minecraft:filled_map").unwrap());
+        let handout = insert
+            && matches!(
+                self,
+                ItemPlace::MenuSlot { .. }
+                    | ItemPlace::PlayerCursor { .. }
+                    | ItemPlace::PlayerSlot { .. }
+                    | ItemPlace::PlayerHand { .. }
+            )
+            && resource
+                .as_stack()
+                .components()
+                .is_some_and(|patch| patch.as_nbt().contains_key(&*POST))
+            && host.item_key(&MAP) == Some(resource.item());
+        if handout && host.transaction_depth(tx).is_none() {
+            return 0;
+        }
+        if handout && matches!(self, ItemPlace::MenuSlot { .. }) {
+            return host
+                .transaction(|host, tx| {
+                    let moved = backend_mut_of(host)
+                        .ok_or(())?
+                        .game_insert(self, resource, amount, tx)
+                        .map_err(|_| ())?;
+                    (moved != 0).then_some(moved).ok_or(())
+                })
+                .unwrap_or(0);
+        }
         // A menu slot's own rules come before its storage's: `Slot.mayPlace` and
         // `getMaxStackSize` for what goes in, `Slot.mayPickup` for what comes out.
         let amount = match self {

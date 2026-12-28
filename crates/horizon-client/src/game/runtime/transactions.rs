@@ -139,6 +139,8 @@ pub(super) struct Level {
     biomes: HashMap<Pos, u16>,
     /// Each player's inventory before this transaction first wrote it, by UUID.
     players: HashMap<u128, KeptPlayer>,
+    /// Like the player's slots, visible to nested writes but not shared with other regions.
+    maps: Vec<super::cartography::MadeMap>,
     /// Synced player health and its unpublished update events before set_health.
     player_health: HashMap<u128, KeptPlayerHealth>,
     /// Mob health and synchronization dirtiness before set_health.
@@ -323,6 +325,14 @@ pub(super) enum After {
     PlayerEquipment(u128),
     /// `Player.drop(stack, false)` by the player with this UUID: what no longer fits.
     PlayerDrop(u128, ItemStack),
+    CraftedMap(u128, u32),
+    DropCraftedMap {
+        uuid: u128,
+        stack: ItemStack,
+        inserted: u32,
+        owner: Option<[i32; 4]>,
+        maps: Vec<super::cartography::MadeMap>,
+    },
     GivePickup(u128, ItemStack),
     InventoryTrigger(u128),
     GiveRest(
@@ -623,6 +633,7 @@ impl Game<'_> {
                 let unjournaled_blocks = std::mem::take(&mut level.unjournaled_blocks);
                 let surviving_chunks = std::mem::take(&mut level.surviving_chunks);
                 self.transactions[outer_idx].actions.merge(level.actions);
+                self.transactions[outer_idx].maps.extend(level.maps);
                 for (chunk, randoms) in level.composter_randoms {
                     let kept = self.transactions[outer_idx]
                         .composter_randoms
@@ -1232,6 +1243,65 @@ impl Game<'_> {
             }
         }
     }
+
+    pub(super) fn pending_map(&self, id: i32) -> Option<&super::maps::MapData> {
+        self.transactions
+            .iter()
+            .rev()
+            .flat_map(|level| level.maps.iter().rev())
+            .find(|map| map.reservation.id == id)
+            .map(|map| &map.data)
+    }
+
+    /// The caller owns the reservation until it knows how many items the destination took.
+    /// Refusals drop it here; aborts drop it with the journal. Nothing rewinds a level counter.
+    pub(super) fn accept_map_handout(
+        &mut self,
+        player: u128,
+        maps: Vec<super::cartography::MadeMap>,
+        count: u32,
+    ) {
+        if count == 0 || maps.is_empty() {
+            return;
+        }
+        self.stage_made_maps(maps);
+        self.after_commit(After::CraftedMap(player, count));
+    }
+
+    fn stage_made_maps(&mut self, maps: Vec<super::cartography::MadeMap>) {
+        if let Some(level) = self.transactions.last_mut() {
+            level.maps.extend(maps);
+        } else {
+            self.register_made_maps(maps);
+        }
+    }
+
+    /// The inventory and spill share one map. If nothing fit, a canceled `item_toss`
+    /// must release its reservation, too. Award the combined accepted count only once.
+    pub(super) fn spill_map_handout(
+        &mut self,
+        uuid: u128,
+        maps: Vec<super::cartography::MadeMap>,
+        total: u32,
+        stack: ItemStack,
+        owner: Option<[i32; 4]>,
+    ) {
+        let inserted = total - stack.count;
+        let maps = if inserted != 0 {
+            self.stage_made_maps(maps);
+            Vec::new()
+        } else {
+            maps
+        };
+        self.after_commit(After::DropCraftedMap {
+            uuid,
+            stack,
+            inserted,
+            owner,
+            maps,
+        });
+    }
+
     /// Sets the block at `pos` to `state`. In a transaction, stored only, keeping the old
     /// state, and set with its updates at the root commit; otherwise at once
     /// (`Level.setBlock`).
@@ -1373,6 +1443,38 @@ impl Game<'_> {
             After::Drop(pos, stack) => {
                 self.spawn_item(stack, pos.map(|p| f64::from(p) + 0.5), [0.0; 3], 10);
             }
+            After::DropCraftedMap {
+                uuid,
+                stack,
+                inserted,
+                owner,
+                maps,
+            } => {
+                self.native_as_player(uuid, |g| {
+                    let rest = stack.count;
+                    let dropped = if owner.is_some() {
+                        g.give_remainder(
+                            stack,
+                            owner,
+                            Some(horizon_core::provenance::Actor::Mod),
+                            maps.first(),
+                        )
+                    } else {
+                        g.drop_prepared_stack_from_eyes(stack, false, maps.first())
+                            .is_some()
+                    };
+                    let count = if dropped { inserted + rest } else { inserted };
+                    if count != 0 {
+                        g.register_made_maps(maps);
+                        g.award_stat("crafted", "minecraft:filled_map", count as i32);
+                    }
+                });
+            }
+            After::CraftedMap(uuid, count) => {
+                self.native_as_player(uuid, |g| {
+                    g.award_stat("crafted", "minecraft:filled_map", count as i32);
+                });
+            }
             After::GivePickup(uuid, stack) => {
                 self.native_as_player(uuid, |g| g.give_pickup(stack));
             }
@@ -1382,7 +1484,9 @@ impl Game<'_> {
                 });
             }
             After::GiveRest(uuid, stack, owner, issuer) => {
-                self.native_as_player(uuid, |g| g.give_remainder(stack, owner, issuer));
+                self.native_as_player(uuid, |g| {
+                    g.give_remainder(stack, owner, issuer, None);
+                });
             }
             After::ProvenanceModWrite(uuid) => {
                 if let Some(host) = self.lan.as_mut() {
@@ -1479,6 +1583,7 @@ impl Game<'_> {
             );
             return;
         }
+        self.register_made_maps(level.maps);
         self.commit_block_effects(
             &level.blocks,
             &level.removed_block_entities,

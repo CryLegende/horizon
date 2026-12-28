@@ -28,6 +28,7 @@ impl Game<'_> {
         at: [f64; 3],
         v: [f64; 3],
         thrower: Option<[i32; 4]>,
+        map: Option<&crate::game::cartography::MadeMap>,
     ) -> Option<u32> {
         let (id, _) = self.try_push_item_entity(thrown, at, Some(v), 40, None)?;
         if let Some(item) = self.dropped_item_mut(id) {
@@ -62,7 +63,10 @@ impl Game<'_> {
                 self.forget_entity(id);
                 // What the listeners spawned waited behind the toss.
                 self.native_joins_flush(false, 0);
-                if let Some(stack) = back {
+                if let Some(mut stack) = back {
+                    if let Some(map) = map {
+                        map.restore_preview(&mut stack);
+                    }
                     self.give_acting_stack_untossed(stack, at, v, thrower);
                 }
                 return None;

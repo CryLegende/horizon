@@ -497,7 +497,7 @@ impl Menu {
                         }
                         if matches!(
                             self.state.slots[s].role,
-                            Role::CartoResult | Role::CraftResult
+                            Role::CartoResult | Role::CraftResult | Role::ModResult
                         ) {
                             self.state.carried = Some(taken);
                         }
@@ -522,7 +522,9 @@ impl Menu {
                         } else {
                             self.state.carried = Some(carried);
                         }
-                    } else if clicked.same_item_same_components(&carried) {
+                    } else if clicked.same_item_same_components(&carried)
+                        && !self.pending_map_result(s, &clicked)
+                    {
                         let room = Self::max_stack(env, &carried).saturating_sub(carried.count);
                         self.state.carried = Some(carried.clone());
                         if let Some(mut taken) = self.try_remove(env, s, clicked.count, room) {
@@ -567,7 +569,10 @@ impl Menu {
                     self.set_by_player(env, target, None);
                     self.on_swap_craft(target, taken.count);
                     self.on_take(env, target, &mut taken);
-                    if self.state.slots[target].role == Role::CraftResult {
+                    if matches!(
+                        self.state.slots[target].role,
+                        Role::CraftResult | Role::ModResult
+                    ) {
                         self.state.containers[PLAYER][inv_slot] = Some(taken);
                     } else if self.state.slots[target].role == Role::CartoResult
                         && let Some(stack) = self.state.containers[PLAYER][inv_slot].as_mut()
@@ -725,6 +730,17 @@ impl Menu {
         self.state.slots[s].role != Role::CreativeDisplay
     }
 
+    /// A preview that would become a distinct map cannot top up the cursor.
+    pub(super) fn pending_map_result(&self, slot: usize, stack: &ItemStack) -> bool {
+        matches!(
+            self.state.slots[slot].role,
+            Role::ModResult | Role::CraftResult | Role::CartoResult
+        ) && &*stack.item == "minecraft:filled_map"
+            && stack
+                .data()
+                .is_some_and(|d| d.map_post_processing.is_some())
+    }
+
     pub(super) fn pickup_all(&mut self, env: &Env, s: usize, button: i32) {
         self.touch();
         let Some(carried) = self.state.carried.clone() else {
@@ -751,6 +767,9 @@ impl Menu {
                     && self.can_take_for_pick_all(t)
                 {
                     let item = self.slot(t).expect("has item").clone();
+                    if self.pending_map_result(t, &item) {
+                        continue;
+                    }
                     if pass != 0 || item.count != Self::max_stack(env, &item) {
                         let room = carried_max - have.count;
                         if let Some(removed) = self.safe_take(env, t, item.count, room)

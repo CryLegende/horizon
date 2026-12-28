@@ -5,6 +5,16 @@
 # One line per path: the path as internals.json writes it, then the issue, as `path  #issue`. A line for some of a
 # path's entries names their kind, their cfg or both: `path  kind=field  #issue`, `path  kind=fn  cfg=unix  #issue`
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
+# Crafted maps now carry a reservation until the hand-out commits.
+horizon_client::game::cartography::LevelMaps::made  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::next_id  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::pool  kind=field  #30296
+horizon_client::game::cartography::LevelMaps::states  kind=field  #30296
+horizon_client::game::maps::Game<'_>::loaded_last_id  kind=method  #30296
+horizon_client::game::maps::Game<'_>::peek_map_id  kind=method  #30296
+horizon_client::game::maps::Maps::lent_base  kind=field  #30296
+horizon_client::game::trading::GameMaps<'_>::next_id  kind=field  #30296
+horizon_client::game::trading::GameMaps<'_>::pool  kind=field  #30296
 # Moved to horizon_hooks::pack_browser::Hit; re-exported at horizon_client_render::pack_browser::Hit (#27811).
 horizon_client_render::pack_browser::Hit  kind=struct  #27811
 horizon_client::game::native_book_backings::Key  kind=struct  #22884

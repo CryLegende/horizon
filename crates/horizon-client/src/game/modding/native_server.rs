@@ -946,7 +946,14 @@ impl Game<'_> {
         let copy = stack.clone();
         let mut dropped = false;
         let ran = self.native_as_player_handle(player, |game| {
-            dropped = game.drop_stack_from_eyes(stack, thrown_by_player).is_some();
+            let mut stack = stack;
+            let maps = game.prepare_map_handout(&mut stack);
+            dropped = game
+                .drop_prepared_stack_from_eyes(stack, thrown_by_player, maps.first())
+                .is_some();
+            if dropped {
+                game.accept_map_handout(player.uuid(), maps, copy.count);
+            }
         });
         (!(ran && dropped)).then_some(copy)
     }

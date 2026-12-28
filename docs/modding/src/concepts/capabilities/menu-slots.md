@@ -244,6 +244,23 @@ only the named slot and return the amount that fits. Abort the transaction if a
 partial move should leave both places unchanged. Stale menu or player identities
 refuse writes. The same storage path is used by native and wasm listeners.
 
+### Handing out a crafted map
+
+A filled map result can carry its source `minecraft:map_id` and the transient
+`minecraft:map_post_processing` component (`"scale"` or `"lock"`). Leave that
+instruction on the preview. When you hand the result to the cursor or a slot,
+the server makes a new map, clears the instruction on the accepted stack, and
+credits the receiving player's crafted statistic. Do not also create a map or
+award the statistic yourself. An ordinary move of the finished map does neither.
+
+`SlotView::safe_insert` returns any refused part with its original instruction.
+`ItemPlace::MenuSlot` tests the finished map against the slot's rules and existing
+contents. A full cursor instead routes the same finished stack to inventory and
+then to a drop. `PlayerRef::give_stack` and `drop_stack` also handle these results;
+a vetoed `drop_stack` returns the unprocessed input. In a transaction, nested
+commits keep the new map and statistic provisional until the outermost commit.
+An abort or a zero-fit write publishes nothing and does not spend a map id.
+
 ## A mod's chest menu
 
 `host.open_menu(uuid, rows, title, items, replace)` opens a chest menu (`generic_9x1` to `generic_9x6`) for a player

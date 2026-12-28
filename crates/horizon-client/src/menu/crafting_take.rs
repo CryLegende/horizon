@@ -110,6 +110,10 @@ impl Menu {
                     self.state.mod_result_takes.push((s, taken.clone()));
                 }
             }
+            if env.loop_context.side() == LoopSide::Server && taken.count > 0 {
+                Self::map_crafted(env.maps, taken);
+                self.crafted_by(taken, taken.count as i32);
+            }
             return;
         }
         if self.state.slots[s].role == Role::Output {

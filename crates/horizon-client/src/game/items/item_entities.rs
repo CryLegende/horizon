@@ -1538,6 +1538,17 @@ impl Game<'_> {
         randomly: bool,
         thrown_from_hand: bool,
     ) -> Option<u32> {
+        self.throw_prepared_from_eyes(thrown, eye, randomly, thrown_from_hand, None)
+    }
+
+    pub(super) fn throw_prepared_from_eyes(
+        &mut self,
+        thrown: ItemStack,
+        eye: [f64; 3],
+        randomly: bool,
+        thrown_from_hand: bool,
+        map: Option<&super::cartography::MadeMap>,
+    ) -> Option<u32> {
         // `Player.drop` draws the spread from the player's own random. A throw with no player
         // in place (a `/give` remainder whose target this game doesn't hold) keeps a fresh one
         // rather than losing the item.
@@ -1561,7 +1572,7 @@ impl Game<'_> {
         let id = if randomly {
             self.spawn_item(thrown, at, v, 40)?
         } else {
-            self.toss_item(thrown, at, v, uuid)?
+            self.toss_item(thrown, at, v, uuid, map)?
         };
         let item = self.dropped_item_mut(id)?;
         item.thrower = uuid;

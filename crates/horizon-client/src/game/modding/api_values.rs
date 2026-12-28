@@ -503,6 +503,7 @@ struct ApiSlot<'a> {
     engine: &'a mut dyn crate::menu::SlotView,
     direction: mod_api::StackedOnOtherDirection,
     invalid: bool,
+    assigned: bool,
 }
 impl mod_api::item::menu::SlotView for ApiSlot<'_> {
     fn stacking_direction(&self) -> mod_api::StackedOnOtherDirection {
@@ -532,6 +533,7 @@ impl mod_api::item::menu::SlotView for ApiSlot<'_> {
                 return;
             }
         };
+        self.assigned = true;
         self.engine.set(value);
     }
     fn safe_insert(&mut self, stack: Option<ApiStack>, count: u32) -> Option<ApiStack> {
@@ -546,6 +548,33 @@ impl mod_api::item::menu::SlotView for ApiSlot<'_> {
                 return stack;
             }
         };
+        if let Some(input) = value.as_ref()
+            && count > 0
+            && &*input.item == "minecraft:filled_map"
+            && input
+                .data()
+                .is_some_and(|d| d.map_post_processing.is_some())
+            && self.engine.handout_maps(false).is_some()
+        {
+            // `safe_insert` compares the actual destination components, not the preview.
+            // A partial fit leaves the original directive on the caller's remainder.
+            let mut left = input.count;
+            self.engine.with_staged(&mut |slot| {
+                let mut candidate = input.clone();
+                let made = crate::menu::Menu::map_crafted(slot.handout_maps(false), &mut candidate);
+                left = slot
+                    .safe_insert(Some(candidate.clone()), count)
+                    .map_or(0, |s| s.count);
+                if made && left < input.count {
+                    slot.record_handout(&candidate, input.count - left);
+                }
+                left < input.count
+            });
+            return stack.filter(|_| left > 0).map(|mut stack| {
+                stack.set_count(left).expect("positive remainder");
+                stack
+            });
+        }
         match self.engine.safe_insert(value, count).try_into_api() {
             Ok(value) => value,
             Err(_) => {
@@ -631,10 +660,12 @@ pub(crate) fn stacked_on_other(
     let mut cancellation_result = event.cancellation_result;
     let mut admitted = None;
     let mut run = |clicked: &mut dyn crate::menu::SlotView| {
+        let before = clicked.item();
         let mut slot = ApiSlot {
             engine: clicked,
             direction: event.direction,
             invalid: false,
+            assigned: false,
         };
         let mut api = mod_api::item::menu::StackedOnOther {
             player: event.player,
@@ -666,7 +697,8 @@ pub(crate) fn stacked_on_other(
         if slot.invalid {
             return false;
         }
-        let Ok(slot_value) = slot.engine.item().try_into_api() else {
+        let current = slot.engine.item();
+        let Ok(slot_value) = current.try_into_api() else {
             return false;
         };
         if slot_value.try_into_engine(slot.engine.items()).is_err() {
@@ -677,7 +709,29 @@ pub(crate) fn stacked_on_other(
             .map(|stack| stack.try_into_engine(slot.engine.items()))
             .transpose()
         {
-            Ok(value) => {
+            Ok(mut value) => {
+                // Both writes have passed the registry and count checks. A listener that
+                // only reads, or shrinks a stack in place, hasn't handed out a result.
+                if slot.assigned
+                    && let Some(mut item) = current
+                    && !before
+                        .as_ref()
+                        .is_some_and(|old| old.same_item_same_components(&item))
+                    && crate::menu::Menu::map_crafted(slot.engine.handout_maps(false), &mut item)
+                {
+                    slot.engine.record_handout(&item, item.count);
+                    slot.engine.set(Some(item));
+                }
+                if let Some(item) = &mut value
+                    && !event
+                        .carried
+                        .0
+                        .as_ref()
+                        .is_some_and(|old| old.same_item_same_components(item))
+                    && crate::menu::Menu::map_crafted(slot.engine.handout_maps(true), item)
+                {
+                    slot.engine.record_handout(item, item.count);
+                }
                 admitted = Some(value);
                 true
             }

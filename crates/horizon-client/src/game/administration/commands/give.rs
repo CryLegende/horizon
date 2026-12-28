@@ -121,7 +121,7 @@ impl Game<'_> {
         }
     }
 
-    /// `GiveCommand.giveItem`'s handing over of one stack to the acting player:
+    /// Hand over one stack from `cmd_give` or a mod to the acting player:
     /// `Inventory.add`, then what did not fit thrown from the eyes with no pickup delay and
     /// `owner` (the player's UUID) its only taker, or the fake item `makeFakeItem` flashes
     /// and the pickup sound when it all went in.
@@ -133,10 +133,20 @@ impl Game<'_> {
     ) {
         let uuid = self.native_acting_id();
         self.journal_player(uuid);
+        let mut stack = stack;
+        let maps = if matches!(issuer, Some(Actor::Mod)) {
+            self.prepare_map_handout(&mut stack)
+        } else {
+            Vec::new()
+        };
         // `GiveCommand.giveItem` flashes `prototypeItemStack.copy()`: one item.
         let total = stack.count;
         let mut flash = stack.clone();
-        let left = self.add_stack_to_inventory(stack);
+        let left = if maps.is_empty() {
+            self.add_stack_to_inventory(stack)
+        } else {
+            self.add_stack_to_inventory_with_instabuild(stack, false)
+        };
         if let Some(issuer) = issuer {
             let inserted = total - left.as_ref().map_or(0, |stack| stack.count);
             self.command_minted_quantity(&mut flash, inserted, issuer);
@@ -144,12 +154,15 @@ impl Game<'_> {
         flash.count = 1;
         // At the player who gets them.
         if let Some(rest) = left {
-            let uuid = self.native_acting_id();
-            self.after_commit(crate::game::transactions::After::GiveRest(
-                uuid, rest, owner, issuer,
-            ));
+            if maps.is_empty() {
+                self.after_commit(crate::game::transactions::After::GiveRest(
+                    uuid, rest, owner, issuer,
+                ));
+            } else {
+                self.spill_map_handout(uuid, maps, total, rest, owner);
+            }
         } else {
-            let uuid = self.native_acting_id();
+            self.accept_map_handout(uuid, maps, total);
             self.after_commit(crate::game::transactions::After::GivePickup(uuid, flash));
         }
     }
@@ -196,7 +209,8 @@ impl Game<'_> {
         rest: ItemStack,
         owner: Option<[i32; 4]>,
         issuer: Option<Actor>,
-    ) {
+        map: Option<&crate::game::cartography::MadeMap>,
+    ) -> bool {
         let p = self
             .target_position(Target::Player)
             .unwrap_or(self.source_position());
@@ -207,7 +221,7 @@ impl Game<'_> {
             p[1] + self.target_eye_height(Target::Player),
             p[2],
         ]);
-        if let Some(id) = self.throw_from_eyes(rest, eye, false, false)
+        if let Some(id) = self.throw_prepared_from_eyes(rest, eye, false, false, map)
             && let Some(item) = self.dropped_item_mut(id)
         {
             item.thrower = None;
@@ -218,6 +232,9 @@ impl Game<'_> {
                 let count = stack.count;
                 self.command_minted_quantity(&mut stack, count, issuer);
             }
+            true
+        } else {
+            false
         }
     }
 }

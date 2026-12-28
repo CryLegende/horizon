@@ -4,6 +4,10 @@ use super::ItemStack;
 pub trait SlotView {
     /// Run against staged owner state; commit all changes only when accepted.
     fn with_staged(&mut self, edit: &mut dyn FnMut(&mut dyn SlotView) -> bool) -> bool;
+    /// The map service for a new hand-out, never for a result preview.
+    fn handout_maps(&self, cursor: bool) -> Option<&dyn super::Maps>;
+    /// Credit only the quantity the destination actually accepted.
+    fn record_handout(&mut self, stack: &ItemStack, count: u32);
     fn items(&self) -> &horizon_items::items::Items;
     fn item(&self) -> Option<ItemStack>;
     fn may_place(&self, stack: &ItemStack) -> bool;
