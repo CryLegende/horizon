@@ -1,6 +1,6 @@
 # Parity workflow
 
-How parity work is run, checked and merged. What is ported and where it is checked: [Rust rewrite status](rust-parity.md).
+How parity work is run, checked and merged. What is ported and where it is checked: the [port ledger](port-ledger.md) and [status](status.md).
 
 ## Datafix downloads and author self-checks
 
@@ -281,8 +281,8 @@ nothing of Mojang's is committed or downloaded by the tools ([README](native-cli
 
 ```sh
 python3 tools/lab.py prepare --server-jar ~/Downloads/server.jar   # checks the pinned jars (research-lock.json)
-python3 tools/lab.py decompile    # Vineflower: .local/minecraft/26.3/sources/{client,server}/
-python3 tools/lab.py status       # coverage reports under .local/minecraft/26.3/reports/
+python3 tools/lab.py decompile    # Vineflower: .local/minecraft/26.4.1/sources/{client,server}/
+python3 tools/lab.py status       # coverage reports under .local/minecraft/26.4.1/reports/
 ```
 
 `tools/rea_vanilla.py` queries the shipped bytecode through [REA](https://github.com/morluto/rea) (a headless JADX)
