@@ -121,7 +121,7 @@ class WindowsSigning(unittest.TestCase):
             "signing sign": "windows-signing", "release collect": "windows-signing", "release sign": "release",
             "release publish": "release"})
         writers = {name for name, job in jobs.items() if "write" in (job.get("permissions") or {}).values()}
-        self.assertEqual(writers, {"signing tag", "signing untag", "release drop", "release publish"})
+        self.assertEqual(writers, {"signing tag", "signing untag", "release withdrawn", "release drop", "release publish"})
         for name in writers | {"signing sign", "release collect"}:
             self.assertFalse(any(step.get("uses", "").startswith(("actions/checkout@", "./")) for step in jobs[name]["steps"]),
                              f"{name} runs code from the repository")
@@ -277,9 +277,18 @@ class ReleaseSteps(unittest.TestCase):
                   [[ -f api-down ]] && { echo "gh: Server Error (HTTP 502)" >&2; return 1; }
                   [[ -f "released/${!###*/}" ]] || { echo "gh: Not Found (HTTP 404)" >&2; return 1; } ;;
                 *"/git/ref/tags/"*) set -- "$2"; cat "tags/${1##*/}" ;;
+                *"--paginate"*"/releases --jq"*)
+                  for draft in $(ls drafts); do [[ "$*" == *"${draft##*/}"* ]] && echo 1; done; true ;;
+                *) echo "unexpected: $*" >&2; return 1 ;;
               esac
             }
         """
+
+        def drafts(folder):
+            step = load("windows-release.yml")["jobs"]["withdrawn"]["steps"][0]["run"]
+            subprocess.run([BASH, "-e", "-c", fake + step], cwd=folder, check=True, env={
+                **os.environ, "GH_REPO": "o/r", "TAG": "new", "GITHUB_OUTPUT": "output", "GITHUB_STEP_SUMMARY": "summary"})
+            return (folder / "output").read_text().strip()
 
         def drop(folder, status, drop=""):
             return subprocess.run([BASH, "-e", "-c", fake + script], cwd=folder, capture_output=True, env={
@@ -300,7 +309,7 @@ class ReleaseSteps(unittest.TestCase):
             with self.subTest(status=status, drop=drops, released=released, down=down), \
                     tempfile.TemporaryDirectory() as temporary:
                 folder = Path(temporary)
-                for name in ("tags", "released"):
+                for name in ("tags", "released", "drafts"):
                     (folder / name).mkdir()
                 for tag in ("new", "old"):
                     (folder / "tags" / tag).write_text("mine")
@@ -310,6 +319,15 @@ class ReleaseSteps(unittest.TestCase):
                     (folder / "api-down").touch()
                 self.assertEqual(drop(folder, status, drops) != 0, down)
                 self.assertEqual(sorted(path.name for path in (folder / "tags").iterdir()), left)
+                if down or "new" not in left or status != "Completed":
+                    continue
+                # The release was taken back: it isn't published again, and it keeps its tag.
+                self.assertEqual(drafts(folder), "drafts=0")
+                (folder / "drafts/new").touch()
+                (folder / "output").unlink()
+                self.assertEqual(drafts(folder), "drafts=1")
+                self.assertEqual(drop(folder, "Denied"), 0)
+                self.assertEqual([path.name for path in (folder / "tags").iterdir()], ["new"])
 
     def test_a_file_signpath_did_not_sign_is_never_published(self):
         script = step_of(load("windows-release.yml"), "check", "Each file is the one SignPath signed, byte for byte")["run"]

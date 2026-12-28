@@ -45,10 +45,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/windows_requests.py
 
-  collect:
-    # Asks SignPath about the request and fetches the signed files. Holds SignPath's token: no code from the repository.
+  withdrawn:
+    # A release that was taken back (docs/release-flow.md) is a draft with its tag, and must not come out again. Only a
+    # token that may write sees drafts. No code from the repository: only gh.
     needs: find
     if: needs.find.outputs.request != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      drafts: ${{ steps.drafts.outputs.drafts }}
+    steps:
+      - id: drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.find.outputs.tag }}
+        run: |
+          drafts=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          drafts=$(wc -w <<< "$drafts")
+          [[ "$drafts" == 0 ]] || echo "$TAG has a draft release: nothing is published" >> "$GITHUB_STEP_SUMMARY"
+          echo "drafts=$drafts" >> "$GITHUB_OUTPUT"
+
+  collect:
+    # Asks SignPath about the request and fetches the signed files. Holds SignPath's token: no code from the repository.
+    needs: [find, withdrawn]
+    if: needs.find.outputs.request != '' && needs.withdrawn.outputs.drafts == '0'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: windows-signing
@@ -100,7 +123,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Delete their tags, unless published
+      - name: Delete their tags, unless published or taken back
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -116,9 +139,9 @@ jobs:
             # Only a published release answers by its tag. Any other error keeps the tag.
             if answer=$(gh api "repos/$GH_REPO/releases/tags/$tag" 2>&1); then continue; fi
             [[ "$answer" == *"(HTTP 404)"* ]] || { echo "$answer"; exit 1; }
-            drafts=$(gh api --paginate "repos/$GH_REPO/releases" \
-              --jq ".[] | select(.draft and .tag_name == \"$tag\" and .author.login == \"github-actions[bot]\") | .id")
-            for id in $drafts; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+            # A draft is a release that was taken back: it stays, with its tag.
+            drafts=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id")
+            [[ -z "$drafts" ]] || continue
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag"
             echo "Dropped $tag" >> "$GITHUB_STEP_SUMMARY"
           done

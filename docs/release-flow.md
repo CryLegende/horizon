@@ -834,7 +834,8 @@ the asset's name, which is unchanged.
 
 Starting by hand, pausing and rolling back work as for the game (`gh workflow run launcher …`,
 `RELEASES_PAUSED`, `gh release edit launcher@X.Y.Z --draft`). Launchers older than the withdrawn release then
-see the previous one as the newest; launchers that already updated keep running.
+see the previous one as the newest; launchers that already updated keep running. A Windows release of its own has to
+stay that draft: without it, `windows-release.yml` can publish the approved files again within three days of the request.
 
 With several game releases a day, the newest launcher release soon falls out of the newest 100 releases the
 launcher and the website read: both then look the newest launcher tags up one by one
