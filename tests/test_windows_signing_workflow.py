@@ -141,6 +141,14 @@ class WindowsSigning(unittest.TestCase):
         self.assertIn("SIGNPATH_RELEASES == '1'", self.signing["jobs"]["decide"]["if"])
         self.assertIn("SIGNPATH_RELEASES == '1'", self.release["jobs"]["find"]["if"])
 
+    def test_paused_releases_hold_an_approved_one_back(self):
+        def looks(paused, event="schedule", releases="1", ref="refs/heads/main"):
+            return bool(Expressions({"github": {"ref": ref, "event_name": event}, "vars": {
+                "SIGNPATH_RELEASES": releases, "RELEASES_PAUSED": paused}}).condition(self.release["jobs"]["find"]["if"]))
+
+        self.assertEqual([looks(""), looks("1"), looks("1", "workflow_dispatch")], [True, False, True])
+        self.assertEqual([looks("", releases=""), looks("", "workflow_dispatch", ref="refs/heads/x")], [False, False])
+
     @unittest.skipUnless(BASH, "the step runs in bash")
     def test_a_release_needs_main_and_the_variable(self):
         script = step_of(self.signing, "decide", "mode")["run"]
@@ -180,7 +188,7 @@ class Requests(unittest.TestCase):
     ID = "01486688-aa8b-44f3-9d15-071412df043"
 
     def entry(self, version, hours, request=True):
-        return {"version": version, "tag": f"launcher@{version}", "ref": f"t{version}", "head": "c",
+        return {"version": version, "tag": f"launcher@{version}", "ref": f"t{version}", "head": "c", "outdated": False,
                 "request": self.ID + "0" if request else None, "at": self.NOW - dt.timedelta(hours=hours)}
 
     def test_only_the_newest_request_can_become_a_release(self):
@@ -196,7 +204,7 @@ class Requests(unittest.TestCase):
                 current, drop = windows_requests.choose([self.entry("0.2.9", hours, request)], self.NOW)
                 self.assertEqual((current is not None, bool(drop)), (request and not dropped, dropped), (request, hours))
 
-    def answers(self, tags, runs, released=(), shown=()):
+    def answers(self, tags, runs, released=(), shown=(), windows=()):
         """A GitHub with these tags ({name: (type, message, commit)}) and runs ({id: (overrides, {artifact: hour})})."""
         def get(path, *_):
             if path == "graphql":
@@ -204,7 +212,8 @@ class Requests(unittest.TestCase):
                     "message": message, "tagger": {"date": "2026-12-30T08:00:00Z"}, "target": {"oid": commit}}
                     if kind == "Tag" else {})} for name, (kind, message, commit) in tags.items()]
                 return {"data": {"repository": {"refs": {"nodes": nodes}, "releases": {
-                    "nodes": [{"tagName": tag, "isDraft": tag not in released} for tag in shown]}}}}
+                    "nodes": [{"tagName": tag, "isDraft": tag not in released, "releaseAssets": {
+                        "nodes": [{"name": windows_requests.WINDOWS_FILE}] if tag in windows else []}} for tag in shown]}}}}
             if "/releases/tags/" in path:
                 return {} if path.split("/")[-1] in released else None
             run, artifacts = runs[int(path.split("/")[5])]
@@ -233,6 +242,15 @@ class Requests(unittest.TestCase):
             {7: ({}, {f"signing-request.0.2.99.{self.ID}1": 11}), 8: ({}, {f"signing-request.0.2.100.{self.ID}2": 10})}))
         current, drop = windows_requests.choose(found, self.NOW)
         self.assertEqual((current["tag"], drop), ("launcher@0.2.100", ["launcher@0.2.99:tag of launcher@0.2.99"]))
+
+    def test_a_newer_windows_release_replaces_a_request_and_a_newer_linux_one_does_not(self):
+        out = ("launcher@0.2.100",)
+        for windows, replaced in ((out, True), ((), False)):
+            found = windows_requests.reservations(self.answers(
+                {"launcher@0.2.99": ("Tag", "windows-signing run 7", "c")},
+                {7: ({}, {f"signing-request.0.2.99.{self.ID}1": 11})}, released=out, shown=out, windows=windows))
+            current, drop = windows_requests.choose(found, self.NOW)
+            self.assertEqual((current is None, bool(drop)), (replaced, replaced), windows)
 
     def test_a_request_from_before_the_tag_was_made_again_does_not_count(self):
         found = windows_requests.reservations(self.answers(

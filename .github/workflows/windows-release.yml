@@ -20,7 +20,10 @@ concurrency:
 
 jobs:
   find:
-    if: github.ref == 'refs/heads/main' && vars.SIGNPATH_RELEASES == '1'
+    # RELEASES_PAUSED=1 holds an approved release back too; a run by hand publishes it anyway.
+    if: >-
+      github.ref == 'refs/heads/main' && vars.SIGNPATH_RELEASES == '1'
+      && (vars.RELEASES_PAUSED != '1' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

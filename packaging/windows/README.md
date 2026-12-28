@@ -71,6 +71,7 @@ To go back, set `SIGNPATH_RELEASES` to anything else: the next launcher release 
 | --- | --- |
 | SignPath project `horizon` | Signing policies `test-signing` (self-signed certificate) and `release-signing` (`main` only; its certificate isn't issued yet) |
 | Artifact configuration `windows-launcher` | A ZIP with `x64/horizon-launcher.exe` and optionally `arm64/horizon-launcher.exe`. Each must have the product name `Horizon Launcher` and the product version given as the parameter `version` (`launcher/build.rs` sets both) |
+| [SignPath's GitHub App](https://github.com/apps/signpath) | Installed on the organisation, for this repository only. SignPath refuses every request without it |
 | GitHub environment `windows-signing` | Protected branches only; the secret `SIGNPATH_API_TOKEN`, of a SignPath user who may submit to both policies |
 | Repository variable `SIGNPATH_RELEASES` | `1`: Windows is released on its own, signed |
 

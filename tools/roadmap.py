@@ -427,8 +427,8 @@ def published(tag):
     request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}",
                                      headers={"Authorization": f"bearer {token()}", "User-Agent": "horizon-roadmap"})
     try:
-        with urllib.request.urlopen(request, timeout=30):
-            return True
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return not json.load(response)["draft"]
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return False

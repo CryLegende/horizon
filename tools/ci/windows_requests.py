@@ -5,8 +5,8 @@ For a release, windows-signing.yml makes an annotated tag launcher@<version> who
 artifact named `signing-request.<version>.<request id>` in that run. launcher.yml's tags are never annotated, so a tag
 that took a number given back earlier is not mistaken for a reservation. Only the newest request counts. Writes to
 $GITHUB_OUTPUT: request, version, tag, ref (the tag object) and head (the commit) of the request to look at, nothing
-when there is none, and drop, the reservations to delete as <tag>:<ref>: of a request a newer one replaced, and of one
-that waited longer than MAX_WAIT.
+when there is none, and drop, the reservations to delete as <tag>:<ref>: of a request that a newer one or a newer
+Windows release replaced, and of one that waited longer than MAX_WAIT.
 """
 import datetime as dt
 import json
@@ -19,12 +19,14 @@ NAME = re.compile(r"signing-request\.(\d+\.\d+\.\d+)\.([0-9a-fA-F]{8}(?:-[0-9a-f
 TAG = re.compile(r"launcher@(\d+\.\d+\.\d+)")
 MESSAGE = re.compile(r"windows-signing run (\d+)")
 MAX_WAIT = dt.timedelta(days=3)
+WINDOWS_FILE = "horizon-launcher-windows-x64.zip"
 # The 100 newest launcher tags: more than a week of releases. Releases are asked for by date only to save the calls
 # for each one below.
 QUERY = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   refs(refPrefix: "refs/tags/", query: "launcher@", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
     nodes { name target { __typename oid ... on Tag { message tagger { date } target { oid } } } } }
-  releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName isDraft } } } }"""
+  releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
+    tagName isDraft releaseAssets(first: 50) { nodes { name } } } } } }"""
 
 
 def gh(*args):
@@ -41,11 +43,19 @@ def when(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def number(version):
+    return tuple(int(part) for part in version.split("."))
+
+
 def reservations(get=gh):
-    """windows-signing.yml's tags without a release, highest version first, each with its request (None: its run has none yet)."""
+    """windows-signing.yml's tags without a release, highest version first, each with its request (None: its run has
+    none yet) and whether a newer Windows release is out already."""
     owner, name = REPO.split("/")
     repository = get("graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}")["data"]["repository"]
     released = {release["tagName"] for release in repository["releases"]["nodes"] if not release["isDraft"]}
+    windows = max((number(match[1]) for release in repository["releases"]["nodes"]
+                   if not release["isDraft"] and (match := TAG.fullmatch(release["tagName"]))
+                   and any(asset["name"] == WINDOWS_FILE for asset in release["releaseAssets"]["nodes"])), default=(0,))
     found = []
     for node in repository["refs"]["nodes"]:
         target, tag = node["target"], TAG.fullmatch(node["name"])
@@ -61,7 +71,7 @@ def reservations(get=gh):
             print(f"::warning::{node['name']} is not from a run of windows-signing.yml on main")
             continue
         entry = {"version": tag[1], "tag": node["name"], "ref": target["oid"], "head": target["target"]["oid"],
-                 "request": None, "at": when(target["tagger"]["date"])}
+                 "outdated": number(tag[1]) < windows, "request": None, "at": when(target["tagger"]["date"])}
         artifacts = get(f"repos/{REPO}/actions/runs/{message[1]}/artifacts?per_page=100")["artifacts"]
         # A run that was started again can have several: its newest, and none from before this tag (its number was
         # given back in between).
@@ -71,7 +81,7 @@ def reservations(get=gh):
                 entry |= {"request": match[2], "at": at}
         found.append(entry)
     # By version, not by when the request came: an older build that took longer never replaces a newer one.
-    return sorted(found, key=lambda entry: [int(part) for part in entry["version"].split(".")], reverse=True)
+    return sorted(found, key=lambda entry: number(entry["version"]), reverse=True)
 
 
 def choose(found, now):
@@ -79,7 +89,9 @@ def choose(found, now):
     current, drop, newest = None, [], True
     for entry in found:
         waiting = now - entry["at"] <= MAX_WAIT
-        if entry["request"] is None:
+        if entry["outdated"]:
+            keep = False
+        elif entry["request"] is None:
             # Its run is still building, or ended without cleaning up.
             keep = waiting
         else:
