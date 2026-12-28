@@ -26,7 +26,6 @@ Assert-Equal 'ProductVersion' $info.ProductVersion $Version
 Assert-Equal 'FileVersion' $info.FileVersion $Version
 $number = '{0}.{1}.{2}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart
 Assert-Equal 'numeric version' $number ($Version -split '[-+]')[0]
-Assert-Equal '--version' (& $Exe --version | Out-String).Trim() "horizon-launcher $Version"
 
 if ($Signer) {
     $certificate = (Get-AuthenticodeSignature $Exe).SignerCertificate
@@ -44,3 +43,6 @@ if ($Signer) {
     Write-Host $signature.StatusMessage
     Assert-Equal 'signature' "$($signature.Status)" 'Valid'
 }
+
+# Last: nothing runs before its signature was checked.
+Assert-Equal '--version' (& $Exe --version | Out-String).Trim() "horizon-launcher $Version"

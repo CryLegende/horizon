@@ -29,21 +29,23 @@ def windows_builds(workflow):
         ex = Expressions({
             "matrix": entry, "vars": {"HORIZON_MSA_CLIENT_ID": "client"}, "secrets": {}, "inputs": {},
             "github": {"event_name": "workflow_dispatch", "ref": "refs/heads/main"},
+            "runner": {"os": "Windows", "environment": "github-hosted"},
             "needs": {"decide": {"outputs": {"version": "0.2.99", "tag": "launcher@0.2.99", "main": "true",
                                              "dry_run": "true", "hosted_macos": "true", "macos_on_intel": "false"}}}})
         env = {key: ex.template(value) for key, value in job["env"].items()}
-        scripts = "\n".join(ex.template(step["run"]) for step in job["steps"] if "run" in step
-                            and "matrix.mac " not in step.get("if", "")).replace("${{ matrix.binary }}", entry.get("binary", ""))
-        # Bash's ${NAME:+...} parts are for macOS only.
-        cargo = re.sub(r"\$\{\w+:\+.*?\}(?=\s|$)", "", re.search(r"^cargo build .*", scripts, re.M).group())
+        steps = [step for step in job["steps"] if ex.condition(step.get("if"))]
+        # Bash's ${NAME:+...} parts are for macOS only, and one check goes through a variable.
+        scripts = [re.sub(r"\$\{\w+:\+.*?\}(?=\s|$)", "", ex.template(step["run"])).replace('"$file"', '"$BIN/horizon-launcher.exe"')
+                   for step in steps if "run" in step]
+        toolchain = next(step for step in steps if "rust-toolchain" in step.get("uses", ""))
         legs[entry["name"]] = {
             "runs_on": ex.template(job["runs-on"]).strip(),
             "env": {key: str(env[key]).strip() for key in (
                 "RUSTFLAGS", "BIN", "HORIZON_MSA_CLIENT_ID", "HORIZON_LAUNCHER_VERSION", "HORIZON_LAUNCHER_TAG")},
-            "cargo": cargo.split(),
-            "checks": {name for name in re.findall(r"python \.\./tools/(\w+\.py)", scripts)},
-            "arch": entry["pe_arch"],
-            "toolchain": next(step["uses"] for step in job["steps"] if "rust-toolchain" in step.get("uses", "")),
+            "cargo": [line.split() for script in scripts for line in re.findall(r"^cargo .*", script, re.M)],
+            "checks": {command.strip() for script in scripts
+                       for command in re.findall(r"python \.\./tools/[^;\n]*", script)},
+            "toolchain": (toolchain["uses"], {key: ex.template(value).strip() for key, value in toolchain["with"].items()}),
         }
     return legs
 
@@ -56,6 +58,8 @@ class WindowsSigning(unittest.TestCase):
         ours, released = windows_builds(self.workflow), windows_builds(load("launcher.yml"))
         self.assertEqual(set(ours), {"windows", "windows-arm64"})
         self.assertEqual(ours, released)
+        for name, leg in ours.items():
+            self.assertEqual((len(leg["cargo"]), len(leg["checks"])), (1, 3), name)
 
     def test_every_job_runs_on_a_github_hosted_runner(self):
         # SignPath refuses the request otherwise.
