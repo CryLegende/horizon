@@ -84,6 +84,11 @@ python3 tools/gpu_shaders.py --check    # whether each .spv is made of its sourc
 In the real game only. `HORIZON_CHECK_GPU_CHUNKS=1` compares everything the GPU makes with the CPU's and logs what
 differs; load times come from the game after a teleport to fresh terrain.
 
+When two saves differ, repeat the run with GPU Chunk Loading off. For example, on seed `1234` after
+`/pregen start 400 square 50000 50000` in the Overworld, the air block at `50175 13 49951` sometimes saved with
+block light 1 and sometimes 0. This happened on CPU-only main (`5b9b9158449`) with the same blocks and light 0
+at all six neighbours. Compare the light at generation time as well as the saved chunks. The cause is still unknown.
+
 For throughput, run [`/pregen`](pregeneration.md) and look at two rates. The one it reports counts chunks *made*; the
 last ones are still on their way to the disk then, so also count until the last region write. Take turns between the two
 builds, with nothing else running: one other busy core costs about 7%. A log line that says "on the CPU" or "one terrain

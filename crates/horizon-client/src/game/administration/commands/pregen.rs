@@ -305,9 +305,7 @@ impl Game<'_> {
                 .wait((until - now).min(Duration::from_millis(5)));
             self.update_world();
             // With GPU Chunk Loading the player's own chunks go as they are ready, not only once a tick.
-            if players
-                && self.streaming.on_gpu()
-                && sent.elapsed() >= Duration::from_millis(10) {
+            if players && self.streaming.on_gpu() && sent.elapsed() >= Duration::from_millis(10) {
                 sent = Instant::now();
                 if let Some(host) = self.lan.as_mut() {
                     host.hub.send_ready_chunks(&self.world, &self.streaming);
