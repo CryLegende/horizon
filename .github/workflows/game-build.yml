@@ -368,9 +368,9 @@ jobs:
             dir: horizon-linux-musl-x86_64
             asset: horizon-linux-musl-x86_64.tar.gz
           # Linux on ARM (Raspberry Pi 5, Graviton, Ampere; #15597): the game and the dedicated server, built natively
-          # on GitHub's ARM Linux runner, so the glibc is the x64 build's (ubuntu-22.04).
+          # on Blacksmith's ARM Linux runner (Ubuntu 22.04 image), so the glibc is the x64 build's.
           - name: linux-arm64
-            os: ubuntu-22.04-arm
+            os: blacksmith-8vcpu-ubuntu-2204-arm
             dir: horizon-linux-arm64
             asset: horizon-linux-arm64.tar.gz
             server_dir: horizon-server-linux-arm64
