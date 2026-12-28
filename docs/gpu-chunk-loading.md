@@ -98,9 +98,18 @@ Measured on 2026-12-28 (commit `73f5be97c7c`, Ryzen 5 5600X, RTX 4060, Linux; `/
 chunks, medians of 10 runs): 5,663 chunks a second made and 5,317 saved, with 64 CPU seconds a run. "Saved" is when the
 system had the bytes, not when the disk did.
 
+After merging main, the `fast` build at `45a49e33a29` ran the same 40,401-chunk workload with the setting off and
+on. These are medians of three runs each, alternating the order, on the same machine with a 60 FPS cap. Compare
+the two rows within this build because the earlier measurements used the release profile.
+
+| GPU Chunk Loading | Generated chunks/s | Saved chunks/s | CPU seconds through the last write |
+| --- | ---: | ---: | ---: |
+| Off | 1,827 | 1,800 | 221.1 |
+| On | 5,377 | 5,004 | 67.1 |
+
 ## What limits it
 
-The CPU. Of the workers' 49 CPU seconds in that run, 39 are decoration: ores 11, trees 9, the rest spread thin. The GPU is
+The CPU. Of the workers' 49 CPU seconds in the release profile, 39 are decoration: ores 11, trees 9, the rest spread thin. The GPU is
 busy about 80% of the time.
 
 Tried in the real game and left out:

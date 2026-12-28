@@ -7218,10 +7218,19 @@ mod tests {
                 Chunk::empty(0, 0)
             }
         }
+        impl Source for Unused {
+            fn next(&self) -> Option<Rank> {
+                None
+            }
+            fn run(&self, _: usize) -> bool {
+                unreachable!()
+            }
+        }
         let mut streaming = Streaming::new(Arc::new(Unused), resources_context(), 1);
+        // Even an aborted source locks its queue to look for saves. Unregister it so only
+        // forget_columns or abort_generation can hold the lock when the result is dropped.
+        streaming.jobs = horizon_threads::jobs::pool().register(Arc::new(Unused));
         let shared = streaming.shared.clone();
-        // No worker takes the jobs.
-        (shared.aborted).store(true, std::sync::atomic::Ordering::SeqCst);
         let unlocked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let queue = |x| {
             let result = Result(shared.clone(), unlocked.clone());
