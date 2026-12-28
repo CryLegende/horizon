@@ -105,5 +105,23 @@ Tried in the real game and left out:
 - **More workers, or a wider band.** No gain: the cores are full.
 - **Deflate shaders with less work.** 35% shorter by the GPU's clock, yet the game was 4% slower. Judge a shader by the
   game's rate: its clock misleads while programs overlap.
-- **Hand-tuning decoration, a full LTO build, a higher inline limit.** Under 1 CPU second or lost in the noise. A
-  [tuned build](tuned-build.md#with-gpu-chunk-loading) does gain.
+- **Small changes to decoration, full LTO and a higher inline limit.** None improved saved throughput consistently.
+
+## What to measure next
+
+These are leads from the 40,401-chunk Overworld run above and earlier profiles on the same machine. The stages
+overlap, so time saved in one stage may leave the final write just as late. Compare alternating runs with the same
+seed, area, worker count and frame limit. Record both rates, CPU time, peak memory and any GPU fallbacks.
+
+1. **Save compression.** The deflate thread was busy 89% of the time in one trace. The last writes followed generation
+   by 0.3–0.5 seconds. Trace the queue depth and time spent waiting for batches, GPU results and region writes.
+   Distinguish a full queue that stalls generation from a short queue that drains after generation finishes.
+2. **Idle workers.** Line up gaps in the server's scheduling passes with post-processing, other tick work and the
+   return of finished jobs. Check whether ready work waits behind the decoration limit (64 chunks per worker,
+   including results the server hasn't collected). Shorter post-processing slices reduced long gaps in one trial
+   without a clear gain in saved throughput. Check player join latency too, since joining players share the chunk pump.
+3. **Ores.** Profile repeated block lookups and placement tests in CPU decoration first. Ores cost about 11 CPU
+   seconds per run. Keep the order of random draws and writes, including across chunk boundaries.
+4. **Tree edges and placement.** Count redundant neighbour checks and repeated height and block queries. A check
+   that leaves a block unchanged can still schedule a fluid tick. Compare saved blocks and scheduled block and
+   fluid ticks by position, type and priority, including waterlogged trees in a mangrove swamp.

@@ -102,24 +102,6 @@ The frame rate wasn't measured, as these machines have no graphics card.
 The whole tool took 1 hour 47 minutes there: step 1 about 35 minutes, step 2 about 41, step 3 about 31. It used up to
 14.5 GB. That was before the scenes of step 2 ran as functions of a data pack: its game part now takes 3 minutes there, not 37.
 
-## With GPU Chunk Loading
-
-[GPU Chunk Loading](gpu-chunk-loading.md) needs a real graphics card, and the tool's recording doesn't turn it on. Measured
-on 2026-12-28 with a recording that does (`/pregen` in three dimensions, a flight and a crowd of mobs) on a Ryzen 5 5600X
-and an RTX 4060, commit `73f5be97c7c`, medians of 10 runs in turns, 40,401 chunks each:
-
-| | Release build | Tuned build |
-| --- | --- | --- |
-| Chunks per second, made | 5,663 | 6,112 |
-| Chunks per second, saved | 5,317 | 5,595 |
-| CPU seconds until all are saved | 63.8 | 56.0 |
-| Mob scene, frames per second, 3 runs | 1,049 | 1,290 |
-
-Adding the tool's own scenes to that recording gave the same gain. Flights over a village, a forest and an ocean kept their
-frame rate with 17 to 27% less CPU time a frame. A release build made the same way but without the recording was no
-faster, so the gain is the recording's. The saved worlds were the same, but for light in one or two chunks just outside
-the area.
-
 ## What it can cost
 
 - Code that the recording never reached is compiled for size. When players do something often that is missing there, add
