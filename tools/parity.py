@@ -165,23 +165,141 @@ def base_name(name):
     return name.split("#")[0]
 
 
+def checkpoint_generation(info):
+    return (info.st_ino, info.st_mtime_ns, info.st_size) if info else None
+
+
+class Checkpoint(dict):
+    """Keep the last observed generation and its records out of the on-disk format."""
+
+    def remember(self, info):
+        self.generation = checkpoint_generation(info)
+        # The runner replaces records and hash entries. Diagnostic retries edit top-level fields in place.
+        self.original = {"harnesses": {k: v.copy() for k, v in self["harnesses"].items()},
+                         "hashes": self["hashes"].copy()}
+
+    def merge(self, latest):
+        # Keep the dictionaries held by run() and Hasher, including pending local edits and alias removals.
+        for field, before in self.original.items():
+            current = self[field]
+            for name in before.keys() | latest[field].keys():
+                if latest[field].get(name) == before.get(name):
+                    continue
+                # A pass discovered in the shared cache by stale() is never a new local result.
+                shared = field == "harnesses" and current.get(name, {}).get("shared")
+                if not shared and current.get(name) != before.get(name):
+                    continue
+                if name in latest[field]:
+                    current[name] = latest[field][name]
+                else:
+                    current.pop(name, None)
+
+
 def load_state():
-    return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"harnesses": {}, "hashes": {}}
+    try:
+        with STATE.open(encoding="utf-8") as stream:
+            data = stream.read()
+            info = os.fstat(stream.fileno())
+        # An open reader can block replacement on Windows.
+        state = Checkpoint(json.loads(data))
+        state.remember(info)
+    except FileNotFoundError:
+        state = Checkpoint(harnesses={}, hashes={})
+        state.remember(None)
+    return state
 
 
-def save_state(state):
+def checkpoint_json(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
+
+def checkpoint_record(record, previous):
+    """Reuse the encoding only while every path and all other fields still match.
+
+    A trace can hold thousands of path strings. Copy the list so in-place edits invalidate it too.
+    Encode the small remainder afresh because even a diagnostic retry can change nested fields.
+    """
+    fields = record.copy()
+    paths = fields.pop("dependencies", None)
+    if not isinstance(paths, list):
+        return None, None, checkpoint_json(record)
+    metadata = checkpoint_json(fields)
+    if previous and previous[0] == paths and previous[1] == metadata:
+        return previous
+    return paths.copy(), metadata, checkpoint_json(record)
+
+
+def save_state(state, encoded=None):
+    """Publish a complete checkpoint, merging concurrent saves only if our snapshot is stale."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = STATE.with_suffix(".tmp")
-    # This checkpoint includes every previous trace and is rewritten after each harness.
-    temporary.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True))
-    temporary.replace(STATE)
+    # A simultaneous --list or --status can also save. Give each writer a private file
+    # so another writer cannot publish it while we are still streaming records.
+    stream = tempfile.NamedTemporaryFile(dir=STATE_DIR, prefix="state-", suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            write_checkpoint(stream, state, encoded)
+        with (STATE_DIR / "state.lock").open("a") as lock:
+            file_lock.lock(lock)
+            if isinstance(state, Checkpoint):
+                info = STATE.stat() if STATE.exists() else None
+                if state.generation != checkpoint_generation(info):
+                    state.merge(load_state())
+                    with temporary.open("wb") as stream:
+                        write_checkpoint(stream, state, encoded)
+            temporary.replace(STATE)
+            if isinstance(state, Checkpoint):
+                state.remember(STATE.stat())
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_checkpoint(stream, state, encoded):
+    # Stream one object at a time instead of making another full copy of the state.
+    def write_object(mapping, write_value):
+        stream.write(b"{")
+        for index, key in enumerate(sorted(mapping)):
+            if index:
+                stream.write(b",")
+            stream.write(checkpoint_json(key) + b":")
+            write_value(key, mapping[key])
+        stream.write(b"}")
+    def write_record(name, record):
+        encoded[name] = checkpoint_record(record, encoded.get(name))
+        stream.write(encoded[name][2])
+    def write_field(key, value):
+        if key == "harnesses" and encoded is not None:
+            write_object(value, write_record)
+        else:
+            stream.write(checkpoint_json(value))
+    write_object(state, write_field)
+
+
+# A file changed this recently may be rewritten again within the filesystem's timestamp granularity,
+# leaving every stamp field unchanged (git's "racily clean" case): its hash is not trusted from, or
+# recorded in, the persisted cache until its ctime is older than this.
+RACY_NS = 2_000_000_000
 
 
 class Hasher:
-    """Content hashes, reused while a file's size and mtime stay the same."""
+    """Content hashes, reused while a file's identity stays the same: device, inode, size, mtime and
+    ctime, as in parity_shim's runtime memo. A same-size rewrite that restores the mtime still moves
+    the ctime, and a replacement or retargeted link moves the inode, so either misses; entries recorded
+    with the old size-and-mtime stamp miss too. A digest is recorded only when the identity held while
+    the file was read and its ctime is settled (see RACY_NS); within this process a just-hashed file is
+    still answered from memory, so a fresh checkout is not rehashed for every harness."""
 
     def __init__(self, cache):
         self.cache = cache
+        self.seen = {}
+
+    @staticmethod
+    def stamp(stat):
+        return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+    @staticmethod
+    def settled(stat):
+        return time.time_ns() - stat.st_ctime_ns > RACY_NS
 
     def __call__(self, path):
         real, _, keep = str(path).partition(KEEP)
@@ -189,16 +307,27 @@ class Hasher:
             stat = os.stat(real)
         except FileNotFoundError:
             return "missing"
-        stamp = [stat.st_size, stat.st_mtime_ns]
+        stamp = self.stamp(stat)
+        seen = self.seen.get(str(path))
+        if seen and seen[0] == stamp:
+            return seen[1]
         cached = self.cache.get(str(path))
-        if cached and cached[0] == stamp:
+        if cached and cached[0] == stamp and self.settled(stat):
+            self.seen[str(path)] = cached
             return cached[1]
         if keep:
             digest = hashlib.sha256(crate_root_without_modules(Path(real).read_text(encoding="utf-8"), set(keep.split(","))).encode()).hexdigest()
         else:
             with open(real, "rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.cache[str(path)] = [stamp, digest]
+        try:
+            after = os.stat(real)
+        except FileNotFoundError:
+            return digest
+        if self.stamp(after) == stamp:
+            self.seen[str(path)] = [stamp, digest]
+            if self.settled(after):
+                self.cache[str(path)] = [stamp, digest]
         return digest
 
 
@@ -986,19 +1115,29 @@ def dependencies(trace, scope=None):
     for kind, name, profile, *_ in artifacts:
         if name:
             found.update(dep_info(artifact_path(kind, name, profile)))
+    root, local, target = ROOT.parts, LOCAL.parts, (ROOT / "target").parts
     kept = set()
     for path in found:
         path = Path(path) if os.path.isabs(path) else ROOT / path
         if "__pycache__" in path.parts:  # bytecode caches vary; their sources are dependencies already
             continue
-        # A probe can name thousands of files. Resolve each once for all three containment checks.
+        # A probe can name thousands of files. Compare whole components after resolving each path
+        # to avoid walking its ancestors three times. Keep native drive and case rules on Windows.
         try:
             resolved = path.resolve()
-            relative = resolved.relative_to(ROOT)
+            if os.name == "posix":
+                parts = resolved.parts
+                if parts[:len(root)] != root or parts[:len(local)] == local or parts[:len(target)] == target:
+                    continue
+                relative = "/".join(parts[len(root):])
+            else:
+                relative = resolved.relative_to(ROOT).as_posix()
+                if resolved.is_relative_to(LOCAL) or resolved.is_relative_to(ROOT / "target"):
+                    continue
         except (ValueError, OSError):
             continue
-        if not resolved.is_relative_to(LOCAL) and not resolved.is_relative_to(ROOT / "target") and path.is_file():
-            kept.add(relative.as_posix())
+        if path.is_file():
+            kept.add(relative)
     unique = []
     for artifact in artifacts:
         if artifact not in unique:
@@ -1808,6 +1947,11 @@ def clear_large_outputs(name, trace):
     oracle outputs under KEPT_ORACLE_OUTPUT are kept, since reusing an oracle
     run needs them in place; everything else large under the harness's .local
     directories (`<name>...` or `rust-<name>-parity`) is rebuilt on its next run."""
+    if base_name(name) == "datafix":
+        # Sources, downloads, runtimes and other shards' live worlds all share one
+        # root. The harness removes its own disposable copies under the source
+        # locks. By now even those paths may belong to a new run.
+        return
     local = LOCAL.resolve()
     keep = {os.path.realpath(line) for line in outputs_listing(name).read_text(encoding="utf-8").splitlines() if line}
     own = name.split("#")[0].replace("_", "-")
@@ -2203,6 +2347,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
     queue = sorted((name if index == 1 else f"{name}~{index}" for name in selected for index in range(1, rounds.get(name, 1) + 1)),
                    key=lambda label: (-records.get(harness_of(label), {}).get("seconds", 1e9), label))
     results, retried, busy, done = {}, set(), {}, {}
+    encoded = {}
     retry_status, cleared_reuse = {}, set()
     home = {}  # where a harness's first round ran: its later rounds run there too, reusing its oracle results
     started_all = time.monotonic()
@@ -2262,7 +2407,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                     results[name]["retry_status"] = retry_status[name]
                     if passed:
                         results[name]["oracle_reuse"] = False
-                    save_state(state)
+                    save_state(state, encoded)
                 continue
             if name in second_chance:
                 # Diagnostic second run for a known flaky harness: never replaces the failure with a pass.
@@ -2271,7 +2416,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 retry_status[name] = "pass" if passed else "fail"
                 results[name]["retried"] = "known flaky"
                 results[name]["retry_status"] = retry_status[name]
-                save_state(state)
+                save_state(state, encoded)
                 continue
             prev_status = records.get(name, {}).get("status")
             flaky_retry = rounds.get(name, 1) == 1 and base_name(name) in known_flaky
@@ -2321,7 +2466,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 if target == name:
                     records.pop(alias, None)
             results[name] = record
-            save_state(state)
+            save_state(state, encoded)
             publish(name, record)
     return results, time.monotonic() - started_all
 
@@ -2674,7 +2819,7 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
     if changed & SHARED_INPUTS:
         return set(found)
     graph, stop = None, frozenset()
-    # Parses are keyed by content, so every worktree sharing the vanilla data shares them.
+    # Parses are keyed by parser version and content, so every worktree sharing the vanilla data shares them.
     cache_path = (SHARED if SHARED.is_dir() else STATE_DIR) / "reach-cache.json"
     if reach and any(path.startswith("crates/") for path in changed):
         try:
