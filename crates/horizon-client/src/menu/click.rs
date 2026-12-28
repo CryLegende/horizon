@@ -495,10 +495,7 @@ impl Menu {
                         if self.state.slots[s].role == Role::CartoResult {
                             Self::map_crafted(env.maps, &mut taken);
                         }
-                        if matches!(
-                            self.state.slots[s].role,
-                            Role::CartoResult | Role::CraftResult | Role::ModResult
-                        ) {
+                        if self.state.slots[s].processes_map_on_take() {
                             self.state.carried = Some(taken);
                         }
                     }
@@ -732,10 +729,8 @@ impl Menu {
 
     /// A preview that would become a distinct map cannot top up the cursor.
     pub(super) fn pending_map_result(&self, slot: usize, stack: &ItemStack) -> bool {
-        matches!(
-            self.state.slots[slot].role,
-            Role::ModResult | Role::CraftResult | Role::CartoResult
-        ) && &*stack.item == "minecraft:filled_map"
+        self.state.slots[slot].processes_map_on_take()
+            && &*stack.item == "minecraft:filled_map"
             && stack
                 .data()
                 .is_some_and(|d| d.map_post_processing.is_some())

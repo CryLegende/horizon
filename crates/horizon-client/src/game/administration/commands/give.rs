@@ -147,21 +147,23 @@ impl Game<'_> {
         } else {
             self.add_stack_to_inventory_with_instabuild(stack, false)
         };
+        if !maps.is_empty()
+            && let Some(rest) = left
+        {
+            let delivered = self.spill_map_handout(uuid, maps, total, rest, owner);
+            self.command_minted_quantity(&mut flash, delivered, Actor::Mod);
+            return;
+        }
         if let Some(issuer) = issuer {
             let inserted = total - left.as_ref().map_or(0, |stack| stack.count);
             self.command_minted_quantity(&mut flash, inserted, issuer);
         }
-        flash.count = 1;
-        // At the player who gets them.
         if let Some(rest) = left {
-            if maps.is_empty() {
-                self.after_commit(crate::game::transactions::After::GiveRest(
-                    uuid, rest, owner, issuer,
-                ));
-            } else {
-                self.spill_map_handout(uuid, maps, total, rest, owner);
-            }
+            self.after_commit(crate::game::transactions::After::GiveRest(
+                uuid, rest, owner, issuer,
+            ));
         } else {
+            flash.count = 1;
             self.accept_map_handout(uuid, maps, total);
             self.after_commit(crate::game::transactions::After::GivePickup(uuid, flash));
         }
@@ -204,24 +206,23 @@ impl Game<'_> {
         } = stack;
         self.give_flash(&item, damage, extra, p);
     }
-    pub(in crate::game) fn give_remainder(
-        &mut self,
-        rest: ItemStack,
-        owner: Option<[i32; 4]>,
-        issuer: Option<Actor>,
-        map: Option<&crate::game::cartography::MadeMap>,
-    ) -> bool {
+    pub(in crate::game) fn give_origin(&self) -> [f64; 3] {
         let p = self
             .target_position(Target::Player)
             .unwrap_or(self.source_position());
         // Inventory full: Player.createItemStackToDrop (thrown from
         // the eyes), then setNoPickUpDelay and setTarget(player).
-        let eye = self.eye_position().unwrap_or([
-            p[0],
-            p[1] + self.target_eye_height(Target::Player),
-            p[2],
-        ]);
-        if let Some(id) = self.throw_prepared_from_eyes(rest, eye, false, false, map)
+        self.eye_position()
+            .unwrap_or([p[0], p[1] + self.target_eye_height(Target::Player), p[2]])
+    }
+    pub(in crate::game) fn give_remainder(
+        &mut self,
+        rest: ItemStack,
+        owner: Option<[i32; 4]>,
+        issuer: Option<Actor>,
+    ) {
+        let eye = self.give_origin();
+        if let Some(id) = self.throw_from_eyes(rest, eye, false, false)
             && let Some(item) = self.dropped_item_mut(id)
         {
             item.thrower = None;
@@ -232,9 +233,6 @@ impl Game<'_> {
                 let count = stack.count;
                 self.command_minted_quantity(&mut stack, count, issuer);
             }
-            true
-        } else {
-            false
         }
     }
 }

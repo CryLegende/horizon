@@ -326,13 +326,9 @@ pub(super) enum After {
     /// `Player.drop(stack, false)` by the player with this UUID: what no longer fits.
     PlayerDrop(u128, ItemStack),
     CraftedMap(u128, u32),
-    DropCraftedMap {
-        uuid: u128,
-        stack: ItemStack,
-        inserted: u32,
-        owner: Option<[i32; 4]>,
-        maps: Vec<super::cartography::MadeMap>,
-    },
+    /// `item_toss` has accepted this entity. Its original identity, motion and
+    /// listener edits wait here, outside the live item list, until root commit.
+    DropCraftedMap(super::Dim, Box<horizon_client::entities::ItemEntity>),
     GivePickup(u128, ItemStack),
     InventoryTrigger(u128),
     GiveRest(
@@ -1276,30 +1272,113 @@ impl Game<'_> {
         }
     }
 
-    /// The inventory and spill share one map. If nothing fit, a canceled `item_toss`
-    /// must release its reservation, too. Award the combined accepted count only once.
+    /// Resolve the cancellable part before `insert` returns. An already inserted
+    /// portion owns the copy even if the spill is refused; otherwise the reservation
+    /// stays private until something is accepted.
     pub(super) fn spill_map_handout(
         &mut self,
         uuid: u128,
-        maps: Vec<super::cartography::MadeMap>,
+        mut maps: Vec<super::cartography::MadeMap>,
         total: u32,
+        mut stack: ItemStack,
+        owner: Option<[i32; 4]>,
+    ) -> u32 {
+        let inserted = total - stack.count;
+        let finish = maps[0].restore_preview(&mut stack);
+        if inserted != 0 {
+            self.stage_made_maps(std::mem::take(&mut maps));
+        }
+        let (delivered, crafted) = self.deliver_map_overflow(uuid, stack, owner, |game, stack| {
+            if finish(stack) {
+                return true;
+            }
+            // A listener can replace the entire stack, including the requested map.
+            maps = game.prepare_map_handout(stack);
+            !maps.is_empty()
+        });
+        if crafted != 0 {
+            self.stage_made_maps(maps);
+        }
+        if inserted + crafted != 0 {
+            self.after_commit(After::CraftedMap(uuid, inserted + crafted));
+        }
+        inserted + delivered
+    }
+
+    /// The listener sees the source map. Only a surviving toss or a requested
+    /// refund is processed. A refund with no room drops once without asking again.
+    fn deliver_map_overflow(
+        &mut self,
+        uuid: u128,
         stack: ItemStack,
         owner: Option<[i32; 4]>,
-    ) {
-        let inserted = total - stack.count;
-        let maps = if inserted != 0 {
-            self.stage_made_maps(maps);
-            Vec::new()
+        finish: impl FnOnce(&Self, &mut ItemStack) -> bool,
+    ) -> (u32, u32) {
+        if self.entity_ids_exhausted() {
+            return (0, 0);
+        }
+        let eye = if owner.is_some() {
+            self.give_origin()
+        } else if let Some(eye) = self.drop_origin(&stack) {
+            eye
         } else {
-            maps
+            return (0, 0);
         };
-        self.after_commit(After::DropCraftedMap {
-            uuid,
-            stack,
-            inserted,
-            owner,
-            maps,
-        });
+        let (at, v) = self.throw_path(eye, false);
+        let requested = stack.count;
+        let (id, crafted, delivered, refund) = match self.admit_item_toss(stack, at, v, None) {
+            Err(None) => return (0, 0),
+            Err(Some(mut back)) => {
+                let crafted = finish(self, &mut back);
+                let count = back.count.min(requested);
+                let mut flash = back.clone();
+                flash.count = 1;
+                let Some(rest) = self.add_stack_to_inventory_with_instabuild(back, false) else {
+                    self.after_commit(After::GivePickup(uuid, flash));
+                    return (count, if crafted { count } else { 0 });
+                };
+                if self.entity_ids_exhausted() {
+                    let placed = count.saturating_sub(rest.count);
+                    return (placed, if crafted { placed } else { 0 });
+                }
+                let rest_count = rest.count;
+                let (id, _) = self
+                    .try_push_item_entity(rest, at, Some(v), 0, None)
+                    .unwrap();
+                (id, crafted, count, Some(count.saturating_sub(rest_count)))
+            }
+            Ok(id) => {
+                // With no journal, a join listener can still reject the drop now.
+                // Keep the source identity until that decision, just as on direct drops.
+                if self.transactions.is_empty() {
+                    self.join_item_entity(id, at);
+                }
+                let Some(item) = self.dropped_item_mut(id) else {
+                    return (0, 0);
+                };
+                let mut actual = item.stack.clone();
+                let crafted = finish(self, &mut actual);
+                let count = actual.count.min(requested);
+                self.dropped_item_mut(id).unwrap().stack = actual;
+                (id, crafted, count, None)
+            }
+        };
+        let item = self.dropped_item_mut(id).unwrap();
+        if owner.is_some() {
+            item.pickup_delay = 0;
+            item.target = owner;
+        }
+        let join = item.join;
+        if !self.transactions.is_empty() {
+            let item = self.dropped.extract(join).unwrap();
+            self.after_commit(After::DropCraftedMap(self.dim, Box::new(item)));
+        } else if let Some(refunded) = refund {
+            self.join_item_entity(id, at);
+            if self.dropped_item_mut(id).is_none() {
+                return (refunded, if crafted { refunded } else { 0 });
+            }
+        }
+        (delivered, if crafted { delivered } else { 0 })
     }
 
     /// Sets the block at `pos` to `state`. In a transaction, stored only, keeping the old
@@ -1443,35 +1522,9 @@ impl Game<'_> {
             After::Drop(pos, stack) => {
                 self.spawn_item(stack, pos.map(|p| f64::from(p) + 0.5), [0.0; 3], 10);
             }
-            After::DropCraftedMap {
-                uuid,
-                stack,
-                inserted,
-                owner,
-                maps,
-            } => {
-                self.native_as_player(uuid, |g| {
-                    let rest = stack.count;
-                    let dropped = if owner.is_some() {
-                        g.give_remainder(
-                            stack,
-                            owner,
-                            Some(horizon_core::provenance::Actor::Mod),
-                            maps.first(),
-                        )
-                    } else {
-                        g.drop_prepared_stack_from_eyes(stack, false, maps.first())
-                            .is_some()
-                    };
-                    let count = if dropped { inserted + rest } else { inserted };
-                    if count != 0 {
-                        g.register_made_maps(maps);
-                        g.award_stat("crafted", "minecraft:filled_map", count as i32);
-                    }
-                });
-            }
+            After::DropCraftedMap(dim, item) => self.settle_map_drop(dim, *item, true),
             After::CraftedMap(uuid, count) => {
-                self.native_as_player(uuid, |g| {
+                self.native_as_player_allowing_dead(uuid, |g| {
                     g.award_stat("crafted", "minecraft:filled_map", count as i32);
                 });
             }
@@ -1485,7 +1538,7 @@ impl Game<'_> {
             }
             After::GiveRest(uuid, stack, owner, issuer) => {
                 self.native_as_player(uuid, |g| {
-                    g.give_remainder(stack, owner, issuer, None);
+                    g.give_remainder(stack, owner, issuer);
                 });
             }
             After::ProvenanceModWrite(uuid) => {
@@ -1677,6 +1730,34 @@ impl Game<'_> {
             }
         }
     }
+    fn settle_map_drop(
+        &mut self,
+        dim: super::Dim,
+        item: horizon_client::entities::ItemEntity,
+        commit: bool,
+    ) {
+        // A guest's inventory can be written from another dimension. Both the
+        // extracted residency and the saved UUID belong to the level of the toss.
+        let back = self.enter_command_level(dim);
+        let id = item.id;
+        if commit {
+            let at = [item.position.x, item.position.y, item.position.z];
+            let index = self
+                .dropped
+                .iter()
+                .rposition(|d| d.join < item.join)
+                .map_or(0, |i| i + 1);
+            self.dropped.put_back(index, item);
+            self.join_item_entity(id, at);
+        } else {
+            self.dropped.retire_extracted(id, item.join);
+            self.forget_entity(id);
+        }
+        if let Some(back) = back {
+            self.enter_command_level(back);
+        }
+    }
+
     fn roll_back(&mut self, mut level: Level) {
         if level.dimension != Some(self.dim) {
             log::warn!(
@@ -1688,8 +1769,12 @@ impl Game<'_> {
         }
         self.roll_back_in_flight(&mut level);
         self.scratch_roll_back(std::mem::take(&mut level.scratch_kept));
-        // Discard deferred effects before undoing tentative action storage.
-        level.after.clear();
+        // Extracted drops are not in the live lists the entity journal just walked.
+        for effect in level.after.drain(..) {
+            if let After::DropCraftedMap(dim, item) = effect {
+                self.settle_map_drop(dim, *item, false);
+            }
+        }
         // Each mob's equipment goes back as it was, and the attribute map is
         // made over it again (arismoko/horizon#932).
         let equipment = std::mem::take(&mut level.equipment);

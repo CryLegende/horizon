@@ -120,7 +120,9 @@ pub trait SlotView {
     /// Replace the slot's stack directly (`Slot.set`), without running take side effects
     /// such as crafting ingredient consumption or merchant trade accounting. Handing
     /// out a new filled map with `minecraft:map_post_processing` finishes the map
-    /// on the server. An output slot remains a preview until its result is taken.
+    /// on the server. Crafting, cartography and declared mod results keep the
+    /// directive as a preview until taken. Setting a pending map on any other
+    /// output rejects the listener's slot and cursor edits together.
     fn set(&mut self, stack: Option<ItemStack>);
     /// Insert up to `count` under this slot's rules. Only the part accepted can
     /// finish a crafted map. The remainder keeps its original map and directive.
@@ -441,7 +443,9 @@ impl MenuSlotChange {
 pub struct MenuSlotWrite {
     /// The menu container slot index to write.
     pub slot: usize,
-    /// The stack to place in the slot, or `None` to clear it.
+    /// The stack to place in the slot, or `None` to clear it. A declared
+    /// result holds a pending filled map as a preview. `menu_slot_take`
+    /// reports the finished map, with distinct map IDs reported separately.
     pub stack: Option<ItemStack>,
 }
 

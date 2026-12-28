@@ -499,6 +499,13 @@ pub(crate) fn install_stack_hooks() {
     });
 }
 
+fn pending_map(stack: &EngineStack) -> bool {
+    &*stack.item == "minecraft:filled_map"
+        && stack
+            .data()
+            .is_some_and(|d| d.map_post_processing.is_some())
+}
+
 struct ApiSlot<'a> {
     engine: &'a mut dyn crate::menu::SlotView,
     direction: mod_api::StackedOnOtherDirection,
@@ -533,6 +540,12 @@ impl mod_api::item::menu::SlotView for ApiSlot<'_> {
                 return;
             }
         };
+        // Reject before a later safe_take in this listener can extract an
+        // unsupported preview. The enclosing edit rolls back the cursor too.
+        if value.as_ref().is_some_and(pending_map) && !self.engine.accepts_pending_map() {
+            self.invalid = true;
+            return;
+        }
         self.assigned = true;
         self.engine.set(value);
     }
@@ -550,30 +563,32 @@ impl mod_api::item::menu::SlotView for ApiSlot<'_> {
         };
         if let Some(input) = value.as_ref()
             && count > 0
-            && &*input.item == "minecraft:filled_map"
-            && input
-                .data()
-                .is_some_and(|d| d.map_post_processing.is_some())
-            && self.engine.handout_maps(false).is_some()
+            && pending_map(input)
         {
-            // `safe_insert` compares the actual destination components, not the preview.
-            // A partial fit leaves the original directive on the caller's remainder.
-            let mut left = input.count;
-            self.engine.with_staged(&mut |slot| {
-                let mut candidate = input.clone();
-                let made = crate::menu::Menu::map_crafted(slot.handout_maps(false), &mut candidate);
-                left = slot
-                    .safe_insert(Some(candidate.clone()), count)
-                    .map_or(0, |s| s.count);
-                if made && left < input.count {
-                    slot.record_handout(&candidate, input.count - left);
-                }
-                left < input.count
-            });
-            return stack.filter(|_| left > 0).map(|mut stack| {
-                stack.set_count(left).expect("positive remainder");
-                stack
-            });
+            if !self.engine.accepts_pending_map() {
+                return stack;
+            }
+            if self.engine.handout_maps(false).is_some() {
+                // `safe_insert` compares the actual destination components, not the preview.
+                // A partial fit leaves the original directive on the caller's remainder.
+                let mut left = input.count;
+                self.engine.with_staged(&mut |slot| {
+                    let mut candidate = input.clone();
+                    let made =
+                        crate::menu::Menu::map_crafted(slot.handout_maps(false), &mut candidate);
+                    left = slot
+                        .safe_insert(Some(candidate.clone()), count)
+                        .map_or(0, |s| s.count);
+                    if made && left < input.count {
+                        slot.record_handout(&candidate, input.count - left);
+                    }
+                    left < input.count
+                });
+                return stack.filter(|_| left > 0).map(|mut stack| {
+                    stack.set_count(left).expect("positive remainder");
+                    stack
+                });
+            }
         }
         match self.engine.safe_insert(value, count).try_into_api() {
             Ok(value) => value,

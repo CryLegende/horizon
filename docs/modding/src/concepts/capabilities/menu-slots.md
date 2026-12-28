@@ -253,12 +253,20 @@ the server makes a new map, clears the instruction on the accepted stack, and
 credits the receiving player's crafted statistic. Do not also create a map or
 award the statistic yourself. An ordinary move of the finished map does neither.
 
+Crafting, cartography and mod result slots keep a preview until take. A mod
+result's `menu_slot_take` reports the finished stack, including the new map id.
+Other output slots cannot process a map at take time. Assigning a pending map
+to one with `SlotView::set` discards the staged edit, including cursor changes.
 `SlotView::safe_insert` returns any refused part with its original instruction.
 `ItemPlace::MenuSlot` tests the finished map against the slot's rules and existing
 contents. A full cursor instead routes the same finished stack to inventory and
-then to a drop. `PlayerRef::give_stack` and `drop_stack` also handle these results;
-a vetoed `drop_stack` returns the unprocessed input. In a transaction, nested
-commits keep the new map and statistic provisional until the outermost commit.
+then to a drop.
+
+`PlayerRef::give_stack` and `drop_stack` also handle these results. The `item_toss`
+listener sees the source map with its instruction. A vetoed `drop_stack` returns
+the unprocessed input. A veto without a refund excludes the overflow from the
+quantity accepted by `ItemPlace::insert`. In a transaction, nested commits keep
+the new map and statistic provisional until the outermost commit.
 An abort or a zero-fit write publishes nothing and does not spend a map id.
 
 ## A mod's chest menu

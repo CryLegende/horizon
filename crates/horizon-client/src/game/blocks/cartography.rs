@@ -44,13 +44,28 @@ pub(super) struct MadeMap {
 }
 
 impl MadeMap {
-    /// A veto can refund the live item entity (including listener edits). Restore
-    /// just its unresolved map components before releasing the reservation.
-    pub(super) fn restore_preview(&self, stack: &mut horizon_client::items::ItemStack) {
-        if map_id(stack) == Some(self.reservation.id) {
+    /// Ask a toss listener about the source, not a reservation it could retain after a
+    /// veto. Only put the processed components back if the listener left this request intact.
+    pub(super) fn restore_preview(
+        &self,
+        stack: &mut horizon_client::items::ItemStack,
+    ) -> impl Fn(&mut horizon_client::items::ItemStack) -> bool + use<> {
+        let (source, post, id) = (self.source, u8::from(self.scale), self.reservation.id);
+        let data = stack.data_mut();
+        data.map_id = Some(source);
+        data.map_post_processing = Some(post);
+        move |stack| {
+            if &*stack.item != "minecraft:filled_map"
+                || !stack.data().is_some_and(|d| {
+                    d.map_id == Some(source) && d.map_post_processing == Some(post)
+                })
+            {
+                return false;
+            }
             let data = stack.data_mut();
-            data.map_id = Some(self.source);
-            data.map_post_processing = Some(u8::from(self.scale));
+            data.map_id = Some(id);
+            data.map_post_processing = None;
+            true
         }
     }
 }

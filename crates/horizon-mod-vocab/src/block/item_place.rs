@@ -683,7 +683,9 @@ impl ItemPlace {
     ///
     /// Handing a filled map with `minecraft:map_post_processing` to a menu, cursor or player
     /// processes the accepted quantity as a crafted result. Its new map and crafted statistic
-    /// commit with the write. A zero return leaves the original resource available to retry.
+    /// commit with the write. On overflow `item_toss` sees the source stack before
+    /// this call returns. Only items placed, dropped or refunded count as accepted.
+    /// A zero return leaves the original resource available to retry.
     pub fn insert(
         &self,
         host: &mut dyn ServerHost,
@@ -860,10 +862,6 @@ impl ItemPlace {
         // Resolve a crafted map before testing the slot rules or dispatching to any of
         // the possible backing handlers. The game reinserts the finished resource (no
         // directive) through the ordinary path, keeping all placement and spill rules.
-        static POST: std::sync::LazyLock<horizon_core::nbt::JavaString> =
-            std::sync::LazyLock::new(|| "minecraft:map_post_processing".into());
-        static MAP: std::sync::LazyLock<crate::Identifier> =
-            std::sync::LazyLock::new(|| crate::Identifier::parse("minecraft:filled_map").unwrap());
         let handout = insert
             && matches!(
                 self,
@@ -875,8 +873,15 @@ impl ItemPlace {
             && resource
                 .as_stack()
                 .components()
-                .is_some_and(|patch| patch.as_nbt().contains_key(&*POST))
-            && host.item_key(&MAP) == Some(resource.item());
+                .and_then(|patch| {
+                    horizon_core::nbt::compound_field(
+                        patch.as_nbt(),
+                        "minecraft:map_post_processing",
+                    )
+                })
+                .is_some()
+            && host.item_key(&crate::Identifier::parse("minecraft:filled_map").unwrap())
+                == Some(resource.item());
         if handout && host.transaction_depth(tx).is_none() {
             return 0;
         }

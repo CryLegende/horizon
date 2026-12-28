@@ -376,6 +376,19 @@ struct Slot {
     role: Role,
 }
 
+impl Slot {
+    fn is_output(self) -> bool {
+        self.container == RESULT || matches!(self.role, Role::Output | Role::ModResult)
+    }
+
+    fn processes_map_on_take(self) -> bool {
+        matches!(
+            self.role,
+            Role::CraftResult | Role::CartoResult | Role::ModResult
+        )
+    }
+}
+
 struct MenuSlotView<'a, 'e> {
     menu: &'a mut Menu,
     env: &'a Env<'e>,
@@ -414,13 +427,12 @@ impl SlotView for MenuSlotView<'_, '_> {
         }
         accepted
     }
+    fn accepts_pending_map(&self) -> bool {
+        let slot = self.menu.state.slots[self.slot];
+        !slot.is_output() || slot.processes_map_on_take()
+    }
     fn handout_maps(&self, cursor: bool) -> Option<&dyn Maps> {
-        if !cursor
-            && matches!(
-                self.menu.state.slots[self.slot].role,
-                Role::CraftResult | Role::CartoResult | Role::ModResult
-            )
-        {
+        if !cursor && self.menu.state.slots[self.slot].is_output() {
             return None;
         }
         self.env.maps

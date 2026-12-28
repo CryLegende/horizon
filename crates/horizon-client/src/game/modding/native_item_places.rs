@@ -408,7 +408,7 @@ impl Game<'_> {
             } else if rest.count > 0
                 && let Some(rest) = g.add_stack_to_inventory_with_instabuild(rest, false)
             {
-                g.spill_map_handout(player, maps, stack.count, rest, None);
+                went = g.spill_map_handout(player, maps, stack.count, rest, None);
             } else {
                 g.accept_map_handout(player, maps, stack.count);
             }

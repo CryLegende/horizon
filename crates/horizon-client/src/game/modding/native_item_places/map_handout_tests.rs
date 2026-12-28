@@ -141,6 +141,24 @@ fn menu_map_handout_checks_final_components_equipment_and_refusals() {
 #[test]
 #[ignore = "daily"]
 fn mod_result_map_handout_reserves_only_on_a_real_take() {
+    struct SplitTake;
+    #[mod_api::__subscriptions]
+    impl Hooks for SplitTake {
+        fn item_stacked_on_other(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::ItemStackedOnOtherEvent<'_, '_>,
+        ) -> Flow {
+            // Consume a unit in the mod, then give the next one to the player.
+            let e = &mut event.event;
+            let _consumed = e.clicked.safe_take(1, u32::MAX).unwrap();
+            e.carried.set(e.clicked.safe_take(1, u32::MAX));
+            e.cancellation_result = true;
+            Flow::Cancel
+        }
+    }
+
+    crate::entry::install_client_hooks();
     with_guests(|game| {
         let id = source(game);
         use horizon_client::containers::ModMenuType;
@@ -165,6 +183,7 @@ fn mod_result_map_handout_reserves_only_on_a_real_take() {
             ..game.menu_env()
         };
         let mut menu = Menu::new(kind);
+        menu.mod_result_hook = true;
         menu.set_slot(&env, 0, Some(pending.clone()));
         for i in 0..36 {
             menu.set_player_item(i, Some(ItemStack::new("minecraft:stone", 64)));
@@ -174,6 +193,7 @@ fn mod_result_map_handout_reserves_only_on_a_real_take() {
         assert_eq!(menu.slot(0), Some(&pending));
         assert_eq!(menu.player_item(8), Some(&pending));
         assert!(menu.crafted_counts.is_empty());
+        assert!(menu.take_mod_result_notices().is_empty());
         menu.set_player_item(8, None);
         let mut simulation = menu.clone();
         assert_eq!(simulation.quick_move_landing(&env, 0), [36]);
@@ -181,10 +201,118 @@ fn mod_result_map_handout_reserves_only_on_a_real_take() {
         result(menu.player_item(8).unwrap(), id + 1, 1);
         assert!(menu.slot(0).is_none());
         assert_eq!(menu.take_crafted_counts(), [(MAP.into(), 1)]);
+        let finished = menu.player_item(8).unwrap().clone();
+        assert_eq!(
+            menu.take_mod_result_notices(),
+            [(0, finished.clone(), None)]
+        );
+
+        // A direct result write is a preview, not another hand-out.
+        menu.carried = Some(finished.clone());
+        listening(Transfer::Set, || {
+            menu.click(&env, 0, 0, Input::Pickup).unwrap()
+        });
+        assert!(menu.carried.is_none());
+        assert_eq!(menu.slot(0), Some(&preview(id + 1, 0)));
+        assert!(menu.crafted_counts.is_empty());
+        assert!(menu.take_mod_result_notices().is_empty());
+        menu.click(&env, 0, 0, Input::Pickup).unwrap();
+        let picked = menu.carried.take().unwrap();
+        result(&picked, id + 2, 1);
+        assert_eq!(menu.take_mod_result_notices(), [(0, picked, None)]);
+        assert_eq!(menu.take_crafted_counts(), [(MAP.into(), 1)]);
+
+        let split = |menu: &mut Menu, mut stack: ItemStack| {
+            stack.count = 3;
+            menu.set_slot(&env, 0, Some(stack));
+            let mods = vec![ModEntry::new("split_take", Box::new(SplitTake))];
+            mod_platform::testing::with_mods(mods.into(), || {
+                menu.click(&env, 0, 0, Input::Pickup).unwrap();
+            });
+            menu.take_mod_result_notices()
+        };
+        let notices = split(&mut menu, pending.clone());
+        let [(0, first, left), (0, second, rest)] = notices.as_slice() else {
+            panic!("distinct map ids must be reported separately: {notices:?}");
+        };
+        result(first, id + 3, 1);
+        result(second, id + 4, 1);
+        assert_eq!(menu.carried.take().as_ref(), Some(second));
+        assert_eq!(left.as_ref(), Some(&pending));
+        assert_eq!(rest, left);
+        assert_eq!(menu.slot(0), Some(&pending));
+
+        let mut pair = finished.clone();
+        pair.count = 2;
+        assert_eq!(
+            split(&mut menu, finished.clone()),
+            [(0, pair, Some(finished))]
+        );
         let made = maps.finish();
         game.register_made_maps(made);
-        assert_eq!(game.known_last_map_id(), id + 1);
+        assert_eq!(game.known_last_map_id(), id + 4);
         assert_eq!(game.with_map(id + 1, |m| m.scale), Some(1));
+        assert_eq!(
+            game.with_map(id + 2, |m| (m.scale, m.locked)),
+            Some((1, true))
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn unsupported_result_map_writes_preserve_the_output_and_cursor() {
+    crate::entry::install_client_hooks();
+    with_guests(|game| {
+        let id = source(game);
+        let mut original = ItemStack::new(MAP, 1);
+        original.data_mut().map_id = Some(id);
+        let maps = game.level_maps();
+        let env = Env {
+            maps: Some(&maps),
+            ..game.menu_env()
+        };
+        listening(Transfer::Set, || {
+            for (kind, slot, item) in [
+                (Kind::Loom, 3, "minecraft:white_banner"),
+                (Kind::Merchant, 2, "minecraft:emerald"),
+                (Kind::Stonecutter, 1, "minecraft:stone_bricks"),
+                (Kind::Grindstone, 2, "minecraft:iron_sword"),
+                (Kind::Anvil, 2, "minecraft:iron_pickaxe"),
+                (Kind::Smithing, 3, "minecraft:netherite_sword"),
+                (Kind::Furnace("smelting"), 2, "minecraft:iron_ingot"),
+                (Kind::CrafterBlock, 45, "minecraft:stick"),
+            ] {
+                let mut menu = Menu::new(kind);
+                let output = ItemStack::new(item, 1);
+                menu.load_slot(slot, Some(output.clone()));
+                menu.carried = Some(original.clone());
+                menu.click(&env, slot as i32, 0, Input::Pickup).unwrap();
+                assert_eq!(menu.slot(slot), Some(&output), "{kind:?}");
+                assert_eq!(menu.carried.as_ref(), Some(&original), "{kind:?}");
+                assert!(menu.crafted_counts.is_empty(), "{kind:?}");
+            }
+
+            // The very same listener can still leave a take-time preview.
+            let mut menu = Menu::new(Kind::Crafting);
+            menu.carried = Some(original.clone());
+            menu.click(&env, 0, 0, Input::Pickup).unwrap();
+            assert!(menu.carried.is_none());
+            assert_eq!(menu.slot(0), Some(&preview(id, 0)));
+            assert!(menu.crafted_counts.is_empty());
+
+            let mut cartography = Menu::new(Kind::Cartography);
+            cartography.set_slot(&env, 0, Some(original.clone()));
+            cartography.set_slot(&env, 1, Some(ItemStack::new("minecraft:glass_pane", 1)));
+            cartography.carried = Some(original.clone());
+            cartography.click(&env, 2, 0, Input::Pickup).unwrap();
+            assert!(cartography.carried.is_none());
+            assert_eq!(cartography.slot(2), Some(&preview(id, 0)));
+            assert_eq!(cartography.slot(0), Some(&original));
+            assert!(cartography.crafted_counts.is_empty());
+        });
+        assert!(maps.finish().is_empty());
+        assert_eq!(game.known_last_map_id(), id);
     });
 }
 
@@ -308,34 +436,174 @@ fn cursor_map_overflow_give_and_toss_share_only_accepted_results() {
             );
             let seal = game.transaction_open();
             player.give_stack(game, lock.clone()).unwrap();
-            assert_eq!(cursor.insert(game, seal.transaction(), &scale, 1), 1);
+            assert_eq!(cursor.insert(game, seal.transaction(), &scale, 1), 0);
             game.transaction_close(&seal, true);
         });
         assert_eq!(game.dropped.len(), before);
         assert_eq!(game.known_last_map_id(), original + 1);
         assert_eq!(crafted(game), 2);
-        // A listener can request restitution on cancellation. The refund must not
-        // point at an id the rejected toss has just returned to the allocator.
+        // Direct refusals return to the caller, never to the inventory as well.
+        // A give, on the other hand, owns the refund and processes it exactly once.
         let mods = vec![ModEntry::new("refund_map", Box::new(Veto { refund: true }))];
         mod_platform::testing::with_mods(mods.into(), || {
+            assert_eq!(
+                player.drop_stack(game, lock.clone(), true),
+                Ok(Some(lock.clone()))
+            );
+            assert_eq!(game.dropped.len(), before);
+            assert_eq!(crafted(game), 2);
             player.give_stack(game, lock.clone()).unwrap();
         });
-        assert_eq!(
-            game.dropped.iter().last().unwrap().stack,
-            preview(original, 0)
+        assert_eq!(game.dropped.len(), before + 1);
+        result(&game.dropped.iter().last().unwrap().stack, original + 2, 1);
+        assert!(
+            player
+                .level(game)
+                .unwrap()
+                .map_data(game, original + 2)
+                .unwrap()
+                .locked
         );
-        assert_eq!(game.known_last_map_id(), original + 1);
-        assert_eq!(crafted(game), 2);
+        assert_eq!(game.known_last_map_id(), original + 2);
+        assert_eq!(crafted(game), 3);
         let before = game.dropped.len();
         let seal = game.transaction_open();
         assert_eq!(cursor.insert(game, seal.transaction(), &scale, 2), 2);
         assert_eq!(game.dropped.len(), before);
         game.transaction_close(&seal, true);
-        result(&game.dropped.iter().last().unwrap().stack, original + 2, 2);
-        assert_eq!(crafted(game), 4);
-        player.give_stack(game, lock).unwrap();
-        result(&game.dropped.iter().last().unwrap().stack, original + 3, 1);
+        result(&game.dropped.iter().last().unwrap().stack, original + 3, 2);
         assert_eq!(crafted(game), 5);
+        player.give_stack(game, lock).unwrap();
+        result(&game.dropped.iter().last().unwrap().stack, original + 4, 1);
+        assert_eq!(crafted(game), 6);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn overflow_admission_keeps_only_the_delivered_quantity_and_never_exposes_a_reservation() {
+    use std::sync::{Arc, Mutex};
+
+    struct Inspect(Arc<Mutex<Vec<(mod_api::ItemStack, bool)>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Inspect {
+        fn item_toss(&self, host: &mut dyn ServerHost, event: &mut mod_api::ItemTossEvent) -> Flow {
+            let item = event.item.stack(host).unwrap();
+            let id = item
+                .components()
+                .unwrap()
+                .as_nbt()
+                .get(&"minecraft:map_id".into());
+            let Some(mod_api::Tag::Int(id)) = id else {
+                panic!("missing source map id");
+            };
+            let level = host.level("minecraft:overworld").unwrap();
+            let readable = level
+                .map_data(host, *id)
+                .is_some_and(|map| map.colors[42] == 18);
+            self.0.lock().unwrap().push((item, readable));
+            Flow::Cancel
+        }
+    }
+
+    with_guests(|game| {
+        let player = game.player(12).unwrap();
+        let cursor = player.container_menu(game).unwrap().cursor();
+        let source_id = source(game);
+        let scale = resource(source_id, 1);
+        let preview = preview(source_id, 1).try_into_api().unwrap();
+        let stone = ItemStack::new("minecraft:stone", 64);
+        game.lan.as_mut().unwrap().hub.update_guest(12, |guest| {
+            guest.inventory.fill(Some(stone.clone()));
+            guest.carried = Some(stone);
+        });
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mods = vec![ModEntry::new(
+            "inspect_map",
+            Box::new(Inspect(heard.clone())),
+        )];
+        let before = game.dropped.len();
+        mod_platform::testing::with_mods(mods.into(), || {
+            assert_eq!(
+                player.drop_stack(game, preview.clone(), false),
+                Ok(Some(preview.clone()))
+            );
+            let tx = game.transaction_open();
+            assert_eq!(cursor.insert(game, tx.transaction(), &scale, 1), 0);
+            game.transaction_close(&tx, true);
+            assert_eq!(game.known_last_map_id(), source_id);
+            assert_eq!(crafted(game), 0);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| guest.inventory[0] = None);
+            let tx = game.transaction_open();
+            assert_eq!(cursor.insert(game, tx.transaction(), &scale, 65), 64);
+            game.transaction_close(&tx, true);
+        });
+        // The successful portion reuses the canceled reservation. Every retained
+        // callback stack still refers to the readable original, never that copy.
+        assert_eq!(*heard.lock().unwrap(), vec![(preview, true); 3]);
+        assert_eq!(game.dropped.len(), before);
+        assert_eq!(crafted(game), 64);
+        let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+        result(guest.inventory[0].as_ref().unwrap(), source_id + 1, 64);
+        let level = player.level(game).unwrap();
+        assert_eq!(level.map_data(game, source_id + 1).unwrap().scale, 1);
+
+        let outer = game.transaction_open();
+        let inner = game.transaction_open();
+        assert_eq!(cursor.insert(game, inner.transaction(), &scale, 1), 1);
+        let tentative = game.next_entity;
+        game.transaction_close(&inner, true);
+        assert_eq!(game.dropped.len(), before);
+        assert!(level.map_data(game, source_id + 2).is_some());
+        game.transaction_close(&outer, false);
+        assert_eq!(game.dropped.len(), before);
+        assert!(!game.persist.uuids.contains_key(&tentative));
+        assert!(level.map_data(game, source_id + 2).is_none());
+        assert_eq!(crafted(game), 64);
+        assert_eq!(source(game), source_id + 2);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn accepted_maps_survive_recipient_death_before_commit() {
+    with_guests(|game| {
+        let player = game.player(12).unwrap();
+        let level = player.level(game).unwrap();
+        let cursor = player.container_menu(game).unwrap().cursor();
+        let original = source(game);
+        game.lan.as_mut().unwrap().hub.update_guest(12, |guest| {
+            guest
+                .inventory
+                .fill(Some(ItemStack::new("minecraft:stone", 64)));
+        });
+        let before = game.dropped.len();
+        let tx = game.transaction_open();
+        assert_eq!(
+            cursor.insert(game, tx.transaction(), &resource(original, 1), 1),
+            1
+        );
+        assert_eq!(
+            cursor.insert(game, tx.transaction(), &resource(original, 0), 2),
+            2
+        );
+        let living = mod_api::LivingRef::new(player.entity());
+        assert!(living.set_health(game, 0.0));
+        assert_eq!(living.health(game), Some(0.0));
+        assert_eq!(game.dropped.len(), before);
+        assert_eq!(crafted(game), 0);
+        game.transaction_close(&tx, true);
+        assert_eq!(crafted(game), 3);
+        assert_eq!(game.dropped.len(), before + 1);
+        result(&game.dropped.iter().last().unwrap().stack, original + 2, 2);
+        assert!(level.map_data(game, original + 2).unwrap().locked);
+        let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+        result(guest.carried.as_ref().unwrap(), original + 1, 1);
+        assert_eq!(level.map_data(game, original + 1).unwrap().scale, 1);
     });
 }
 
