@@ -75,7 +75,8 @@ them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes
 of a GitHub release, and the build only uses it when it has the SHA-256 that is written there. So it can lie in a
 contributor's repository: nobody can change it later without a reviewed pull request here. The build is a normal one, and
 says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
-read, or when the tuned build fails or takes too long. To go back to normal builds, take the entry out.
+read, or when the tuned build fails, takes too long or makes a program that a release check refuses. To go back to
+normal builds, take the entry out.
 
 To store a new one, on each of the two systems:
 
