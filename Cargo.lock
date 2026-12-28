@@ -2708,6 +2708,7 @@ dependencies = [
  "naga",
  "png",
  "pollster",
+ "pp-rs",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -3408,6 +3409,7 @@ dependencies = [
  "open",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ureq",
  "url",
 ]
@@ -3429,6 +3431,10 @@ dependencies = [
  "horizon-server-files",
  "horizon-system",
  "horizon-world",
+ "quote",
+ "serde_json",
+ "sha2 0.10.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
