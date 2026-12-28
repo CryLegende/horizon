@@ -1,8 +1,9 @@
 # Chunk loading on the GPU
 
 **GPU Chunk Loading** (Performance, "Chunk loading"; `gpuChunkLoading` in `horizon-graphics.txt`; off by default)
-makes new terrain, lights new columns and meshes sections in compute shaders. The results are the CPU's: every block,
-biome, heightmap, light level and quad. It applies from the next world load.
+makes new terrain, lights new columns, meshes sections and compresses saved chunks in compute shaders. The results are
+the CPU's: every block, biome, heightmap, light level and quad. Saved chunks hold the same data in other bytes: any
+zlib reader opens them, and the files are about 2% bigger. It applies from the next world load.
 
 | Step | Where | Falls back to the CPU |
 | --- | --- | --- |
@@ -25,6 +26,18 @@ are the same card and driver, those meshes are written to 32 MB of memory both d
 them into its section buffers without the CPU reading them. Elsewhere, when that memory is full, and in check mode, the
 CPU reads them back and uploads them.
 
+Terrain is made in tiles, two at a time: a tile's passes wait for each other, so one alone leaves the GPU partly idle.
+The second has buffers and a queue of its own (`Kit::twin`). Without memory for it, tiles are made one at a time.
+
+## Saving
+
+With the setting on, an encoder thread in front of the region writer makes the chunks' NBT on the save pool and sends it
+to the deflate thread in batches. The shaders find the matches and count the symbols, the CPU makes each stream's Huffman
+codes, and the shaders write the bits. The writer still gets every save in the order it was made, and compresses on the CPU
+whatever came back without a result. The levels of a world share one deflater.
+
+Up to 4,096 chunk writes may be under way (512 without batches) before the server waits for them.
+
 ## What it needs
 
 `horizon-gpu-compute` opens a Vulkan device of its own, whatever the renderer draws with, and only uses a compute-only
@@ -36,6 +49,8 @@ The first world load compiles the shaders in the background, which takes seconds
 they are ready. The driver's cache in `.horizon-cache/gpu` makes later loads quick. After 10 seconds without work the
 video memory is given back.
 
+The deflater takes about 140 MB of video memory and the second terrain tile 140 to 212 MB.
+
 ## How it stays right
 
 - **The shaders are exact.** `tools/gpu_shaders.py` forbids contraction in every float operation and fixes the rounding.
@@ -44,6 +59,8 @@ video memory is given back.
   columns, 4096 sections), the CPU makes them too, they are compared, and the CPU's are used. One difference, or three
   starts that ended in a crash, and that program is refused on this device until the shaders or the driver change. After that, one column in 256 is still
   compared, as a data or resource pack can bring something new.
+- **Compressed chunks are read back.** The first 512 streams on a device, and one in 256 after that, must inflate to
+  what went in. If one doesn't, the CPU compresses its whole batch, and the GPU's deflater is refused on this device.
 - **Errors go to the CPU.** A lost device, a full list or no memory costs time, never a chunk.
 - `HORIZON_CHECK_GPU_CHUNKS=1` compares everything, always.
 
@@ -66,3 +83,27 @@ python3 tools/gpu_shaders.py --check    # whether each .spv is made of its sourc
 
 In the real game only. `HORIZON_CHECK_GPU_CHUNKS=1` compares everything the GPU makes with the CPU's and logs what
 differs; load times come from the game after a teleport to fresh terrain.
+
+For throughput, run [`/pregen`](pregeneration.md) and look at two rates. The one it reports counts chunks *made*; the
+last ones are still on their way to the disk then, so also count until the last region write. Take turns between the two
+builds, with nothing else running: one other busy core costs about 7%. A log line that says "on the CPU" or "one terrain
+tile at a time" means the GPU didn't do its share.
+
+Measured on 2026-12-28 (commit `73f5be97c7c`, Ryzen 5 5600X, RTX 4060, Linux; `/pregen start 1600`, 40,401 Overworld
+chunks, medians of 10 runs): 5,663 chunks a second made and 5,317 saved, with 64 CPU seconds a run. "Saved" is when the
+system had the bytes, not when the disk did.
+
+## What limits it
+
+The CPU. Of the workers' 49 CPU seconds in that run, 39 are decoration: ores 11, trees 9, the rest spread thin. The GPU is
+busy about 80% of the time.
+
+Tried in the real game and left out:
+
+- **Decoration on the GPU.** Correct, but many times slower: features depend on the ones before them, so little of it runs
+  side by side. Ores alone took 0.37 ms of GPU time a chunk at best.
+- **More workers, or a wider band.** No gain: the cores are full.
+- **Deflate shaders with less work.** 35% shorter by the GPU's clock, yet the game was 4% slower. Judge a shader by the
+  game's rate: its clock misleads while programs overlap.
+- **Hand-tuning decoration, a full LTO build, a higher inline limit.** Under 1 CPU second or lost in the noise. A
+  [tuned build](tuned-build.md#with-gpu-chunk-loading) does gain.
