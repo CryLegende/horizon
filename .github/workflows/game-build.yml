@@ -371,6 +371,9 @@ jobs:
           # on Blacksmith's ARM Linux runner (Ubuntu 22.04 image), so the glibc is the x64 build's.
           - name: linux-arm64
             os: blacksmith-8vcpu-ubuntu-2204-arm
+            # GNU ld can't link the game here: its code outgrows ARM64's call range ("relocation truncated to fit:
+            # R_AARCH64_CALL26"). lld inserts the range extensions.
+            rustflags: -C link-arg=-fuse-ld=lld
             dir: horizon-linux-arm64
             asset: horizon-linux-arm64.tar.gz
             server_dir: horizon-server-linux-arm64
@@ -446,7 +449,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev cmake \
-            libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
+            libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev ${{ matrix.name == 'linux-arm64' && 'lld' || '' }}
       # Linux and Windows x64: how an earlier commit's game ran, for a tuned build (docs/tuned-build.md, "In the
       # Nightlies"). Without a usable one the build is a normal one.
       - name: The stored recording

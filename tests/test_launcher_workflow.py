@@ -601,7 +601,7 @@ class BranchBuilds(unittest.TestCase):
         self.assertIn("test", jobs["sign"]["needs"])
         self.assertEqual(jobs["test"]["continue-on-error"], "${{ matrix.name == 'windows-arm64' || matrix.name == 'linux-arm64' }}")
 
-    def test_a_windows_arm64_launcher_that_fails_its_tests_or_smoke_test_is_left_out(self):
+    def test_an_arm64_launcher_that_fails_its_tests_or_smoke_test_is_left_out(self):
         _, jobs = run("push", "refs/heads/main")
         jobs = {job["job"]: job for job in jobs}
 
@@ -609,29 +609,38 @@ class BranchBuilds(unittest.TestCase):
             body = next(s["run"] for s in jobs[job]["steps"] if s["name"].startswith(step))
             subprocess.run([BASH, "-e", "-c", body], cwd=folder, check=True, capture_output=True)
 
-        arm = ["horizon-launcher-setup-arm64.exe", "horizon-launcher-windows-arm64.zip"]
+        legs = {
+            "windows-arm64": ("passed", "The Windows ARM64 launcher",
+                              ["horizon-launcher-setup-arm64.exe", "horizon-launcher-windows-arm64.zip"]),
+            "linux-arm64": ("passed-linux-arm64", "The Linux ARM64 launcher",
+                            ["horizon-launcher-linux-arm64.AppImage", "horizon-launcher-linux-arm64.tar.gz"]),
+        }
         x64 = ["horizon-launcher-windows-x86_64.zip"]
-        for marks in (("tests", "smoke"), ("tests",), ("smoke",), ()):
-            passed = len(marks) == 2
-            with self.subTest(marks=marks), tempfile.TemporaryDirectory() as temporary:
-                folder = Path(temporary)
-                (folder / "dist").mkdir()
-                (folder / "passed").mkdir()
-                for name in arm + x64:
-                    (folder / "dist" / name).touch()
-                for mark in marks:
-                    (folder / f"passed/{mark}-passed").touch()
-                script("sign", "The Windows ARM64 launcher", folder)
-                kept = sorted(path.name for path in (folder / "dist").iterdir())
-                self.assertEqual(kept, sorted(x64 + arm * passed))
-                # The later jobs download the build's files again, and go by what sign listed.
-                (folder / "dist/SHA256SUMS").write_text("".join(f"00  {name}\n" for name in kept))
-                for job, step in (("release", "The Windows ARM64 launcher"), ("publish", "Without the ARM64")):
-                    for name in arm:
+        for leg, (markers, gate, arm) in legs.items():
+            # sign reads a mark that each of these jobs leaves: without either job, the leg's files never ship.
+            for job in (f"test {leg}", f"smoke {leg}"):
+                self.assertIn(job, jobs)
+            for marks in (("tests", "smoke"), ("tests",), ("smoke",), ()):
+                passed = len(marks) == 2
+                with self.subTest(leg=leg, marks=marks), tempfile.TemporaryDirectory() as temporary:
+                    folder = Path(temporary)
+                    (folder / "dist").mkdir()
+                    (folder / markers).mkdir()
+                    for name in arm + x64:
                         (folder / "dist" / name).touch()
-                    script(job, step, folder)
-                    left = sorted(path.name for path in (folder / "dist").iterdir())
-                    self.assertEqual(left, sorted(["SHA256SUMS", *kept]), job)
+                    for mark in marks:
+                        (folder / f"{markers}/{mark}-passed").touch()
+                    script("sign", gate, folder)
+                    kept = sorted(path.name for path in (folder / "dist").iterdir())
+                    self.assertEqual(kept, sorted(x64 + arm * passed))
+                    # The later jobs download the build's files again, and go by what sign listed.
+                    (folder / "dist/SHA256SUMS").write_text("".join(f"00  {name}\n" for name in kept))
+                    for job, step in (("release", "The Windows ARM64 launcher"), ("publish", "Without the ARM64")):
+                        for name in arm:
+                            (folder / "dist" / name).touch()
+                        script(job, step, folder)
+                        left = sorted(path.name for path in (folder / "dist").iterdir())
+                        self.assertEqual(left, sorted(["SHA256SUMS", *kept]), job)
 
     def test_macos_on_intel_releases_the_dispatched_commit(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))

@@ -507,6 +507,10 @@ jobs:
           - name: linux
             os: ubuntu-22.04
             binary: horizon-launcher
+          # Linux on ARM (#15597): Blacksmith's ARM runner, as the build leg.
+          - name: linux-arm64
+            os: blacksmith-8vcpu-ubuntu-2204-arm
+            binary: horizon-launcher
           - name: macos
             os: macos-15
             binary: horizon-launcher
@@ -755,7 +759,8 @@ jobs:
         # Its build or smoke test may fail without holding the release (continue-on-error): the release then has
         # no ARM64 files, and ARM64 launchers stay on their version until one has (backend::launcher_update_from).
         run: |
-          for file in horizon-launcher-windows-arm64.zip horizon-launcher-setup-arm64.exe; do
+          for file in horizon-launcher-windows-arm64.zip horizon-launcher-setup-arm64.exe \
+                      horizon-launcher-linux-arm64.tar.gz horizon-launcher-linux-arm64.AppImage; do
             grep -qF "$file" dist/SHA256SUMS || rm -f "dist/$file"
             [[ -f "dist/$file" ]] || echo "::warning::$file is missing: this release goes out without it"
           done
@@ -839,7 +844,8 @@ jobs:
           path: notes
       - name: Without the ARM64 files sign left out
         run: |
-          for file in horizon-launcher-windows-arm64.zip horizon-launcher-setup-arm64.exe; do
+          for file in horizon-launcher-windows-arm64.zip horizon-launcher-setup-arm64.exe \
+                      horizon-launcher-linux-arm64.tar.gz horizon-launcher-linux-arm64.AppImage; do
             grep -qF "$file" dist/SHA256SUMS || rm -f "dist/$file"
           done
       # Never marked latest: Horizon's own releases stay the repository's latest.
