@@ -786,7 +786,8 @@ impl Launcher {
         let Some(release) = self.updates.horizon.clone() else {
             return;
         };
-        if self.installing.is_some()
+        if self.picker.builds.busy()
+            || self.installing.is_some()
             || !self.install_queue.is_empty()
             || self.removing.contains(&release.tag)
         {
@@ -808,6 +809,7 @@ impl Launcher {
     }
 
     pub(crate) fn fetch_releases(&mut self) {
+        self.picker.builds.invalidate();
         self.releases = Load::Loading;
         self.notes.clear();
         let tx = self.tx.clone();

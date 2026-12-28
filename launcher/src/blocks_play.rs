@@ -4,6 +4,7 @@ use super::*;
 impl Launcher {
     pub(crate) fn play_page(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        self.refresh_suggestion();
         // A Java instance plays Mojang's game: no Horizon version, nothing of Horizon's to prepare.
         let java = self.selected_instance().and_then(|i| i.java.clone());
         let Some(tag) = self
@@ -110,6 +111,8 @@ impl Launcher {
                     "Start the game, or run a server for others to join.",
                     &t,
                 ))
+                .child(div().flex().child(self.picker(cx)))
+                .children(self.picker_notice(cx))
                 // A version deleted while the window was open leaves none selected: why, here too.
                 .children(self.prepare_notice(cx))
                 // A failed Steam launch can open Home before any version is installed.
@@ -424,6 +427,7 @@ impl Launcher {
             .flex_col()
             .gap(px(28.))
             .child(banner)
+            .children(self.picker_notice(cx))
             .children((!t.glass).then(|| self.prepare_notice(cx)).flatten());
         // Home's Stable Update failed, its one retry included: its offer is gone until the list
         // is read again, so Home says why.

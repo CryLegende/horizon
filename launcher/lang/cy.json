@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Wrthi'n canslo…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Gwiriwch {mod} yn yr adran “Mods”. Doedd dim modd dilysu'r ffeiliau sydd wedi'u galluogi ar gyfer y mod hwn na'i ddibyniaethau.",
+  "Checking enabled mods…": "Wrthi'n gwirio'r mods sydd wedi'u galluogi…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Doedd dim modd dilysu'r holl mods sydd wedi'u galluogi a'u dibyniaethau. Gwiriwch yr adran “Mods” a rhowch gynnig arall arni.",
+  "Download and switch": "Lawrlwytho a newid fersiwn",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Dydy pob mod sydd wedi'i alluogi ddim yn gweithio gyda {version}. Mae eich fersiwn a'ch mods heb newid.",
+  "Prepare and switch": "Paratoi a newid fersiwn",
+  "Review the enabled native mods in Mods before building this version.": "Adolygwch y mods brodorol sydd wedi'u galluogi yn yr adran “Mods” cyn adeiladu'r fersiwn hon.",
+  "The download already contains an installation marker.": "Mae'r deunydd sydd wedi'i lawrlwytho eisoes yn cynnwys marciwr gosod.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Mae'r enghraifft, y fersiwn neu'r rhestr o mods sydd wedi'u galluogi wedi newid. Dewiswch fersiwn eto.",
+  "The version change stopped unexpectedly.": "Daeth y broses o newid fersiwn i ben yn annisgwyl.",
+  "There are already files in {path}. Check Versions before installing again.": "Mae ffeiliau yn {path} eisoes. Gwiriwch yr adran “Fersiynau” cyn gosod eto.",
+  "Version change cancelled.": "Mae'r newid fersiwn wedi'i ganslo.",
+  "Wait for the current version operation to finish, then choose again.": "Arhoswch i'r weithred bresennol ar y fersiwn orffen, yna dewiswch eto.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Mae {version} yn gydnaws â'r holl mods rydych chi wedi'u galluogi. Ydych chi am gadw'r un ffeiliau mod a newid i'r fersiwn hon?"
 }

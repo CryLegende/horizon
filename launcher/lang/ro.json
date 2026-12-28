@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Se anulează…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Verificați {mod} în „Moduri”. Nu s-au putut verifica fișierele activate sau dependențele acestui mod.",
+  "Checking enabled mods…": "Se verifică modurile activate…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Nu s-au putut verifica toate modurile activate și dependențele lor. Verificați secțiunea „Moduri” și încercați din nou.",
+  "Download and switch": "Descarcă și schimbă versiunea",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Nu toate modurile activate funcționează cu {version}. Versiunea și modurile dvs. au rămas neschimbate.",
+  "Prepare and switch": "Pregătește și schimbă versiunea",
+  "Review the enabled native mods in Mods before building this version.": "Examinați modurile native activate în „Moduri” înainte de a compila această versiune.",
+  "The download already contains an installation marker.": "Conținutul descărcat include deja un marcaj de instalare.",
+  "The instance, version or enabled mods changed. Choose a version again.": "S-a modificat instanța, versiunea sau lista modurilor activate. Alegeți din nou o versiune.",
+  "The version change stopped unexpectedly.": "Schimbarea versiunii s-a întrerupt în mod neașteptat.",
+  "There are already files in {path}. Check Versions before installing again.": "Există deja fișiere în {path}. Verificați secțiunea „Versiuni” înainte de a instala din nou.",
+  "Version change cancelled.": "Schimbarea versiunii a fost anulată.",
+  "Wait for the current version operation to finish, then choose again.": "Așteptați să se încheie operațiunea în curs asupra versiunii, apoi alegeți din nou.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} este compatibilă cu toate modurile activate. Doriți să păstrați aceleași fișiere ale modurilor și să treceți la această versiune?"
 }

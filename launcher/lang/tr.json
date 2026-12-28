@@ -1392,5 +1392,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "İptal ediliyor…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "“Modlar” bölümünde {mod} modunu kontrol et. Modun etkinleştirilmiş dosyaları veya bağımlılıkları doğrulanamadı.",
+  "Checking enabled mods…": "Etkin modlar kontrol ediliyor…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Etkin modların ve bağımlılıklarının tümü doğrulanamadı. “Modlar” bölümünü kontrol edip tekrar dene.",
+  "Download and switch": "İndir ve sürüm değiştir",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Etkin modların bazıları {version} sürümüyle çalışmıyor. Sürümün ve modların değişmedi.",
+  "Prepare and switch": "Hazırla ve sürüm değiştir",
+  "Review the enabled native mods in Mods before building this version.": "Bu sürümü derlemeden önce “Modlar” bölümündeki etkin yerel modları gözden geçir.",
+  "The download already contains an installation marker.": "İndirilen pakette zaten bir kurulum işareti var.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Örnek, sürüm veya etkin modlar değişti. Yeniden bir sürüm seç.",
+  "The version change stopped unexpectedly.": "Sürüm değiştirme işlemi beklenmedik şekilde durdu.",
+  "There are already files in {path}. Check Versions before installing again.": "{path} konumunda zaten dosyalar var. Yeniden kurmadan önce “Sürümler” bölümünü kontrol et.",
+  "Version change cancelled.": "Sürüm değişikliği iptal edildi.",
+  "Wait for the current version operation to finish, then choose again.": "Devam eden sürüm işleminin bitmesini bekle, ardından tekrar seç.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} sürümü tüm etkin modlarınla uyumlu. Aynı mod dosyalarını koruyarak bu sürüme geçmek istiyor musun?"
 }

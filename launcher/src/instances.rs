@@ -395,6 +395,11 @@ impl Store {
     }
 
     fn save(&self, data: &Path) -> Result<(), String> {
+        self.persist(data)?;
+        crate::data_location::sync_dir(data).map_err(|e| format!("{FILE}: {e}"))
+    }
+
+    fn persist(&self, data: &Path) -> Result<(), String> {
         fs::create_dir_all(data).map_err(|e| format!("{}: {e}", data.display()))?;
         // A launcher interrupted during migration must leave either all pins or the old store.
         let write = || -> std::io::Result<()> {
@@ -405,8 +410,7 @@ impl Store {
             pending.persist(data.join(FILE))?;
             Ok(())
         };
-        write().map_err(|e| format!("{FILE}: {e}"))?;
-        crate::data_location::sync_dir(data).map_err(|e| format!("{FILE}: {e}"))
+        write().map_err(|e| format!("{FILE}: {e}"))
     }
 }
 
@@ -2115,9 +2119,22 @@ pub(crate) fn hold_followers(tag: &str, keep: impl Fn(&Instance) -> bool) -> Res
     let settings = backend::Settings::load_checked()?;
     let installed = backend::installed_checked()?;
     let mut store = Store::load(&data)?;
+    if mark_followers(tag, keep, &mut store, &settings, installed)? {
+        store.save(&data)?;
+    }
+    Ok(())
+}
+
+fn mark_followers(
+    tag: &str,
+    keep: impl Fn(&Instance) -> bool,
+    store: &mut Store,
+    settings: &backend::Settings,
+    installed: Vec<String>,
+) -> Result<bool, String> {
     // A removed default counts too: it would come back on the new build.
     let hidden = std::mem::take(&mut store.default_hidden);
-    let all = list_checked_with_store(&backend::game_home(), &mut store)?;
+    let all = list_checked_with_store(&backend::game_home(), store)?;
     store.default_hidden = hidden;
     let selected = settings.selected.as_deref();
     let held: Vec<(String, String)> = all
@@ -2143,10 +2160,7 @@ pub(crate) fn hold_followers(tag: &str, keep: impl Fn(&Instance) -> bool) -> Res
             changed = true;
         }
     }
-    match changed {
-        true => store.save(&data),
-        false => Ok(()),
-    }
+    Ok(changed)
 }
 
 /// Applies a dialog's edits to the instance with exactly this id and verifies a new pin before
@@ -2318,6 +2332,8 @@ fn follow_player(game_home: &Path, home: &Path) {
         let _ = horizon_platform::no_ai::set(home, no_ai);
     }
 }
+
+pub mod picker;
 
 #[path = "instances/switch.rs"]
 mod switch;

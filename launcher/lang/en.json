@@ -2202,5 +2202,20 @@
   "Could not read the secrets file. Check the launcher folder.": "Could not read the secrets file. Check the launcher folder.",
   "Could not save the sign-in. Check the launcher folder.": "Could not save the sign-in. Check the launcher folder.",
   "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.",
-  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale."
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.",
+  "Cancelling…": "Cancelling…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.",
+  "Checking enabled mods…": "Checking enabled mods…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.",
+  "Download and switch": "Download and switch",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Not all enabled mods work with {version}. Your version and mods haven't changed.",
+  "Prepare and switch": "Prepare and switch",
+  "Review the enabled native mods in Mods before building this version.": "Review the enabled native mods in Mods before building this version.",
+  "The download already contains an installation marker.": "The download already contains an installation marker.",
+  "The instance, version or enabled mods changed. Choose a version again.": "The instance, version or enabled mods changed. Choose a version again.",
+  "The version change stopped unexpectedly.": "The version change stopped unexpectedly.",
+  "There are already files in {path}. Check Versions before installing again.": "There are already files in {path}. Check Versions before installing again.",
+  "Version change cancelled.": "Version change cancelled.",
+  "Wait for the current version operation to finish, then choose again.": "Wait for the current version operation to finish, then choose again.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} fits all your enabled mods. Keep the same mod files and switch?"
 }

@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Ууратыы…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "«Модтар» түһүмэххэ {mod} моду бэрэбиэркэлээҥ. Бу мод холбоммут билэлэрин эбэтэр киниэхэ наадалаах атын модтары бэрэбиэркэлиир кыаллыбата.",
+  "Checking enabled mods…": "Холбоммут модтары бэрэбиэркэлээһин…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Холбоммут модтары барытын уонна кинилэргэ наадалаах атын модтары бэрэбиэркэлиир кыаллыбата. «Модтар» түһүмэҕи бэрэбиэркэлээн баран, өссө биирдэ холоноҥ.",
+  "Download and switch": "Хачайдаан көһүү",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Холбоммут модтар бары {version} версиялыын үлэлээбэттэр. Версияҕыт уонна модтаргыт уларыйбатылар.",
+  "Prepare and switch": "Бэлэмнээн көһүү",
+  "Review the enabled native mods in Mods before building this version.": "Бу версияны тутуох иннинэ «Модтар» түһүмэххэ холбоммут натив модтары көрөн чыгыҥ.",
+  "The download already contains an installation marker.": "Хачайдаммыт паакка туруоруу бэлиэтэ баар эбит.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Инстанция, версия эбэтэр холбоммут модтар уларыйдылар. Версияны өссө биирдэ талыҥ.",
+  "The version change stopped unexpectedly.": "Версияны уларытыы эмискэ тохтоото.",
+  "There are already files in {path}. Check Versions before installing again.": "{path} иһигэр билэлэр бааллар эбит. Хат туруоруох иннинэ «Версиялар» түһүмэҕи бэрэбиэркэлээҥ.",
+  "Version change cancelled.": "Версияны уларытыы ууратылынна.",
+  "Wait for the current version operation to finish, then choose again.": "Билигин версияҕа ыытыллар үлэ бүтүөр диэри кэтэһиҥ, онтон өссө биирдэ талыҥ.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} версия холбоммут модтаргытыгар барытыгар сөп түбэһэр. Модтар ол билэлэрин уларыппакка хаалларан, бу версияҕа көһүөххэ дуо?"
 }

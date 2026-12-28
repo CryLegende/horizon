@@ -73,18 +73,19 @@ pub struct Waiting {
 /// again right before it is there. When that can't be saved, the build must not be installed: they
 /// would move to it unasked.
 pub(crate) fn before_install(tag: &str) -> Result<(), String> {
-    let has_mods = |i: &Instance| {
-        // Hold on uncertainty too. The post-install check can then report Unknown
-        // or release the hold if the inventory is readable again.
-        next_build::inventory(&i.home).map_or(true, |(on, paths)| {
-            !paths.is_empty() && on.lines().any(|line| line.trim_end().ends_with("true"))
-        })
-    };
     instances::hold_followers(tag, has_mods).map_err(|e| {
         trf(
             "The new build wasn't installed: which build your instances stay on couldn't be saved. {error}",
             &[("error", &e)],
         )
+    })
+}
+
+pub(crate) fn has_mods(i: &Instance) -> bool {
+    // Hold on uncertainty too. The post-install check can then report Unknown
+    // or release the hold if the inventory is readable again.
+    next_build::inventory(&i.home).map_or(true, |(on, paths)| {
+        !paths.is_empty() && on.lines().any(|line| line.trim_end().ends_with("true"))
     })
 }
 

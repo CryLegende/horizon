@@ -2244,5 +2244,20 @@
   "{mod} is switched off here: it only takes {crate} {version}, which doesn't go together with the newer one this game has. Its author has to allow that one.": "{mod} здесь отключён: он принимает только {crate} {version}, а эта версия несовместима с более новой, которая есть в игре. Автору нужно разрешить более новую версию.",
   "It stays switched off until its author changes that.": "Он останется отключённым, пока автор это не изменит.",
   "The mod's listing in your browser": "Страница мода в браузере",
-  "Finding the mod that stops the build": "Ищем мод, который мешает компиляции"
+  "Finding the mod that stops the build": "Ищем мод, который мешает компиляции",
+  "Cancelling…": "Отмена…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Проверьте {mod} в разделе «Моды». Не удалось проверить включённые файлы этого мода или его зависимости.",
+  "Checking enabled mods…": "Проверка включённых модов…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Не удалось проверить все включённые моды и их зависимости. Проверьте раздел «Моды» и повторите попытку.",
+  "Download and switch": "Скачать и сменить версию",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Не все включённые моды совместимы с {version}. Ваша версия и моды остались без изменений.",
+  "Prepare and switch": "Подготовить и сменить версию",
+  "Review the enabled native mods in Mods before building this version.": "Перед компиляцией этой версии просмотрите включённые нативные моды в разделе «Моды».",
+  "The download already contains an installation marker.": "В загруженных данных уже есть маркер установки.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Изменилась сборка, версия или набор включённых модов. Выберите версию заново.",
+  "The version change stopped unexpectedly.": "Смена версии неожиданно прервалась.",
+  "There are already files in {path}. Check Versions before installing again.": "В папке {path} уже есть файлы. Перед повторной установкой проверьте раздел «Версии».",
+  "Version change cancelled.": "Смена версии отменена.",
+  "Wait for the current version operation to finish, then choose again.": "Дождитесь завершения текущей операции с версией, затем повторите выбор.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Версия {version} совместима со всеми включёнными модами. Оставить те же файлы модов и перейти на эту версию?"
 }

@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Ag cealú…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Seiceáil {mod} in “Mods”. Níorbh fhéidir na comhaid chumasaithe ná na spleáchais a bhaineann leis a fhíorú.",
+  "Checking enabled mods…": "Ag seiceáil na mods cumasaithe…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Níorbh fhéidir na mods cumasaithe go léir agus a gcuid spleáchas a fhíorú. Seiceáil “Mods” agus bain triail eile as.",
+  "Download and switch": "Íoslódáil agus athraigh leagan",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Ní oibríonn gach mod cumasaithe le {version}. Níor athraíodh do leagan ná do chuid mods.",
+  "Prepare and switch": "Ullmhaigh agus athraigh leagan",
+  "Review the enabled native mods in Mods before building this version.": "Déan athbhreithniú ar na mods dúchasacha atá cumasaithe in “Mods” sula dtógfaidh tú an leagan seo.",
+  "The download already contains an installation marker.": "Tá marcóir suiteála san íoslódáil cheana féin.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Tháinig athrú ar an gcás, ar an leagan nó ar na mods cumasaithe. Roghnaigh leagan arís.",
+  "The version change stopped unexpectedly.": "Stop an t-athrú leagain gan choinne.",
+  "There are already files in {path}. Check Versions before installing again.": "Tá comhaid in {path} cheana féin. Seiceáil “Leaganacha” sula ndéanfaidh tú an tsuiteáil arís.",
+  "Version change cancelled.": "Cuireadh an t-athrú leagain ar ceal.",
+  "Wait for the current version operation to finish, then choose again.": "Fan go mbeidh an oibríocht reatha ar an leagan críochnaithe, ansin roghnaigh arís.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Tá {version} comhoiriúnach le gach mod atá cumasaithe agat. Ar mhaith leat na comhaid chéanna do na mods a choinneáil agus aistriú go dtí an leagan seo?"
 }

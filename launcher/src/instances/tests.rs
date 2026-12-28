@@ -510,6 +510,354 @@ fn run_in_home(root: &Path, test: &str, key: &str, value: impl AsRef<std::ffi::O
 }
 
 #[test]
+fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() {
+    use crate::backend::installation::Pending;
+    use horizon_release_sign::{sha256_hex, sums_file};
+    const KEY: &str = "HORIZON_TEST_PICKER_DOWNLOAD";
+    if std::env::var_os(KEY).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        run_in_home(
+            root.path(),
+            "instances::tests::picker_download_stays_private_until_both_the_file_and_pin_can_be_published",
+            KEY,
+            "1",
+        );
+        return;
+    }
+    let Some(asset) = backend::ASSET else { return };
+    let tag = "v0.3.0";
+    let name = format!("horizon/{}", backend::CLIENT);
+    let game = b"release binary";
+    let bytes = if asset.ends_with(".tar.gz") {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(game.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(&mut header, name, &game[..]).unwrap();
+        tar.into_inner().unwrap().finish().unwrap()
+    } else {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(game).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let digest = sha256_hex(&bytes);
+    let sums = sums_file(&[(asset.into(), digest.clone())]);
+    let tags = serde_json::json!([{
+        "tag": tag, "title": tag, "sums": sha256_hex(sums.as_bytes()),
+        "files": [{"name": asset, "sha256": digest, "size": bytes.len()}]
+    }]);
+    let host = crate::dist::tests::serve(vec![
+        (format!("{tag}/SHA256SUMS"), sums.into_bytes()),
+        (format!("{tag}/{asset}"), bytes),
+    ]);
+    let keys = crate::dist::tests::Keys::new();
+    let listed = keys.snapshot_at(tags, &[&host]);
+    let download = || Pending::download_from(tag, &listed, |_| (), &|| Ok(())).unwrap();
+    let dir = backend::version_dir(tag);
+    {
+        let _pending = download();
+        assert_eq!(fs::read(dir.join(backend::CLIENT)).unwrap(), game);
+        assert!(!backend::installed().iter().any(|t| t == tag));
+    }
+    assert!(!dir.exists(), "cancellation must permit a retry");
+    {
+        let mut pending = download();
+        let gone = keys.snapshot(serde_json::json!([]));
+        assert!(pending
+            .publish_in(tag, &gone, || panic!("withdrawn build"))
+            .is_err());
+        assert!(!backend::is_installed(tag));
+        assert_eq!(
+            pending.publish_in(tag, &listed, || Err("pin failed".into())),
+            Err("pin failed".into())
+        );
+        assert!(!backend::is_installed(tag));
+    }
+    let mut pending = download();
+    let resources = backend::resources(tag);
+    put(&resources.join("horizon-resources.json"), "{}");
+    put(&resources.join("registries.json"), r#"{"registry":{}}"#);
+    backend::need_prepared(tag).unwrap();
+    pending
+        .publish_in(tag, &listed, || {
+            pin_installed_version(DEFAULT, Some(tag)).map(drop)
+        })
+        .unwrap();
+    drop(pending);
+    assert!(backend::is_installed(tag));
+    assert_eq!(selected().version.as_deref(), Some(tag));
+}
+
+fn picker_build(tag: &str) {
+    let dir = backend::version_dir(tag);
+    put(&dir.join(backend::COMPLETE), "");
+    put(&dir.join(backend::CLIENT), "client");
+    put(
+        &dir.join("research-lock.json"),
+        r#"{"minecraft":{"version":"26.4.1"}}"#,
+    );
+    let resources = backend::resources(tag);
+    put(&resources.join("horizon-resources.json"), "{}");
+    put(&resources.join("registries.json"), r#"{"registry":{}}"#);
+}
+
+fn picker_choice(tag: &str) -> picker::Choice {
+    picker::Choice {
+        tag: tag.into(),
+        minecraft: Some("26.4.1".into()),
+        installed: backend::is_installed(tag),
+    }
+}
+
+/// Deliver the same queued completion the window acknowledges, intervening
+/// *after* preparation and the worker's fit check but before its store edit.
+fn picker_run(
+    choice: picker::Choice,
+    offer: Option<picker::Offer>,
+    intervene: impl FnOnce(&picker::Stop),
+) -> Result<String, String> {
+    let instance = selected();
+    let request = picker::Request {
+        current: instance.resolve_version(None).ok(),
+        instance,
+        choice,
+        offer,
+    };
+    let stop = picker::Stop::default();
+    let (events, rx) = std::sync::mpsc::channel();
+    let (messages, _log) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let run = &stop;
+        let worker = scope.spawn(move || request.run(run, &events, &messages));
+        while let Ok(event) = rx.recv() {
+            if let picker::Event::Ready(ready) = event {
+                intervene(&stop);
+                let _ = ready.send(());
+                break;
+            }
+        }
+        worker.join().unwrap()
+    })
+}
+
+#[test]
+fn picker_commits_only_the_prepared_choice_for_the_unchanged_instance() {
+    const KEY: &str = "HORIZON_TEST_PICKER_SWITCH";
+    if std::env::var_os(KEY).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        run_in_home(
+            root.path(),
+            "instances::tests::picker_commits_only_the_prepared_choice_for_the_unchanged_instance",
+            KEY,
+            "1",
+        );
+        return;
+    }
+    let home = backend::game_home().join(OWN).join("chosen");
+    fs::create_dir_all(&home).unwrap();
+    picker_build(NOV_21);
+    picker_build(NOV_22);
+    let mut settings = backend::Settings {
+        instance: Some("chosen".into()),
+        ..Default::default()
+    };
+    settings.save().unwrap();
+    pin_installed_version("chosen", Some(NOV_21)).unwrap();
+    let versions = backend::data_dir().join(FILE);
+    let switches = home.join("horizon-mods.txt");
+    put(&switches, "mod.off:false\n");
+    let before = fs::read(&versions).unwrap();
+    let choose = || picker_choice(NOV_22);
+
+    // Not available in the isolated signed record; never fall back to Latest.
+    let gone = picker_choice("nightly-2026-10-10-ccccccc");
+    assert!(picker_run(gone, None, |_| panic!("missing build reached commit")).is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+
+    // A real preparation attempt fails before starting a process: no pins for the jars.
+    backend::unprepare(NOV_22).unwrap();
+    assert!(picker_run(choose(), None, |_| panic!(
+        "failed preparation reached commit"
+    ))
+    .is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    picker_build(NOV_22);
+
+    assert!(picker_run(choose(), None, |stop| assert!(stop.cancel())).is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    assert!(picker_run(choose(), None, |_| put(&switches, "mod.new:true\n")).is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    assert_eq!(fs::read_to_string(&switches).unwrap(), "mod.new:true\n");
+    put(&switches, "mod.off:false\n");
+
+    assert!(picker_run(choose(), None, |_| {
+        settings.instance = None;
+        settings.save().unwrap();
+    })
+    .is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    settings.instance = Some("chosen".into());
+    settings.save().unwrap();
+
+    assert!(picker_run(choose(), None, |_| {
+        pin_installed_version("chosen", None).unwrap();
+    })
+    .is_err());
+    assert_eq!(selected().version, None, "a later user choice wins");
+    pin_installed_version("chosen", Some(NOV_21)).unwrap();
+
+    // Same id, different instance identity.
+    assert!(picker_run(choose(), None, |_| {
+        fs::remove_file(home.join(IDENTITY)).unwrap();
+        ensure_identity(&home).unwrap();
+    })
+    .is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    assert!(picker_run(choose(), None, |_| {
+        fs::remove_file(backend::version_dir(NOV_22).join(backend::COMPLETE)).unwrap();
+    })
+    .is_err());
+    assert_eq!(fs::read(&versions).unwrap(), before);
+    picker_build(NOV_22);
+
+    let global = backend::data_dir().join("settings.json");
+    let original = fs::read(&global).unwrap();
+    assert_eq!(picker_run(choose(), None, |_| ()).unwrap(), NOV_22);
+    assert_eq!(
+        selected().version.as_deref(),
+        Some(NOV_22),
+        "Latest is pinned too"
+    );
+    assert_eq!(find(DEFAULT).unwrap().version, None);
+    assert_eq!(fs::read(global).unwrap(), original);
+    assert_eq!(fs::read_to_string(&switches).unwrap(), "mod.off:false\n");
+}
+
+fn picker_mod(home: &Path, id: &str, native: bool, extra: &str, source: &str) -> PathBuf {
+    let folder = if native {
+        crate::native_mods::INSTALLED
+    } else {
+        "horizon-mods"
+    };
+    let path = home.join(folder).join(format!("{id}.hmod"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let mut add = |name: &str, text: &str| {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    };
+    let mut manifest = format!(
+        "id = '{id}'\nname = '{id}'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n{extra}\n"
+    );
+    if native {
+        manifest += &format!(
+            "[native]\ngame = '26.4.1'\nhorizon = '{}'\nmixins = '{}'\n",
+            "a".repeat(40),
+            "b".repeat(40),
+        );
+        add(
+            "Cargo.toml",
+            &format!("[package]\nname='{id}'\nversion='1.0.0'\n"),
+        );
+        add("src/lib.rs", source);
+    }
+    add("horizon-mod.toml", &manifest);
+    zip.finish().unwrap();
+    path
+}
+
+#[test]
+fn picker_offer_requires_the_actual_enabled_artifacts_and_every_dependency() {
+    const KEY: &str = "HORIZON_TEST_PICKER_FIT";
+    if std::env::var_os(KEY).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        run_in_home(
+            root.path(),
+            "instances::tests::picker_offer_requires_the_actual_enabled_artifacts_and_every_dependency",
+            KEY,
+            "1",
+        );
+        return;
+    }
+    use crate::browser::horizon::wanted::Wanted;
+    let home = backend::game_home();
+    let switches = home.join("horizon-mods.txt");
+    picker_mod(&home, "leaf", false, "[dependencies]\nbase = '^1'", "");
+    picker_mod(&home, "base", false, "", "");
+    put(&switches, "mod.leaf:true\nmod.base:false\n");
+    assert!(Wanted::load(&home).is_err());
+    put(&switches, "mod.leaf:true\nmod.base:true\n");
+    let first = Wanted::load(&home).unwrap();
+    picker_mod(&home, "leaf", false, "[dependencies]\nbase = '^2'", "");
+    assert!(Wanted::load(&home).is_err());
+    picker_mod(&home, "leaf", false, "[dependencies]\nbase = '>=1'", "");
+    assert!(
+        !first.unchanged(&home).unwrap(),
+        "same version, different package"
+    );
+    put(&switches, "mod.leaf:true\nmod.leaf:false\nmod.base:true\n");
+    assert!(Wanted::load(&home).is_err());
+
+    let source = picker_mod(&home, "tools", true, "", "fn first() {}");
+    let digest = crate::native_status::digest_of_archive(&source).unwrap();
+    let names = ["native-before", "native-expired"];
+    picker_build(NOV_21);
+    let record = |tag: &str, digest: &str| {
+        picker_build(tag);
+        put(
+            &backend::version_dir(tag).join("native-mods.json"),
+            &serde_json::json!({
+                "base": NOV_21, "target":"client", "horizon":"a".repeat(40), "left_out":[],
+                "mods":[{"id":"tools","version":"1.0.0","sha256":digest}]
+            })
+            .to_string(),
+        );
+    };
+    record(names[0], &"0".repeat(64));
+    record(names[1], &digest);
+    pin_installed_version(DEFAULT, Some(names[0])).unwrap();
+    let choices = names.map(picker_choice);
+    let suggest = || picker::suggest(&home, &choices, Some(names[0]), &picker::Stop::default());
+    put(&switches, "mod.tools:true\nmod.leaf:true\nmod.base:false\n");
+    assert!(
+        suggest().is_none(),
+        "a native match cannot excuse a missing dependency"
+    );
+    put(&switches, "mod.tools:false\n");
+    assert!(suggest().is_none());
+    put(&switches, "mod.tools:true\nmod.leaf:false\n");
+    let offered = suggest().unwrap();
+    assert_eq!(offered.choice.tag, names[1]);
+    assert_eq!(selected().version.as_deref(), Some(names[0]));
+    let before = fs::read(&switches).unwrap();
+    picker_mod(&home, "tools", true, "", "fn changed() {}");
+    assert!(
+        picker_run(offered.choice.clone(), Some(offered), |_| panic!(
+            "stale offer"
+        ))
+        .is_err()
+    );
+    assert_eq!(selected().version.as_deref(), Some(names[0]));
+    assert!(suggest().is_none());
+    let digest = crate::native_status::digest_of_archive(&source).unwrap();
+    record(names[1], &digest);
+    let offer = suggest().unwrap();
+    assert_eq!(
+        picker_run(offer.choice.clone(), Some(offer), |_| ()).unwrap(),
+        names[1]
+    );
+    assert_eq!(selected().version.as_deref(), Some(names[1]));
+    assert_eq!(fs::read(&switches).unwrap(), before);
+}
+
+#[test]
 fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     let Some(root) = std::env::var_os("HORIZON_TEST_USE_VERSION") else {
         let root = tempfile::tempdir().unwrap();

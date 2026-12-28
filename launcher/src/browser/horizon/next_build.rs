@@ -64,7 +64,7 @@ impl Mods {
     }
 }
 
-fn packages(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
+fn packages(folder: &Path, paths: &mut Vec<PathBuf>, directories: bool) -> Result<(), String> {
     let dir = match std::fs::read_dir(folder) {
         Ok(dir) => dir,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !folder.is_symlink() => return Ok(()),
@@ -75,7 +75,9 @@ fn packages(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
         let path = entry
             .map_err(|e| format!("{}: {e}", folder.display()))?
             .path();
-        if path.extension().is_some_and(|e| e == "hmod") {
+        if path.extension().is_some_and(|e| e == "hmod")
+            || (directories && path.is_dir() && Package::has_manifest(&path))
+        {
             paths.push(path);
         }
     }
@@ -85,10 +87,27 @@ fn packages(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// The switches and the complete list of packages: content mods, then native ones.
 pub(crate) fn inventory(home: &Path) -> Result<(String, Vec<PathBuf>), String> {
+    inventory_in(home, false)
+}
+
+/// A switch must also account for locally developed content folders; the
+/// registry's update planner only deals in archives.
+pub(super) fn inventory_in(
+    home: &Path,
+    directories: bool,
+) -> Result<(String, Vec<PathBuf>), String> {
     let on = crate::browser::java::mods_list_checked(home)?;
     let mut paths = Vec::new();
-    packages(&home.join(crate::browser::java::MODS_DIR), &mut paths)?;
-    packages(&home.join(crate::native_mods::INSTALLED), &mut paths)?;
+    packages(
+        &home.join(crate::browser::java::MODS_DIR),
+        &mut paths,
+        directories,
+    )?;
+    packages(
+        &home.join(crate::native_mods::INSTALLED),
+        &mut paths,
+        directories,
+    )?;
     Ok((on, paths))
 }
 
@@ -729,7 +748,7 @@ fn copy_native(home: &Path, new: &[(String, PathBuf)], out: &Path) -> Result<(),
     };
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut paths = Vec::new();
-    packages(&home.join(crate::native_mods::INSTALLED), &mut paths)?;
+    packages(&home.join(crate::native_mods::INSTALLED), &mut paths, false)?;
     for path in paths {
         // One that can't be read is the build's to report.
         let id = index::native::Bundle::read(&path).map(|b| b.manifest.id);

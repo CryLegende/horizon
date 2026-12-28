@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Joojinta…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Ka hubi {mod} qaybta “Hababka”. Lama xaqiijin karin faylashiisa hawlgashan ama waxyaabaha uu ku tiirsan yahay.",
+  "Checking enabled mods…": "Hubinta mod-yada hawlgashan…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Lama xaqiijin karin dhammaan mod-yada hawlgashan iyo waxyaabaha ay ku tiirsan yihiin. Hubi qaybta “Hababka” oo mar kale isku day.",
+  "Download and switch": "Soo deji oo u wareeg",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Dhammaan mod-yada hawlgashan lama wada shaqeeyaan {version}. Noocaaga iyo mod-yadaadu isma beddelin.",
+  "Prepare and switch": "Diyaari oo u wareeg",
+  "Review the enabled native mods in Mods before building this version.": "Ka eeg mod-yada native ee hawlgashan qaybta “Hababka” ka hor intaadan dhisin noocan.",
+  "The download already contains an installation marker.": "Xirmada la soo dejiyey waxa hore ugu jirta calaamad rakibid.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Nuqulka, nooca ama mod-yada hawlgashan ayaa is beddelay. Mar kale dooro nooc.",
+  "The version change stopped unexpectedly.": "Beddelidda nooca ayaa si lama filaan ah u joogsatay.",
+  "There are already files in {path}. Check Versions before installing again.": "Faylal ayaa hore ugu jiray {path}. Hubi qaybta “Noocyada” ka hor intaadan mar kale rakibin.",
+  "Version change cancelled.": "Beddeliddii nooca waa la joojiyey.",
+  "Wait for the current version operation to finish, then choose again.": "Sug inta hawsha nooca ee hadda socota ay dhammaanayso, dabadeed mar kale dooro.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} wuxuu la shaqeeyaa dhammaan mod-yadaada hawlgashan. Ma doonaysaa inaad isla faylashii mod-yada sii haysato oo aad u wareegto noocan?"
 }

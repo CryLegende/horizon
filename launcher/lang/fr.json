@@ -1981,5 +1981,20 @@
   "The next build tries it, and switches it off if that fails.": "La prochaine compilation l'essaie, et le désactive en cas d'échec.",
   "The game closed unexpectedly: {error}. Its log may say more.": "Le jeu s'est fermé de façon inattendue : {error}. Son journal en dit peut-être plus.",
   "The mod's listing in your browser": "La page du mod dans votre navigateur",
-  "Finding the mod that stops the build": "Recherche du mod qui bloque la compilation"
+  "Finding the mod that stops the build": "Recherche du mod qui bloque la compilation",
+  "Cancelling…": "Annulation…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Vérifiez le mod {mod} dans « Mods ». Impossible de vérifier ses fichiers activés ou ses dépendances.",
+  "Checking enabled mods…": "Vérification des mods activés…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Impossible de vérifier tous les mods activés et leurs dépendances. Consultez la section « Mods » et réessayez.",
+  "Download and switch": "Télécharger et changer de version",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Certains mods activés ne fonctionnent pas avec la version {version}. Votre version et vos mods restent inchangés.",
+  "Prepare and switch": "Préparer et changer de version",
+  "Review the enabled native mods in Mods before building this version.": "Vérifiez les mods natifs activés dans « Mods » avant de compiler cette version.",
+  "The download already contains an installation marker.": "Le paquet téléchargé contient déjà un marqueur d’installation.",
+  "The instance, version or enabled mods changed. Choose a version again.": "L’instance, la version ou les mods activés ont changé. Choisissez à nouveau une version.",
+  "The version change stopped unexpectedly.": "Le changement de version s’est interrompu de façon inattendue.",
+  "There are already files in {path}. Check Versions before installing again.": "Il y a déjà des fichiers dans {path}. Consultez la section « Versions » avant de relancer l’installation.",
+  "Version change cancelled.": "Changement de version annulé.",
+  "Wait for the current version operation to finish, then choose again.": "Attendez la fin de l’opération en cours sur la version, puis renouvelez votre choix.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "La version {version} est compatible avec tous vos mods activés. Voulez-vous conserver les mêmes fichiers de mods et passer à cette version ?"
 }

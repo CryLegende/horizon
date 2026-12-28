@@ -145,44 +145,9 @@ pub(crate) fn install_as(
     }
     let _publication =
         crate::run_leases::installation().map_err(crate::native_mods::cache_error)?;
-    let root = versions_dir();
-    let staging = staging(&root, tag)?;
+    let staging = staging(&versions_dir(), tag)?;
     let partial = staging.path();
-    let archive = partial.join("download");
-    crate::launcher_log::info("Install: downloading and verifying the archive");
-    pinned.download(&archive, &progress)?;
-    step("downloaded")?;
-    crate::launcher_log::info("Install: unpacking the archive");
-    let unpacked = partial.join("unpacked");
-    unpack(&archive, &pinned.name, &unpacked)?;
-    progress(0.97);
-    // The archives hold one top folder (horizon-linux-x86_64/...); the version folder is its contents.
-    let entries: Vec<_> = fs::read_dir(&unpacked)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .collect();
-    let top = match entries.as_slice() {
-        [only] if only.path().is_dir() => only.path(),
-        _ => unpacked.clone(),
-    };
-    if !top.join(CLIENT).exists() {
-        return Err(format!("The download has no {CLIENT}"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(top.join(CLIENT), fs::Permissions::from_mode(0o755));
-    }
-    if let (Some(requested), Some(binary)) =
-        (requested_architecture, architecture_for_asset(&pinned.name))
-    {
-        fs::write(
-            top.join(GAME_BUILD_ARCHITECTURE),
-            serde_json::to_vec(&InstalledGameArchitecture { requested, binary })
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    let top = unpack_game(partial, pinned, requested_architecture, &progress, None)?;
     let target = version_dir(tag);
     // No build copies the folder while it is replaced. The old folder is moved aside whole and
     // back if the new one can't go in: a folder half removed (Windows stops at a held file) is
@@ -226,4 +191,188 @@ pub(crate) fn install_as(
     reuse_prepared_for(tag);
     progress(1.0);
     Ok(())
+}
+
+fn unpack_game(
+    partial: &Path,
+    pinned: &Pinned,
+    requested_architecture: Option<GameArchitecture>,
+    progress: &impl Fn(f32),
+    stop: Option<&dyn Fn() -> Result<(), String>>,
+) -> Result<PathBuf, String> {
+    let archive = partial.join("download");
+    crate::launcher_log::info("Install: downloading and verifying the archive");
+    match stop {
+        Some(stop) => pinned.download_until(&archive, progress, stop)?,
+        None => pinned.download(&archive, progress)?,
+    }
+    step("downloaded")?;
+    if let Some(stop) = stop {
+        stop()?;
+    }
+    crate::launcher_log::info("Install: unpacking the archive");
+    let unpacked = partial.join("unpacked");
+    unpack(&archive, &pinned.name, &unpacked)?;
+    progress(0.97);
+    // The archives hold one top folder (horizon-linux-x86_64/...); the version folder is its contents.
+    let entries: Vec<_> = fs::read_dir(&unpacked)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    let top = match entries.as_slice() {
+        [only] if only.path().is_dir() => only.path(),
+        _ => unpacked,
+    };
+    if !top.join(CLIENT).is_file() {
+        return Err(format!("The download has no {CLIENT}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(top.join(CLIENT), fs::Permissions::from_mode(0o755));
+    }
+    if let (Some(requested), Some(binary)) =
+        (requested_architecture, architecture_for_asset(&pinned.name))
+    {
+        fs::write(
+            top.join(GAME_BUILD_ARCHITECTURE),
+            serde_json::to_vec(&InstalledGameArchitecture { requested, binary })
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(top)
+}
+
+/// A picker download is not an install yet. In particular a channel follower must
+/// not start playing it if the player cancels, preparation fails or a mod won't
+/// compile. Use the final path (preparations and native records refer to it),
+/// withholding the completion marker until the instance transaction.
+pub(crate) struct Pending {
+    dir: PathBuf,
+    archive: Pinned,
+    staging: Staging,
+    identity: same_file::Handle,
+    version: Option<VersionLock>,
+    _publication: horizon_platform::mod_package::runtime_leases::Publication,
+    committed: bool,
+}
+
+impl Pending {
+    pub(crate) fn download(
+        tag: &str,
+        progress: impl Fn(f32),
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        // Resolve the *exact* visible version again against the signed record.
+        // A rolling Nightly alias can now name a different build.
+        Self::download_from(tag, &crate::dist::snapshot()?, progress, stop)
+    }
+
+    pub(crate) fn download_from(
+        tag: &str,
+        snapshot: &crate::dist::Snapshot,
+        progress: impl Fn(f32),
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let releases = snapshot.releases()?;
+        let release = game_releases(releases)
+            .into_iter()
+            .find(|r| r.tag == tag && r.asset.is_some() && !r.withdrawn)
+            .ok_or_else(|| crate::refusals::no_build(Some(tag)))?;
+        let (pinned, architecture) = install_pin(&release, snapshot)?;
+        let publication =
+            crate::run_leases::installation().map_err(crate::native_mods::cache_error)?;
+        let staging = staging(&versions_dir(), tag)?;
+        let top = unpack_game(staging.path(), &pinned, architecture, &progress, Some(stop))?;
+        stop()?;
+        let dir = version_dir(tag);
+        let exclusive = version_lock(tag, true)?;
+        if dir.try_exists().map_err(|e| e.to_string())? {
+            return Err(trf(
+                "There are already files in {path}. Check Versions before installing again.",
+                &[("path", &dir.display().to_string())],
+            ));
+        }
+        if top.join(COMPLETE).try_exists().map_err(|e| e.to_string())? {
+            return Err(
+                crate::i18n::tr("The download already contains an installation marker.").into(),
+            );
+        }
+        let identity = same_file::Handle::from_path(&top).map_err(|e| e.to_string())?;
+        fs::rename(&top, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut pending = Self {
+            dir,
+            archive: pinned,
+            staging,
+            identity,
+            version: Some(exclusive),
+            _publication: publication,
+            committed: false,
+        };
+        // A native build may also take the shared lock while it copies the base.
+        drop(pending.version.take());
+        pending.version = Some(version_lock(tag, false)?);
+        if !pending.owns_dir() {
+            return Err(version_gone(tag));
+        }
+        crate::run_leases::publish(&pending.dir).map_err(crate::native_mods::cache_error)?;
+        reuse_files(tag);
+        progress(1.);
+        Ok(pending)
+    }
+
+    fn owns_dir(&self) -> bool {
+        same_file::Handle::from_path(&self.dir).is_ok_and(|handle| handle == self.identity)
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        tag: &str,
+        save: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        // A refresh while preparing may have withdrawn the release or moved
+        // `nightly`. Accept a retained tag only with the very same signed file.
+        crate::dist::with_snapshot(|snapshot| self.publish_in(tag, &snapshot?, save))
+    }
+
+    pub(crate) fn publish_in(
+        &mut self,
+        tag: &str,
+        snapshot: &crate::dist::Snapshot,
+        save: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let releases = snapshot.releases()?;
+        let listed = game_releases(releases)
+            .into_iter()
+            .find(|r| r.tag == tag && r.asset.is_some() && !r.withdrawn)
+            .and_then(|r| releases.tag(r.nightly.as_deref().unwrap_or(tag)))
+            .and_then(|r| r.file(&self.archive.name));
+        if !listed.is_some_and(|file| {
+            file.sha256 == self.archive.sha256 && Some(file.size) == self.archive.size
+        }) {
+            return Err(crate::refusals::no_build(Some(tag)));
+        }
+        if !self.owns_dir() {
+            return Err(version_gone(tag));
+        }
+        let marker = self.dir.join(COMPLETE);
+        fs::File::create_new(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+        if let Err(e) = save() {
+            let _ = fs::remove_file(marker);
+            return Err(e);
+        }
+        self.committed = true;
+        spawn_cache_preparation(tag);
+        Ok(())
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.committed && self.owns_dir() {
+            // The private staging folder owns only this download, never a pre-existing install.
+            let _ = fs::rename(&self.dir, self.staging.path().join("cancelled"));
+        }
+    }
 }

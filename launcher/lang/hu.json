@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Megszakítás…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Ellenőrizze a(z) {mod} modot a „Modok” részben. Nem sikerült ellenőrizni a mod engedélyezett fájljait vagy függőségeit.",
+  "Checking enabled mods…": "Engedélyezett modok ellenőrzése…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Nem sikerült az összes engedélyezett modot és azok függőségeit ellenőrizni. Nézze át a „Modok” részt, majd próbálja újra.",
+  "Download and switch": "Letöltés és verzióváltás",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Nem minden engedélyezett mod működik a(z) {version} verzióval. A verzió és a modok változatlanok maradtak.",
+  "Prepare and switch": "Előkészítés és verzióváltás",
+  "Review the enabled native mods in Mods before building this version.": "A verzió építése előtt nézze át az engedélyezett natív modokat a „Modok” részben.",
+  "The download already contains an installation marker.": "A letöltött csomag már tartalmaz telepítési jelölőt.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Megváltozott a példány, a verzió vagy az engedélyezett modok köre. Válasszon újra egy verziót.",
+  "The version change stopped unexpectedly.": "A verzióváltás váratlanul megszakadt.",
+  "There are already files in {path}. Check Versions before installing again.": "A következő helyen már vannak fájlok: {path}. Az újbóli telepítés előtt nézze át a „Verziók” részt.",
+  "Version change cancelled.": "A verzióváltás megszakítva.",
+  "Wait for the current version operation to finish, then choose again.": "Várja meg, amíg befejeződik a folyamatban lévő verzióművelet, majd válasszon újra.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "A(z) {version} verzió az összes engedélyezett moddal kompatibilis. Átvált erre a verzióra úgy, hogy megtartja ugyanazokat a modfájlokat?"
 }

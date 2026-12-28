@@ -1739,5 +1739,20 @@
   "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.": "Версія Minecraft {version} застаріла й більше не підтримується. Змініть версію в налаштуваннях екземпляра.",
   "Show outdated Minecraft versions": "Показувати застарілі версії Minecraft",
   "Older Minecraft versions are hidden by default (Settings).": "Старіші версії Minecraft типово приховано (див. налаштування).",
-  "Finding the mod that stops the build": "Шукаємо мод, через який не вдається збірка"
+  "Finding the mod that stops the build": "Шукаємо мод, через який не вдається збірка",
+  "Cancelling…": "Скасування…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Перевірте {mod} у розділі «Моди». Не вдалося перевірити ввімкнені файли цього мода або його залежності.",
+  "Checking enabled mods…": "Перевірка ввімкнених модів…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Не вдалося перевірити всі ввімкнені моди та їхні залежності. Перевірте розділ «Моди» й спробуйте ще раз.",
+  "Download and switch": "Завантажити й перейти",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Не всі ввімкнені моди працюють із версією {version}. Ваша версія та моди залишилися без змін.",
+  "Prepare and switch": "Підготувати й перейти",
+  "Review the enabled native mods in Mods before building this version.": "Перш ніж збирати цю версію, перегляньте ввімкнені нативні моди в розділі «Моди».",
+  "The download already contains an installation marker.": "Завантажені дані вже містять маркер встановлення.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Екземпляр, версія або ввімкнені моди змінилися. Виберіть версію ще раз.",
+  "The version change stopped unexpectedly.": "Зміна версії несподівано перервалася.",
+  "There are already files in {path}. Check Versions before installing again.": "За шляхом {path} уже є файли. Перед повторним встановленням перевірте розділ «Версії».",
+  "Version change cancelled.": "Зміну версії скасовано.",
+  "Wait for the current version operation to finish, then choose again.": "Дочекайтеся завершення поточної операції з версією, а потім виберіть версію ще раз.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Версія {version} сумісна з усіма вашими ввімкненими модами. Залишити ті самі файли модів і перейти на цю версію?"
 }

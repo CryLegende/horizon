@@ -2315,5 +2315,20 @@
   "Could not read the secrets file. Check the launcher folder.": "无法读取凭据文件。请检查启动器文件夹。",
   "Could not save the sign-in. Check the launcher folder.": "无法保存登录信息。请检查启动器文件夹。",
   "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "无法将 {account} 更新后的登录信息保存到凭据文件（{error}）。下次可能需要重新登录。",
-  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "依次选择“设置”、“密钥”、“生成访问令牌”。Horizon 会将令牌保存到加密的凭据文件中，并且只发送给 Tailscale。"
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "依次选择“设置”、“密钥”、“生成访问令牌”。Horizon 会将令牌保存到加密的凭据文件中，并且只发送给 Tailscale。",
+  "Cancelling…": "正在取消…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "请在“模组”中检查 {mod}。无法验证该模组已启用的文件或依赖项。",
+  "Checking enabled mods…": "正在检查已启用的模组…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "未能验证所有已启用的模组及其依赖项。请检查“模组”后重试。",
+  "Download and switch": "下载并切换",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "部分已启用的模组与 {version} 不兼容。你的版本和模组均未更改。",
+  "Prepare and switch": "准备并切换",
+  "Review the enabled native mods in Mods before building this version.": "构建此版本前，请在“模组”中查看已启用的原生模组。",
+  "The download already contains an installation marker.": "下载内容中已包含安装标记。",
+  "The instance, version or enabled mods changed. Choose a version again.": "实例、版本或已启用的模组已发生变化。请重新选择版本。",
+  "The version change stopped unexpectedly.": "版本切换意外中止。",
+  "There are already files in {path}. Check Versions before installing again.": "{path} 中已有文件。请先检查“版本”，再重新安装。",
+  "Version change cancelled.": "已取消版本切换。",
+  "Wait for the current version operation to finish, then choose again.": "请等待当前版本操作完成后再重新选择。",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} 与你已启用的所有模组兼容。要保留原有的模组文件并切换版本吗？"
 }

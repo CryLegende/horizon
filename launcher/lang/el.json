@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Ακύρωση…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Ελέγξτε το {mod} στην ενότητα «Mods». Δεν ήταν δυνατή η επαλήθευση των ενεργοποιημένων αρχείων ή των εξαρτήσεών του.",
+  "Checking enabled mods…": "Έλεγχος ενεργοποιημένων mods…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Δεν ήταν δυνατή η επαλήθευση όλων των ενεργοποιημένων mods και των εξαρτήσεών τους. Ελέγξτε την ενότητα «Mods» και δοκιμάστε ξανά.",
+  "Download and switch": "Λήψη και αλλαγή έκδοσης",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Δεν λειτουργούν όλα τα ενεργοποιημένα mods με την έκδοση {version}. Η έκδοση και τα mods σας δεν άλλαξαν.",
+  "Prepare and switch": "Προετοιμασία και αλλαγή έκδοσης",
+  "Review the enabled native mods in Mods before building this version.": "Ελέγξτε τα ενεργοποιημένα εγγενή mods στην ενότητα «Mods» πριν ξεκινήσετε την κατασκευή αυτής της έκδοσης.",
+  "The download already contains an installation marker.": "Το πακέτο που κατεβάσατε περιέχει ήδη μια ένδειξη εγκατάστασης.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Άλλαξε το παράδειγμα, η έκδοση ή το σύνολο των ενεργοποιημένων mods. Επιλέξτε ξανά μια έκδοση.",
+  "The version change stopped unexpectedly.": "Η αλλαγή έκδοσης διακόπηκε απροσδόκητα.",
+  "There are already files in {path}. Check Versions before installing again.": "Υπάρχουν ήδη αρχεία στη διαδρομή {path}. Ελέγξτε την ενότητα «εκδόσεις» πριν προχωρήσετε ξανά στην εγκατάσταση.",
+  "Version change cancelled.": "Η αλλαγή έκδοσης ακυρώθηκε.",
+  "Wait for the current version operation to finish, then choose again.": "Περιμένετε να ολοκληρωθεί η τρέχουσα εργασία για την έκδοση και μετά επιλέξτε ξανά.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Η έκδοση {version} είναι συμβατή με όλα τα ενεργοποιημένα mods σας. Θέλετε να διατηρήσετε τα ίδια αρχεία των mods και να αλλάξετε έκδοση;"
 }

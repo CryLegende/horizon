@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cancelling…": "Tühistamine…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "Kontrollige jaotises „Modifikatsioonid“ modifikatsiooni {mod}. Selle lubatud faile või sõltuvusi ei õnnestunud kontrollida.",
+  "Checking enabled mods…": "Lubatud modifikatsioonide kontrollimine…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "Kõiki lubatud modifikatsioone ja nende sõltuvusi ei õnnestunud kontrollida. Vaadake üle jaotis „Modifikatsioonid“ ja proovige uuesti.",
+  "Download and switch": "Laadi alla ja vaheta versiooni",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "Kõik lubatud modifikatsioonid ei tööta versiooniga {version}. Teie versioon ja modifikatsioonid jäid muutmata.",
+  "Prepare and switch": "Valmista ette ja vaheta versiooni",
+  "Review the enabled native mods in Mods before building this version.": "Enne selle versiooni ehitamist vaadake jaotises „Modifikatsioonid“ üle lubatud natiivsed modifikatsioonid.",
+  "The download already contains an installation marker.": "Allalaaditav pakett sisaldab juba paigaldusmärgist.",
+  "The instance, version or enabled mods changed. Choose a version again.": "Eksemplar, versioon või lubatud modifikatsioonide valik on muutunud. Valige versioon uuesti.",
+  "The version change stopped unexpectedly.": "Versiooni vahetamine katkes ootamatult.",
+  "There are already files in {path}. Check Versions before installing again.": "Asukohas {path} on juba faile. Enne uuesti paigaldamist vaadake üle jaotis „Versioonid“.",
+  "Version change cancelled.": "Versiooni vahetamine tühistati.",
+  "Wait for the current version operation to finish, then choose again.": "Oodake, kuni praegune versioonitoiming lõpeb, ja valige seejärel uuesti.",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Versioon {version} ühildub kõigi teie lubatud modifikatsioonidega. Kas soovite säilitada samad modifikatsioonifailid ja vahetada versiooni?"
 }

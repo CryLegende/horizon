@@ -81,7 +81,7 @@ impl Launcher {
     }
 
     pub(super) fn start_next_install(&mut self) {
-        if self.installing.is_some() || self.install_queue.is_empty() {
+        if self.picker.builds.busy() || self.installing.is_some() || self.install_queue.is_empty() {
             return;
         }
         let preparing = self
@@ -510,7 +510,8 @@ impl Launcher {
     /// [`Self::prepare`] for `tag` rather than the selected version. False when it didn't start:
     /// another job owns the preparation or its files, or the version is gone.
     pub(crate) fn prepare_version(&mut self, tag: String, from: backend::MinecraftFrom) -> bool {
-        if self.preparing
+        if self.picker.builds.busy()
+            || self.preparing
             || self.installing.as_ref().is_some_and(|(install, _)| {
                 prepare_overlaps_install(&tag, &backend::prepared_in(&tag), install)
             })
@@ -551,7 +552,7 @@ impl Launcher {
     }
 
     pub(crate) fn play(&mut self) {
-        if self.pending_build_import.is_some() {
+        if self.picker.builds.busy() || self.pending_build_import.is_some() {
             return;
         }
         self.reconcile_accounts();

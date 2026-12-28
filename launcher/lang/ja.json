@@ -1387,5 +1387,20 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "ビルドを止めているModを探しています"
+  "Finding the mod that stops the build": "ビルドを止めているModを探しています",
+  "Cancelling…": "キャンセル中…",
+  "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.": "「Mod」で {mod} を確認してください。有効なファイルまたは依存関係を検証できませんでした。",
+  "Checking enabled mods…": "有効な Mod を確認中…",
+  "Couldn't verify all enabled mods and their dependencies. Check Mods and try again.": "有効な Mod とその依存関係をすべて検証することができませんでした。「Mod」を確認してからもう一度お試しください。",
+  "Download and switch": "ダウンロードして切り替える",
+  "Not all enabled mods work with {version}. Your version and mods haven't changed.": "有効な Mod の一部は {version} では動作しません。バージョンと Mod は変更されていません。",
+  "Prepare and switch": "準備して切り替える",
+  "Review the enabled native mods in Mods before building this version.": "このバージョンをビルドする前に、「Mod」で有効なネイティブ Mod を確認してください。",
+  "The download already contains an installation marker.": "ダウンロードしたデータにはすでにインストールマーカーが含まれています。",
+  "The instance, version or enabled mods changed. Choose a version again.": "インスタンス、バージョン、または有効な Mod が変更されました。もう一度バージョンを選択してください。",
+  "The version change stopped unexpectedly.": "バージョンの切り替えが予期せず停止しました。",
+  "There are already files in {path}. Check Versions before installing again.": "{path} にはすでにファイルがあります。再インストールする前に「バージョン」を確認してください。",
+  "Version change cancelled.": "バージョンの切り替えをキャンセルしました。",
+  "Wait for the current version operation to finish, then choose again.": "現在のバージョン関連の処理が完了するのを待ってから、もう一度選択してください。",
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "{version} は有効なすべての Mod と互換性があります。今と同じ Mod ファイルをそのまま残して、このバージョンに切り替えますか？"
 }
