@@ -615,6 +615,41 @@ icon = "icons/cozy.png"
 "#;
 
 #[test]
+fn the_pack_must_pin_the_release_that_satisfies_its_members() {
+    let mut index = sample();
+    let mut core = index.projects[0].clone();
+    core.id = "core".into();
+    core.versions[0].version = "1.0.0".into();
+    let mut next = core.versions[0].clone();
+    next.version = "2.0.0".into();
+    next.file.sha256 = "b".repeat(64);
+    core.versions.insert(0, next);
+    index.projects.push(core);
+    index.projects[0].versions[0]
+        .dependencies
+        .push(super::super::Requirement {
+            id: "core".into(),
+            version: "^1".into(),
+            sha256: String::new(),
+        });
+    let pins = |n: usize| {
+        let v = &index.project("core").unwrap().versions[n];
+        super::super::Requirement {
+            id: "core".into(),
+            version: v.version.clone(),
+            sha256: v.file.sha256.clone(),
+        }
+    };
+    let (wrong, right) = (pins(0), pins(1));
+    assert!(check_pack_pins(&index).unwrap_err().contains("core ^1"));
+    index.projects[1].versions[0].requires.push(wrong);
+    index.check().unwrap();
+    assert!(check_pack_pins(&index).unwrap_err().contains("core ^1"));
+    index.projects[1].versions[0].requires[1] = right;
+    check_pack_pins(&index).unwrap();
+}
+
+#[test]
 fn optional_libraries_survive_release_publication_without_becoming_requirements() {
     let s = Scratch::new("optional-libraries");
     let mut entry: Entry = toml::from_str(&hud_entry()).unwrap();

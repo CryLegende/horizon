@@ -1884,7 +1884,8 @@ pub struct Candidate {
 
 /// The installable versions of registry mod `id` for this game, newest first: a version counts
 /// when it isn't taken down, asks for no capability this build doesn't know and (for a shader
-/// pack) is for a shader API line the installed game serves, exactly as [`newest`] picks. None
+/// pack) is for a shader API line the installed game serves. GitHub Mods resolves the verified
+/// archive's dependencies against its selection and the instance as well as the registry. None
 /// when the registry has no project `id`; an empty list when it has one this installer can't
 /// install as a mod (a modpack, a resource pack, or no version for this game).
 pub fn candidates(id: &str) -> Result<Option<Vec<Candidate>>, String> {
@@ -1898,7 +1899,7 @@ pub fn candidates(id: &str) -> Result<Option<Vec<Candidate>>, String> {
     Ok(Some(
         p.versions
             .iter()
-            .filter(|v| fits(&index, p, v) && missing_dependency_for(&index, p, v).is_none())
+            .filter(|v| fits(&index, p, v))
             .map(|v| Candidate {
                 version: v.version.clone(),
                 sha256: v.file.sha256.clone(),
@@ -1992,6 +1993,48 @@ pub fn install_pinned(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<installed::Entry>, String> {
+    install_pin(
+        id,
+        version,
+        sha256,
+        home,
+        progress,
+        DependencySource::Registry,
+    )
+}
+
+/// An approved GitHub Mods plan resolved the verified archive's requirements
+/// against selected and installed packages. Recheck the exact file as usual.
+pub(crate) fn install_github_pin(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
+) -> Result<Vec<installed::Entry>, String> {
+    install_pin(
+        id,
+        version,
+        sha256,
+        home,
+        progress,
+        DependencySource::GithubPlan,
+    )
+}
+
+enum DependencySource {
+    Registry,
+    GithubPlan,
+}
+
+fn install_pin(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
+    dependencies: DependencySource,
+) -> Result<Vec<installed::Entry>, String> {
     let l = loaded()?;
     let (p, v) = pinned_version(&l.index, id, version, sha256)?;
     // A version already installed is reused only when it is the pinned file: an entry that
@@ -2010,6 +2053,7 @@ pub fn install_pinned(
     // could fail after the file and enabled setting were already committed.
     let entry = install_version_with_jars(
         Install {
+            dependencies,
             index: &l.index,
             files: &l.files,
             project: p,
@@ -2559,6 +2603,7 @@ fn install_version_guarded(
 ) -> Result<installed::Entry, String> {
     install_version_with_jars_and_dep(
         Install {
+            dependencies: DependencySource::Registry,
             index,
             files,
             project: p,
@@ -2610,6 +2655,7 @@ fn ensure_mod_jars(
 
 /// What [`install_version_with_jars`] installs.
 struct Install<'a> {
+    dependencies: DependencySource,
     index: &'a Index,
     files: &'a Files,
     project: &'a index::Project,
@@ -2684,6 +2730,7 @@ pub(super) fn install_staged<G>(
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<installed::Entry>, String> {
     install_staged_with_jars(
+        DependencySource::Registry,
         index,
         files,
         steps,
@@ -2711,6 +2758,7 @@ fn install_version_with_jars_and_dep(
 ) -> Result<installed::Entry, String> {
     let mut guard = Some(guard);
     let mut done = install_staged_with_jars(
+        install.dependencies,
         install.index,
         install.files,
         &[StagedStep {
@@ -2739,6 +2787,7 @@ struct PreparedFile<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn install_staged_with_jars<G>(
+    dependencies: DependencySource,
     index: &Index,
     files: &Files,
     steps: &[StagedStep<'_>],
@@ -2795,15 +2844,18 @@ fn install_staged_with_jars<G>(
         if let Some(why) = unsupported_capabilities(&v.capabilities).or_else(|| wasm::listed(v)) {
             return Err(format!("{}: {}", p.name, why));
         }
-        // Pinned installs can bypass the normal newest-release selector.
-        if let Some(dep) =
-            index.missing_dependency_with(p, v, &|p, v| fits(index, p, v), Some(&staged))
-        {
-            return Err(format!(
-                "{}: {}",
-                p.name,
-                missing_dependency_message(index, &dep)
-            ));
+        // A registry plan must satisfy its own pins. An approved GitHub plan
+        // also includes providers outside the registry, checked under home's lock.
+        if matches!(dependencies, DependencySource::Registry) {
+            if let Some(dep) =
+                index.missing_dependency_with(p, v, &|p, v| fits(index, p, v), Some(&staged))
+            {
+                return Err(format!(
+                    "{}: {}",
+                    p.name,
+                    missing_dependency_message(index, &dep)
+                ));
+            }
         }
         if !v.targets(&p.kind, GAME) {
             return Err(trf(
