@@ -591,12 +591,17 @@ fn accepted_maps_survive_recipient_death_before_commit() {
             cursor.insert(game, tx.transaction(), &resource(original, 0), 2),
             2
         );
-        let living = mod_api::LivingRef::new(player.entity());
-        assert!(living.set_health(game, 0.0));
-        assert_eq!(living.health(game), Some(0.0));
-        assert_eq!(game.dropped.len(), before);
-        assert_eq!(crafted(game), 0);
-        game.transaction_close(&tx, true);
+        // A resting guest is checked by the death flag. Commit during the
+        // recipient's own turn, where zero health alone blocks new handouts.
+        game.as_guest(12, |game| {
+            let living = mod_api::LivingRef::new(player.entity());
+            assert!(living.set_health(game, 0.0));
+            assert_eq!(living.health(game), Some(0.0));
+            assert_eq!(game.dropped.len(), before);
+            assert_eq!(crafted(game), 0);
+            game.transaction_close(&tx, true);
+        })
+        .unwrap();
         assert_eq!(crafted(game), 3);
         assert_eq!(game.dropped.len(), before + 1);
         result(&game.dropped.iter().last().unwrap().stack, original + 2, 2);
