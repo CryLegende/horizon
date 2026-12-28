@@ -480,8 +480,11 @@ jobs:
           "${programs[0]}" --help | grep -q -- '--resources'
           "${programs[1]}" --help > /dev/null
           "${programs[2]}" --help | grep -q -- '--minecraft-dir'
-          [[ "$("${programs[2]}" --version | tr -d '\r')" == "horizon-prepare $HORIZON_VERSION" ]]
-          [[ "$("${programs[3]}" --version | tr -d '\r')" == "horizon-server $HORIZON_VERSION" ]]
+          # Assigned first: a comparison would hide that the program failed.
+          out=$("${programs[2]}" --version | tr -d '\r')
+          [[ "$out" == "horizon-prepare $HORIZON_VERSION" ]]
+          out=$("${programs[3]}" --version | tr -d '\r')
+          [[ "$out" == "horizon-server $HORIZON_VERSION" ]]
           mkdir -p "$BIN"
           # New files, not written into the old ones: those can be cargo's own copies of an earlier build too.
           cp --remove-destination "${programs[@]}" "$BIN/"
