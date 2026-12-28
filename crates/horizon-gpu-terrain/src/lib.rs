@@ -644,7 +644,10 @@ fn work(
 }
 
 /// Makes the tiles asked for with `kit`, until there are no more to come.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one of the two threads shares with the other, and its own kit and steps"
+)]
 fn make_tiles(
     world: &World,
     palette: &Arc<[BlockStateId]>,
