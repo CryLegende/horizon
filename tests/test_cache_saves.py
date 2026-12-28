@@ -92,6 +92,7 @@ class CacheSaveTests(unittest.TestCase):
         "game-build.yml build",
         "game-build.yml linux",
         "game-build.yml arm64",
+        "game-build.yml arm64-rebuild",
         # The commit is the run's own (a push, a dry run) or main's newest one with green checks
         # (release_train.py green_main_head, from main's push runs).
         "launcher.yml build",
@@ -117,7 +118,7 @@ class CacheSaveTests(unittest.TestCase):
 
     def test_the_game_build_saves_only_for_a_trusted_caller_and_no_caller_trusts_another_commit(self):
         jobs = yaml.safe_load((WORKFLOWS / "game-build.yml").read_text())["jobs"]
-        for name in ("build", "linux", "arm64"):
+        for name in ("build", "linux", "arm64", "arm64-rebuild"):
             caches = [s for s in jobs[name]["steps"] if can_save(s) is not False]
             self.assertEqual([can_save(s) for s in caches], ["${{ inputs.trusted }}"], name)
         callers = 0

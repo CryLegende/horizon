@@ -436,7 +436,7 @@ jobs:
       # On ARM64 the native compile remains the fallback if the cross-build or transfer failed.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: cross
-        if: matrix.pe_arch == 'arm64'
+        if: github.job == 'arm64' && vars.NIGHTLY_ARM64_NATIVE != 'true'
         continue-on-error: true
         with:
           name: arm64-programs-${{ inputs.ref }}-${{ github.run_attempt }}
@@ -517,6 +517,7 @@ jobs:
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_cpu_baseline.py \
             $(for binary in horizon-client horizon-ctl horizon-prepare horizon-server; do echo "$BIN/$binary${{ matrix.exe }}"; done)
       - name: Every program starts
+        id: started
         if: ${{ !matrix.musl }}
         run: |
           set -euo pipefail
@@ -634,6 +635,8 @@ jobs:
   # Only the native job below can upload a release archive. The intermediate name never matches horizon-*.
   arm64-compile:
     needs: plan
+    # A runner queue has no job timeout. A replacement run can go straight to native compilation.
+    if: vars.NIGHTLY_ARM64_NATIVE != 'true'
     runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 60
     continue-on-error: true
@@ -672,6 +675,23 @@ jobs:
     needs: [arm64-compile, exporters, wasm-std]
     if: "!cancelled() && needs.exporters.result == 'success' && needs.wasm-std.result == 'success'"
     name: build ${{ matrix.name }}
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 90
+    continue-on-error: true
+    outputs:
+      # Only a rejected download needs a fresh runner. A missing download already builds locally.
+      rebuild: ${{ steps.cross.outcome == 'success' && steps.started.outcome != 'success' }}
+    strategy:
+      matrix: *arm64-matrix
+    env: *game-env
+    defaults: *game-defaults
+    steps: *game-steps
+
+  # Never reuse the rejected files. Rerun the same checks from a clean native build before packaging.
+  arm64-rebuild:
+    needs: arm64
+    if: "!cancelled() && needs.arm64.outputs.rebuild == 'true'"
+    name: rebuild windows-arm64 natively
     runs-on: windows-11-vs2026-arm
     timeout-minutes: 90
     continue-on-error: true

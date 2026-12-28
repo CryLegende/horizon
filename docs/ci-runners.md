@@ -54,6 +54,11 @@ maintainers' vanilla data.
   both Mac architectures on `blacksmith-12vcpu-macos-15`. Windows ARM64 compiles on
   `blacksmith-16vcpu-windows-2025` alongside the exporters. GitHub's `windows-11-vs2026-arm` checks, runs and
   packages the four programs. If the cross-build or transfer fails, it compiles them natively first.
+  If a downloaded bundle fails the native program checks, a clean ARM64 runner rebuilds and checks it once.
+  The cross-build's timeout starts when it gets a runner. If that job alone stays queued, set the repository
+  variable `NIGHTLY_ARM64_NATIVE` to `true`, cancel the stalled run and start a fresh Nightly through the
+  normal release process. The replacement skips the cross-build and compiles natively. Remove the variable
+  once the pool recovers.
   The Intel SDK runs x86-64 rustc under Rosetta and checks its host before compiling. The Intel game uses the
   ARM compiler with an x86-64 target. Both start their Intel binaries under Rosetta.
   The secret-holding `exporters` and `smoke` jobs stay on GitHub's `ubuntu-24.04` for the vanilla data's two

@@ -435,6 +435,22 @@ class UntrustedBuildTests(unittest.TestCase):
             self.assertLess(steps.index(transfer), names.index(check))
             self.assertLess(names.index(check), names.index("Package"))
 
+    def test_arm64_native_recovery_cannot_reuse_a_rejected_download(self):
+        jobs = yaml.safe_load(self.game)["jobs"]
+        native, rebuild = jobs["arm64"], jobs["arm64-rebuild"]
+        self.assertEqual(jobs["arm64-compile"]["if"], "vars.NIGHTLY_ARM64_NATIVE != 'true'")
+        self.assertEqual(native["if"], "!cancelled() && needs.exporters.result == 'success' && needs.wasm-std.result == 'success'")
+        transfer = next(s for s in native["steps"] if s.get("id") == "cross")
+        self.assertEqual(transfer["if"], "github.job == 'arm64' && vars.NIGHTLY_ARM64_NATIVE != 'true'")
+        start = next(s for s in native["steps"] if s.get("id") == "started")
+        self.assertEqual(start["name"], "Every program starts")
+        self.assertEqual(native["outputs"]["rebuild"],
+                         "${{ steps.cross.outcome == 'success' && steps.started.outcome != 'success' }}")
+        self.assertEqual(rebuild["needs"], "arm64")
+        self.assertEqual(rebuild["if"], "!cancelled() && needs.arm64.outputs.rebuild == 'true'")
+        for key in ("runs-on", "strategy", "env", "steps"):
+            self.assertEqual(rebuild[key], native[key])
+
     def test_every_build_job_runs_on_a_named_hosted_runner(self):
         # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
         # 2026-12): only the named ephemeral images. The data jobs stay on GitHub.
