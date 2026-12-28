@@ -812,11 +812,12 @@ files changed, start a new run instead.
 - Windows also publishes `horizon-launcher-setup.exe` (x64) and `horizon-launcher-setup-arm64.exe`, the launcher's
   binary under another name: with no
   arguments it opens the per-user setup (`launcher/src/installer.rs`) instead of Home, and
-  `horizon-launcher.exe uninstall` removes it again. When `SIGNPATH_ORGANIZATION_ID` is configured on a real `main`
-  release, the `sign` job (`release` environment) Authenticode-signs the Windows ZIPs and setup executables via
-  SignPath Foundation before `SHA256SUMS` is generated. It stays unset: `windows-signing.yml` replaces this, for now
-  by hand and with a test certificate ([`packaging/windows/README.md`](../packaging/windows/README.md)).
+  `horizon-launcher.exe uninstall` removes it again.
   Both files are in the release's signed `SHA256SUMS`.
+- With the repository variable `SIGNPATH_RELEASES=1`, these releases are for Linux and macOS only. Windows gets
+  releases of its own, at most one a day besides those started by hand, once a person approved the signature
+  ([`packaging/windows/README.md`](../packaging/windows/README.md)). Each platform counts the changes since its own last
+  release.
 - On a real `main` release, the `homebrew` job after `publish` updates `horizon-rust/homebrew-tap`'s
   `Casks/horizon.rb` with the release's `version` and both macOS `.dmg` SHA-256s from the signed
   `SHA256SUMS` ([packaging/macos/README.md](../packaging/macos/README.md#homebrew-cask)); it skips
