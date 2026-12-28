@@ -1,1 +1,16 @@
-{}
+{
+  "linux": {
+    "commit": "380ca7fd56f43f2b07c1a39011245de1366b4b6a",
+    "made": "2026-12-28",
+    "rust": "1.99.1",
+    "sha256": "f753e87f92acadd33ae58dd398604ff7b8ea2526d05ee068db477c5f5a74aff7",
+    "url": "https://github.com/kwent-theking/rust-build-bench/releases/download/horizon-recordings/linux-f753e87f92acadd3.profdata.xz"
+  },
+  "windows": {
+    "commit": "380ca7fd56f43f2b07c1a39011245de1366b4b6a",
+    "made": "2026-12-28",
+    "rust": "1.99.1",
+    "sha256": "44dcf734b37b6a062f39ff832b66fb378c5128dacfefed14e1647db1de1fb806",
+    "url": "https://github.com/kwent-theking/rust-build-bench/releases/download/horizon-recordings/windows-44dcf734b37b6a06.profdata.xz"
+  }
+}
