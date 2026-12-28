@@ -227,6 +227,19 @@ class Requests(unittest.TestCase):
         self.assertEqual([(r["tag"], r["ref"], r["head"], r["request"], r["at"].hour) for r in found],
                          [("launcher@0.2.98", "tag of launcher@0.2.98", "c", self.ID + "2", 11)])
 
+    def test_a_slower_older_build_never_replaces_a_newer_one(self):
+        found = windows_requests.reservations(self.answers(
+            {f"launcher@{v}": ("Tag", f"windows-signing run {run}", "c") for v, run in (("0.2.99", 7), ("0.2.100", 8))},
+            {7: ({}, {f"signing-request.0.2.99.{self.ID}1": 11}), 8: ({}, {f"signing-request.0.2.100.{self.ID}2": 10})}))
+        current, drop = windows_requests.choose(found, self.NOW)
+        self.assertEqual((current["tag"], drop), ("launcher@0.2.100", ["launcher@0.2.99:tag of launcher@0.2.99"]))
+
+    def test_a_request_from_before_the_tag_was_made_again_does_not_count(self):
+        found = windows_requests.reservations(self.answers(
+            {"launcher@0.2.98": ("Tag", "windows-signing run 7", "c")}, {7: ({}, {f"signing-request.0.2.98.{self.ID}1": 7})}))
+        self.assertEqual(windows_requests.choose(found, self.NOW), (None, []))
+        self.assertIsNone(found[0]["request"])
+
     def test_reservations_come_from_this_repositorys_main_only(self):
         tags = {"launcher@0.2.98": ("Tag", "windows-signing run 7", "c")}
         for run in ({"head_branch": "other"}, {"head_repository": {"full_name": "someone/horizon"}}, {"head_sha": "d"},

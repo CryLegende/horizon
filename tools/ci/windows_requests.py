@@ -42,7 +42,7 @@ def when(text):
 
 
 def reservations(get=gh):
-    """windows-signing.yml's tags without a release, newest first, each with its request (None: its run has none yet)."""
+    """windows-signing.yml's tags without a release, highest version first, each with its request (None: its run has none yet)."""
     owner, name = REPO.split("/")
     repository = get("graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}")["data"]["repository"]
     released = {release["tagName"] for release in repository["releases"]["nodes"] if not release["isDraft"]}
@@ -63,16 +63,19 @@ def reservations(get=gh):
         entry = {"version": tag[1], "tag": node["name"], "ref": target["oid"], "head": target["target"]["oid"],
                  "request": None, "at": when(target["tagger"]["date"])}
         artifacts = get(f"repos/{REPO}/actions/runs/{message[1]}/artifacts?per_page=100")["artifacts"]
-        # A run that was started again can have several: its newest.
+        # A run that was started again can have several: its newest, and none from before this tag (its number was
+        # given back in between).
         for artifact in sorted(artifacts, key=lambda artifact: when(artifact["created_at"])):
-            if (match := NAME.fullmatch(artifact["name"])) and match[1] == tag[1]:
-                entry |= {"request": match[2], "at": when(artifact["created_at"])}
+            at, match = when(artifact["created_at"]), NAME.fullmatch(artifact["name"])
+            if match and match[1] == tag[1] and at >= when(target["tagger"]["date"]):
+                entry |= {"request": match[2], "at": at}
         found.append(entry)
-    return sorted(found, key=lambda entry: entry["at"], reverse=True)
+    # By version, not by when the request came: an older build that took longer never replaces a newer one.
+    return sorted(found, key=lambda entry: [int(part) for part in entry["version"].split(".")], reverse=True)
 
 
 def choose(found, now):
-    """(the request to look at or None, the reservations to drop) of `found`, newest first."""
+    """(the request to look at or None, the reservations to drop) of `found`, highest version first."""
     current, drop, newest = None, [], True
     for entry in found:
         waiting = now - entry["at"] <= MAX_WAIT

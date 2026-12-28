@@ -290,6 +290,12 @@ class Sync(unittest.TestCase):
         self.assertEqual(roadmap.family(["website/src/main.js"]), "website")
         self.assertEqual(roadmap.family(["launcher/src/main.rs", "crates/x/src/lib.rs"]), "game")
 
+    def test_a_launcher_tag_without_a_release_ships_nothing(self):
+        tags = mock.Mock(stdout="v0.2.7\nlauncher@0.2.8\nlauncher@0.2.9\n")
+        with mock.patch.object(roadmap.subprocess, "run", return_value=tags), \
+                mock.patch.object(roadmap, "published", side_effect=lambda tag: tag == "launcher@0.2.9"):
+            self.assertEqual(roadmap.first_release("abc", "launcher"), "launcher@0.2.9")
+
     def test_merged_and_released_items_move_to_the_top_of_shipped(self):
         data = tomllib.loads(SAMPLE)
         states = {10: pull("MERGED", "2030-01-02T00:00:00Z"), 11: pull("MERGED", "2030-01-03T00:00:00Z"),

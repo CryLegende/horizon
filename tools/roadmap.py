@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -421,6 +422,19 @@ def family(paths):
     return "game"
 
 
+def published(tag):
+    """Whether the tag has a release: a launcher's tag is there before it, for Windows until a person approves it."""
+    request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}",
+                                     headers={"Authorization": f"bearer {token()}", "User-Agent": "horizon-roadmap"})
+    try:
+        with urllib.request.urlopen(request, timeout=30):
+            return True
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
+
+
 def first_release(commit, kind):
     """The oldest release tag of this kind that contains the commit, or None while none does."""
     if kind == "website":
@@ -429,7 +443,7 @@ def first_release(commit, kind):
                           capture_output=True, text=True).stdout.split()
     wanted = (lambda tag: tag.startswith(("launcher@", "launcher-v"))) if kind == "launcher" else \
         (lambda tag: re.match(r"v\d", tag))
-    return next((tag for tag in tags if wanted(tag)), None)
+    return next((tag for tag in tags if wanted(tag) and (kind != "launcher" or published(tag))), None)
 
 
 def release_of(pulls):
