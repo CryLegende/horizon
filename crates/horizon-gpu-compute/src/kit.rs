@@ -41,7 +41,7 @@ struct Awake {
 pub struct Kit {
     gpu: Arc<Gpu>,
     program: Program,
-    fingerprint: u64,
+    proof: crate::ProgramProof,
     proven: bool,
     /// Whether the driver's folder says how this program did.
     settled: bool,
@@ -71,13 +71,13 @@ impl Kit {
         if program.bind.len() as u32 > most {
             return Err(format!("a shader of this device sees {most} buffers at most").into());
         }
-        let fingerprint = program.fingerprint();
-        let proven = gpu.proven(fingerprint)?;
+        let proof = gpu.proof(program.fingerprint());
+        let proven = proof.start()?;
         // From here on `Drop` cleans up whatever was made; destroying null handles is allowed.
         let mut kit = Self {
             gpu: gpu.clone(),
             program,
-            fingerprint,
+            proof,
             proven,
             settled: proven,
             queue: gpu.queue(),
@@ -190,7 +190,7 @@ impl Kit {
         let mut kit = Self {
             gpu: self.gpu.clone(),
             program: self.program.clone(),
-            fingerprint: self.fingerprint,
+            proof: self.proof.clone(),
             proven: self.proven,
             settled: true,
             queue: self.gpu.queue(),
@@ -211,6 +211,10 @@ impl Kit {
         Ok(kit)
     }
 
+    pub fn proof(&self) -> &crate::ProgramProof {
+        &self.proof
+    }
+
     pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }
@@ -222,12 +226,12 @@ impl Kit {
     }
     pub fn prove(&mut self) {
         (self.proven, self.settled) = (true, true);
-        self.gpu.prove(self.fingerprint);
+        self.proof.prove();
     }
     /// Says that a result was not the CPU's: the program is refused from now on.
     pub fn refuse(&mut self) {
         self.settled = true;
-        self.gpu.refuse(self.fingerprint);
+        self.proof.refuse();
     }
 
     /// Takes the memory the program needs, unless it has it. The frames are the program's inputs and
@@ -536,7 +540,7 @@ fn find<'a>(buffers: &'a HashMap<&'static str, Buffer>, name: &str) -> Result<&'
 impl Drop for Kit {
     fn drop(&mut self) {
         if !self.settled {
-            self.gpu.forget(self.fingerprint);
+            self.proof.forget();
         }
         let device = &self.gpu.device;
         if self.gpu.abandoned.load(Relaxed) {

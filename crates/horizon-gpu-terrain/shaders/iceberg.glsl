@@ -17,19 +17,21 @@ void iceberg(uint biome, int surface_y) {
     double height_ = java_min_f64(amplitude * amplitude * F64_1_2, ceil(roof * 40.0lf) + 14.0lf);
     if (biome == B_DEEP_FROZEN_OCEAN ? MELTS_DEEP_FROZEN_OCEAN || warm_patch() : MELTS_FROZEN_OCEAN || warm_patch()) height_ -= 2.0lf;
     if (height_ <= 2.0lf) return;
-    int low = to_i32(63.0lf - height_ - 7.0lf), high = to_i32(height_ + 63.0lf);
+    int low = to_i32(double(SEA_LEVEL) - height_ - 7.0lf), high = to_i32(height_ + double(SEA_LEVEL));
     p.y = 0;
     Xoroshiro r = random_at(root, p);
-    uint snow_limit = 2u + next_int_bound(r, 4u), snow = 0u;
-    int snow_height = 81 + int(next_int_bound(r, 10u));
+    Legacy old = legacy_at(root, p);
+    int snow_limit = 2 + (LEGACY ? next_int_bound(old, 4) : int(next_int_bound(r, 4u))), snow = 0;
+    int snow_height = SEA_LEVEL + 18 + (LEGACY ? next_int_bound(old, 10) : int(next_int_bound(r, 10u)));
     uint base = column * 96u;
     for (int y = max(surface_y, high + 1); y >= minimum_surface; y--) {
         int i = y - MIN_Y;
         if (i >= int(QUARTS) * 4) continue;
         if (i < 0) break;
         uint word = result_blocks[base + uint(i >> 2)], block = word >> ((i & 3) * 8) & 255u;
-        bool fill = block == AIR && y < high && next_double(r) > F64_0_01;
-        if (!fill) fill = block == WATER && y > low && y < 63 && next_double(r) > F64_0_15;
+        bool fill = block == AIR && y < high && (LEGACY ? next_double(old) : next_double(r)) > F64_0_01;
+        if (!fill) fill = block == WATER && y > low && y < SEA_LEVEL
+            && (LEGACY ? next_double(old) : next_double(r)) > F64_0_15;
         if (!fill) continue;
         uint state = PACKED_ICE;
         if (snow <= snow_limit && y > snow_height) {

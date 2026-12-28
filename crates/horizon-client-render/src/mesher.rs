@@ -621,7 +621,7 @@ impl QuadLook {
     }
 }
 
-/// Slots of six words in memory the renderer's device can copy from (`horizon_gpu_compute::Shared`).
+/// Slots of six words in host-visible memory (`horizon_gpu_compute::Shared`).
 #[derive(Clone)]
 pub struct SharedSlots {
     pub block: Arc<horizon_gpu_compute::Block>,

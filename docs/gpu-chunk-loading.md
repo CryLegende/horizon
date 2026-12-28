@@ -21,10 +21,9 @@ The shaders write and read sections in the layouts the CPU stores them in (palet
 so a worker only copies words. A light or mesh job that finds every batch in use waits for one, rather than go to the CPU.
 
 What can be seen through a section that is not drawn yet is found on the CPU. The mesher's program writes meshes in
-the renderer's 12-byte layout. On Linux, where the compute device and the renderer
-are the same card and driver, those meshes are written to 32 MB of memory both devices see, and the renderer copies
-them into its section buffers without the CPU reading them. Elsewhere, when that memory is full, and in check mode, the
-CPU reads them back and uploads them.
+the renderer's 12-byte layout. A 32 MB pool in host memory lets finished meshes wait for upload while the next
+batch runs. When the pool is full, workers copy the meshes from the batch buffer. In both cases the CPU uploads
+the bytes through the renderer's staging buffers after the compute fence completes.
 
 Terrain is made in tiles, two at a time: a tile's passes wait for each other, so one alone leaves the GPU partly idle.
 The second has buffers and a queue of its own (`Kit::twin`). Without memory for it, tiles are made one at a time.
@@ -144,3 +143,6 @@ seed, area, worker count and frame limit. Record both rates, CPU time, peak memo
 4. **Tree edges and placement.** Count redundant neighbour checks and repeated height and block queries. A check
    that leaves a block unchanged can still schedule a fluid tick. Compare saved blocks and scheduled block and
    fluid ticks by position, type and priority, including waterlogged trees in a mangrove swamp.
+5. **Direct mesh copies.** Revisit transfers between Vulkan devices with explicit queue ownership transfers in
+   both directions and synchronization before reusing each range. Check the renderer's readbacks on multiple
+   drivers and measure frame times while moving through new terrain.

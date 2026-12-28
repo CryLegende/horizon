@@ -90,7 +90,7 @@ struct State<W: Work> {
 }
 struct Shared<W: Work> {
     work: W,
-    program: OnceLock<(Arc<Gpu>, u64)>,
+    proof: OnceLock<horizon_gpu_compute::ProgramProof>,
     state: Mutex<State<W>>,
     changed: Condvar,
     open: AtomicBool,
@@ -102,7 +102,7 @@ impl<W: Work> Shared<W> {
     fn new(work: W) -> Self {
         Self {
             work,
-            program: OnceLock::new(),
+            proof: OnceLock::new(),
             state: Mutex::new(State {
                 filling: None,
                 ready: VecDeque::new(),
@@ -131,9 +131,9 @@ impl<W: Work> Shared<W> {
                 log::error!("Horizon: {} from the GPU: {what}", W::NAME);
                 // Results can outlive the batch thread and its Kit.
                 if self.counts.wrong.fetch_add(1, Relaxed) == 0
-                    && let Some((gpu, program)) = self.program.get()
+                    && let Some(proof) = self.proof.get()
                 {
-                    gpu.refuse(*program);
+                    proof.refuse();
                 }
                 self.open.store(false, Relaxed);
                 // The lock, so that the thread doesn't miss it.
@@ -298,8 +298,8 @@ impl<W: Work> Shared<W> {
     ) -> Result<(), Error> {
         let start = Instant::now();
         let gpu = Gpu::get(&folder)?;
-        let _ = self.program.set((gpu.clone(), program.fingerprint()));
         let mut kit = Kit::open(&gpu, program)?;
+        let _ = self.proof.set(kit.proof().clone());
         self.comparing.store(compare || !kit.proven(), Relaxed);
         log::info!(
             "Horizon: {} on {}, ready after {:?}{}",
@@ -472,6 +472,35 @@ mod tests {
         const PROOF: u64 = 1;
         fn run(&self, _: &mut Kit, _: &(), _: &Frame) -> Result<Option<()>, Error> {
             Ok(Some(()))
+        }
+    }
+
+    #[test]
+    fn a_mismatch_survives_shutdown_and_late_proofs() {
+        for after_shutdown in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let reopen = || horizon_gpu_compute::ProgramProof::new(folder.path(), 1, 2);
+            let proof = reopen();
+            proof.prove();
+            assert!(reopen().start().unwrap());
+            let shared = Arc::new(Shared::new(Nothing));
+            shared.proof.set(proof.clone()).unwrap();
+            let batches = Batches {
+                shared: shared.clone(),
+                thread: None,
+            };
+            if after_shutdown {
+                drop(batches);
+                shared.compared(Some("wrong after shutdown".into()));
+            } else {
+                shared.compared(Some("wrong before shutdown".into()));
+                drop(batches);
+            }
+            // Another kit can still finish or drop its own pending attempt.
+            proof.forget();
+            assert!(reopen().start().is_err());
+            proof.prove();
+            assert!(reopen().start().is_err());
         }
     }
 

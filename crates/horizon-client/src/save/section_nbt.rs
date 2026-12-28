@@ -264,9 +264,14 @@ fn palette_string(out: &mut Vec<u8>, text: &str) -> io::Result<()> {
     if text.len() <= u16::MAX as usize && text.is_ascii() && !text.as_bytes().contains(&0) {
         string_bytes(out, text);
     } else {
-        let bytes = nbt::write_network(&string(text), Limits::saved())
+        let root = nbt::NamedTag {
+            name: Default::default(),
+            tag: string(text),
+        };
+        let bytes = nbt::write_named(&root, Limits::saved())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        out.extend_from_slice(&bytes[1..]);
+        // Skip the tag type and empty root name, leaving the disk string payload.
+        out.extend_from_slice(&bytes[3..]);
     }
     Ok(())
 }
@@ -346,6 +351,15 @@ pub(super) mod tests {
         section
             .biomes
             .set(6, u32::from(biomes.saved_id("gone:\0😀")));
+        // NUL takes two bytes in modified UTF-8. The disk writer keeps 65535 bytes
+        // and substitutes an empty string for 65536.
+        let limit = "\0".repeat(32767);
+        section
+            .biomes
+            .set(7, u32::from(biomes.saved_id(&format!("{limit}x"))));
+        section
+            .biomes
+            .set(8, u32::from(biomes.saved_id(&format!("{limit}\0"))));
         section.light = crate::chunk::Light::Uniform(0x3c);
         for tables in [None, Some(&tables)] {
             let shape = LevelShape::OVERWORLD;

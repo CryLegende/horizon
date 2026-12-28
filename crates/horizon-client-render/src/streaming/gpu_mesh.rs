@@ -209,7 +209,7 @@ pub(super) struct Meshing {
     /// Check mode: a mesh that was right is still the GPU's, so that the renderer's copy of it can be
     /// compared too.
     check: bool,
-    /// Where finished meshes wait for the renderer's device to copy them; None where that can't be.
+    /// Where finished meshes wait for upload after their batch frame is released.
     ring: OnceLock<Option<Arc<Ring>>>,
     /// Whether the faces are shaded as the Nether's.
     nether: bool,
@@ -266,7 +266,7 @@ impl Work for Meshing {
         ];
         let ring = self.ring.get_or_init(|| {
             (kit.gpu().shared(RING))
-                .map_err(|why| log::info!("Horizon: meshes pass through the CPU: {why}"))
+                .map_err(|why| log::info!("Horizon: meshes use the batch readback buffer: {why}"))
                 .ok()
         });
         let mut block = None;
@@ -585,7 +585,7 @@ fn narrowed_difference(made: &Made<Meshing>) -> Option<String> {
 }
 
 /// Section `sy` of the column at `x`, `z`, in `mesh`'s buffers. `copy`: its quads are copied into them,
-/// even where they could stay for the renderer's device to take.
+/// even where they could stay in the host-visible pool until upload.
 fn mesh(
     made: &Made<Meshing>,
     (x, sy, z): (i32, i32, i32),

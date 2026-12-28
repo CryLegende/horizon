@@ -121,7 +121,7 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     counts: Counts,
-    program: OnceLock<(Arc<Gpu>, u64)>,
+    proof: OnceLock<horizon_gpu_compute::ProgramProof>,
     /// Whether every chunk is made on the CPU too, and compared.
     comparing: AtomicBool,
 }
@@ -367,7 +367,7 @@ impl GpuTerrain {
             state: Mutex::new(State::Asleep),
             changed: Condvar::new(),
             counts: Counts::default(),
-            program: OnceLock::new(),
+            proof: OnceLock::new(),
             comparing: AtomicBool::new(true),
         });
         let its = shared.clone();
@@ -503,9 +503,9 @@ impl GpuTerrain {
         let broken = |why: &dyn std::fmt::Display| {
             log::error!("Horizon: chunk {} {} from the GPU: {why}", pos.x, pos.z);
             if self.counts().wrong_chunks.fetch_add(1, Relaxed) == 0
-                && let Some((gpu, program)) = self.shared.program.get()
+                && let Some(proof) = self.shared.proof.get()
             {
-                gpu.refuse(*program);
+                proof.refuse();
             }
             self.shared.set(State::Broken);
         };
@@ -620,8 +620,8 @@ fn work(
         level,
     } = terrain;
     let gpu = Gpu::get(folder)?;
-    let _ = shared.program.set((gpu.clone(), program.fingerprint()));
     let kit = Kit::open(&gpu, program)?;
+    let _ = shared.proof.set(kit.proof().clone());
     shared.comparing.store(compare || !kit.proven(), Relaxed);
     log::info!(
         "Horizon: terrain on {}, ready after {:?}{}",

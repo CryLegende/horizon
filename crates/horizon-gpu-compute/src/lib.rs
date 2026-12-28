@@ -10,6 +10,8 @@ mod gpu;
 #[cfg(any(target_os = "linux", windows))]
 mod kit;
 mod program;
+mod proof;
+pub use proof::ProgramProof;
 #[cfg(any(target_os = "linux", windows))]
 mod shared;
 pub mod spirv;

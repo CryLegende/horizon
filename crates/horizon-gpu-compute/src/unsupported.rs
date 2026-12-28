@@ -7,9 +7,6 @@ impl Gpu {
     pub fn get(_cache: &Path) -> Result<Arc<Self>, Error> {
         Err("this system has no Vulkan".into())
     }
-    pub fn refuse(&self, _program: u64) {
-        match self.0 {}
-    }
     pub fn name(&self) -> &str {
         match self.0 {}
     }
@@ -26,9 +23,6 @@ impl Frame {
 pub struct Shared(Infallible);
 impl Shared {
     pub fn alloc(self: &Arc<Self>, _bytes: u64) -> Option<Arc<Block>> {
-        match self.0 {}
-    }
-    pub fn import(self: &Arc<Self>, _device: &wgpu::Device) -> Option<wgpu::Buffer> {
         match self.0 {}
     }
 }
@@ -49,6 +43,9 @@ pub struct Kit(Infallible);
 impl Kit {
     pub fn open(_gpu: &Arc<Gpu>, _program: Program) -> Result<Self, Error> {
         Err("this system has no Vulkan".into())
+    }
+    pub fn proof(&self) -> &crate::ProgramProof {
+        match self.0 {}
     }
     pub fn gpu(&self) -> &Arc<Gpu> {
         match self.0 {}

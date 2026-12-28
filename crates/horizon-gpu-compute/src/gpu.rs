@@ -14,10 +14,6 @@ use std::{
 const MEMORY: u64 = 6 << 30;
 /// Programs that run at once each want a queue.
 const QUEUES: u32 = 8;
-/// Starts of a program that ended neither well nor with an error before it is refused: the driver or the
-/// game crashed.
-const TRIES: u32 = 3;
-
 pub struct Gpu {
     _entry: ash::Entry,
     instance: ash::Instance,
@@ -36,8 +32,6 @@ pub struct Gpu {
     name: String,
     /// The device and its driver.
     identity: u64,
-    /// Whether it can export memory to another device.
-    pub(crate) exports: bool,
     pub(crate) limits: vk::PhysicalDeviceLimits,
 }
 
@@ -228,21 +222,9 @@ impl Gpu {
                 vk::PhysicalDeviceVulkan11Features::default().storage_buffer16_bit_access(true);
             let mut twelve =
                 vk::PhysicalDeviceVulkan12Features::default().scalar_block_layout(true);
-            #[cfg(target_os = "linux")]
-            let exports = (instance
-                .enumerate_device_extension_properties(physical)?
-                .iter())
-            .any(|e| e.extension_name_as_c_str() == Ok(ash::khr::external_memory_fd::NAME));
-            #[cfg(not(target_os = "linux"))]
-            let exports = false;
-            #[cfg(target_os = "linux")]
-            let extensions = [ash::khr::external_memory_fd::NAME.as_ptr()];
-            #[cfg(not(target_os = "linux"))]
-            let extensions = [];
             let device = instance.create_device(
                 physical,
                 &vk::DeviceCreateInfo::default()
-                    .enabled_extension_names(&extensions[..usize::from(exports)])
                     .queue_create_infos(&queues)
                     .enabled_features(&features)
                     .push_next(&mut eleven)
@@ -280,7 +262,6 @@ impl Gpu {
                     .device_name_as_c_str()
                     .map_or_else(|_| "GPU".into(), |name| name.to_string_lossy().into_owned()),
                 identity,
-                exports,
                 limits: properties.limits,
             })
         }
@@ -315,57 +296,12 @@ impl Gpu {
         let Ok(data) = (unsafe { self.device.get_pipeline_cache_data(self.pipelines) }) else {
             return;
         };
-        if data.len() != *saved && self.write("pipelines.cache", &data) {
+        if data.len() != *saved && crate::proof::write(&self.folder, "pipelines.cache", &data) {
             *saved = data.len();
         }
     }
-    /// A whole file or none: two games may write at once.
-    fn write(&self, name: &str, data: &[u8]) -> bool {
-        let part = self
-            .folder
-            .join(format!("{name}.{}.part", std::process::id()));
-        fs::create_dir_all(&self.folder).is_ok()
-            && fs::write(&part, data).is_ok()
-            && fs::rename(&part, self.folder.join(name)).is_ok()
-    }
-    fn mark(&self, program: u64) -> String {
-        format!("{:016x}-{program:016x}", self.identity)
-    }
-    /// Whether program `program` has given the CPU's results on this device and driver. If not, this start
-    /// counts as a try, and too many of those without [`Self::prove`] are an error.
-    pub(crate) fn proven(&self, program: u64) -> Result<bool, Error> {
-        let mark = self.mark(program);
-        if self.folder.join(format!("{mark}.refused")).exists() {
-            return Err("it gave a wrong result on this driver before".into());
-        }
-        let said = fs::read_to_string(self.folder.join(&mark)).unwrap_or_default();
-        if said == "proven" {
-            return Ok(true);
-        }
-        let tries = said.parse::<u32>().unwrap_or(0);
-        if tries >= TRIES {
-            return Err("it failed or crashed on this driver before".into());
-        }
-        self.write(&mark, (tries + 1).to_string().as_bytes());
-        Ok(false)
-    }
-    pub(crate) fn prove(&self, program: u64) {
-        self.write(&self.mark(program), b"proven");
-    }
-    /// The program gave something else than the CPU: it is never used again with this driver.
-    pub fn refuse(&self, program: u64) {
-        // A different kit can still finish a proof or drop its pending attempt.
-        // Neither operation owns this marker, even across processes.
-        let mark = self.mark(program);
-        let _ = fs::create_dir_all(&self.folder);
-        if let Err(why) = fs::File::create(self.folder.join(format!("{mark}.refused"))) {
-            log::warn!("Horizon: cannot remember GPU refusal: {why}");
-        }
-        self.write(&mark, TRIES.to_string().as_bytes());
-    }
-    /// A start that ended well, but too soon to prove anything, is no try.
-    pub(crate) fn forget(&self, program: u64) {
-        self.write(&self.mark(program), b"0");
+    pub(crate) fn proof(&self, program: u64) -> crate::ProgramProof {
+        crate::ProgramProof::new(&self.folder, self.identity, program)
     }
 
     pub(crate) fn buffer(self: &Arc<Self>, size: u64, host: bool) -> Result<Buffer, Error> {
@@ -421,95 +357,6 @@ impl Gpu {
                     .cast();
             }
             Ok(buffer)
-        }
-    }
-    /// The device and driver UUIDs of `physical`: the same for two views of one graphics card.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn identity_of(
-        &self,
-        instance: &ash::Instance,
-        physical: vk::PhysicalDevice,
-    ) -> [u8; 32] {
-        let mut ids = vk::PhysicalDeviceIDProperties::default();
-        let mut two = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
-        // SAFETY: a live instance and a physical device of it.
-        unsafe { instance.get_physical_device_properties2(physical, &mut two) };
-        let mut both = [0; 32];
-        both[..16].copy_from_slice(&ids.device_uuid);
-        both[16..].copy_from_slice(&ids.driver_uuid);
-        both
-    }
-    #[cfg(target_os = "linux")]
-    pub(crate) fn uuids(&self) -> [u8; 32] {
-        self.identity_of(&self.instance, self.physical)
-    }
-    /// A mapped buffer in system memory whose allocation another device can import; its length and
-    /// memory type.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn exported(self: &Arc<Self>, size: u64) -> Result<(Buffer, (u64, u32)), Error> {
-        let kind = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
-        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE
-            | vk::MemoryPropertyFlags::HOST_COHERENT
-            | vk::MemoryPropertyFlags::HOST_CACHED;
-        // SAFETY: as `buffer`.
-        unsafe {
-            let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(kind);
-            let info = vk::BufferCreateInfo::default()
-                .size(size)
-                .usage(crate::shared::SHARED_USAGE)
-                .push_next(&mut external);
-            let mut buffer = Buffer {
-                gpu: self.clone(),
-                handle: self.device.create_buffer(&info, None)?,
-                memory: vk::DeviceMemory::null(),
-                size,
-                mapped: std::ptr::null_mut(),
-            };
-            let needs = self.device.get_buffer_memory_requirements(buffer.handle);
-            let types = self
-                .instance
-                .get_physical_device_memory_properties(self.physical);
-            let index = (types.memory_types_as_slice().iter().enumerate())
-                .position(|(i, t)| {
-                    needs.memory_type_bits >> i & 1 == 1 && t.property_flags.contains(wanted)
-                })
-                .ok_or("no such memory")? as u32;
-            let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(kind);
-            let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle);
-            buffer.memory = self.device.allocate_memory(
-                &vk::MemoryAllocateInfo::default()
-                    .allocation_size(needs.size)
-                    .memory_type_index(index)
-                    .push_next(&mut export)
-                    .push_next(&mut dedicated),
-                None,
-            )?;
-            self.device
-                .bind_buffer_memory(buffer.handle, buffer.memory, 0)?;
-            let flags = vk::MemoryMapFlags::empty();
-            buffer.mapped = self
-                .device
-                .map_memory(buffer.memory, 0, vk::WHOLE_SIZE, flags)?
-                .cast();
-            Ok((buffer, (needs.size, index)))
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn exported(self: &Arc<Self>, _size: u64) -> Result<(Buffer, (u64, u32)), Error> {
-        Err("this system can't share memory".into())
-    }
-    /// A new descriptor of `buffer`'s memory.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn export(&self, buffer: &Buffer) -> Result<std::os::fd::OwnedFd, Error> {
-        let loader = ash::khr::external_memory_fd::Device::new(&self.instance, &self.device);
-        let info = vk::MemoryGetFdInfoKHR::default()
-            .memory(buffer.memory)
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-        // SAFETY: the memory was allocated to be exported so, and the descriptor is ours alone.
-        unsafe {
-            Ok(std::os::fd::FromRawFd::from_raw_fd(
-                loader.get_memory_fd(&info)?,
-            ))
         }
     }
     /// Everything before is done, and seen by everything after and by the host.
