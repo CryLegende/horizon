@@ -61,11 +61,11 @@ impl Choice {
         Ok(())
     }
 
-    fn fits(&self, wanted: &Wanted) -> Result<bool, String> {
+    fn fits(&self, wanted: &Wanted, stop: &Stop) -> Result<bool, String> {
         if self.installed {
             self.files(false)?;
         }
-        wanted.fits(&self.tag, self.minecraft.as_deref())
+        wanted.fits(&self.tag, self.minecraft.as_deref(), &|| stop.check())
     }
 }
 
@@ -83,7 +83,7 @@ pub fn suggest(
     }
     let choice = selection::matching(choices, current, |candidate| {
         stop.check()?;
-        candidate.fits(&wanted)
+        candidate.fits(&wanted, stop)
     })?;
     if stop.check().is_err() || !wanted.unchanged(home).ok()? {
         return None;
@@ -208,7 +208,7 @@ impl Request {
             return Err(changed());
         }
         stop.check()?;
-        if !self.choice.fits(&wanted)? {
+        if !self.choice.fits(&wanted, stop)? {
             return Err(mismatch(tag));
         }
         let selected_build = native_mods::checked_about(tag)?;
@@ -257,7 +257,7 @@ impl Request {
             if now.files != wanted.files {
                 return Err(changed());
             }
-            if !now.fits(tag, self.choice.minecraft.as_deref())?
+            if !now.fits(tag, self.choice.minecraft.as_deref(), &|| stop.check())?
                 || (build && !now.built(actual, tag)?)
             {
                 return Err(mismatch(tag));
@@ -294,7 +294,7 @@ impl Request {
                         .is_ok()
                         && stop.answer(&answer).unwrap_or(false)
                 },
-                Some(&finish),
+                Some((home.as_path(), &finish)),
                 |result| result,
             )
             .map_err(|e| e.said(native_mods::Caller::Window))?

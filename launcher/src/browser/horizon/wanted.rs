@@ -261,7 +261,12 @@ impl Wanted {
                 .matches_record(&native_status::built(version).ok_or_else(unknown)?))
     }
 
-    pub(crate) fn fits(&self, tag: &str, minecraft: Option<&str>) -> Result<bool, String> {
+    pub(crate) fn fits(
+        &self,
+        tag: &str,
+        minecraft: Option<&str>,
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<bool, String> {
         let native_build = native_mods::checked_about(tag)?;
         if let Some(about) = &native_build {
             if !backend::is_installed(&about.base) || !self.built(tag, &about.base)? {
@@ -270,6 +275,7 @@ impl Wanted {
         }
         let target = wasm::Target::new(Some(tag.to_owned()));
         for (id, file) in &self.files.0 {
+            stop()?;
             if let Some(entry) = &file.entry {
                 let registry = self.registry.as_ref().ok_or_else(unknown)?;
                 let (p, v) =
@@ -298,7 +304,7 @@ impl Wanted {
                 }
                 let bundle = index::native::Bundle::read(&file.path)?;
                 use native_mods::fit::Verdict;
-                match build.compare(bundle)? {
+                match build.compare(bundle, stop)? {
                     Some(Verdict::MadeFor | Verdict::Fits { .. }) => (),
                     Some(Verdict::Untested { .. }) | None => return Err(unknown()),
                     Some(_) => return Ok(false),

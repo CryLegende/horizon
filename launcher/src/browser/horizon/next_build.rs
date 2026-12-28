@@ -105,23 +105,19 @@ pub(crate) fn inventory(home: &Path) -> Result<(String, Vec<PathBuf>), String> {
     inventory_in(home, false)
 }
 
-/// A switch must also account for locally developed content folders; the
-/// registry's update planner only deals in archives.
+/// Both follower holds and compatibility checks need unpacked content mods.
+/// The picker also checks for native projects that cannot be staged as archives.
 pub(super) fn inventory_in(
     home: &Path,
-    directories: bool,
+    native_directories: bool,
 ) -> Result<(String, Vec<PathBuf>), String> {
     let on = crate::browser::java::mods_list_checked(home)?;
     let mut paths = Vec::new();
-    packages(
-        &home.join(crate::browser::java::MODS_DIR),
-        &mut paths,
-        directories,
-    )?;
+    packages(&home.join(crate::browser::java::MODS_DIR), &mut paths, true)?;
     packages(
         &home.join(crate::native_mods::INSTALLED),
         &mut paths,
-        directories,
+        native_directories,
     )?;
     Ok((on, paths))
 }

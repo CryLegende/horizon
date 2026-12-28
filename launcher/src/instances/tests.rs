@@ -583,8 +583,16 @@ fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() 
     let home = backend::game_home().join(OWN).join("guarded");
     picker_mod(&home, "leaf", false, "", "");
     put(&home.join("horizon-mods.txt"), "mod.leaf:true\n");
+    let local = backend::game_home().join(OWN).join("unpacked");
+    put(
+        &local.join("horizon-mods/local/horizon-mod.toml"),
+        "id='local'\nname='Local'\nversion='1.0.0'\napi='0.2'\ncapabilities=['registries']\n",
+    );
+    put(&local.join("horizon-mods.txt"), "mod.local:true\n");
     let mut store = Store::load(&data).unwrap();
-    store.instances.entry("guarded".into()).or_default().channel = Some(Channel::Stable);
+    for id in ["guarded", "unpacked"] {
+        store.instances.entry(id.into()).or_default().channel = Some(Channel::Stable);
+    }
     store.save(&data).unwrap();
     let before = fs::read(data.join(FILE)).unwrap();
     let mut pending = download();
@@ -624,7 +632,9 @@ fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() 
             *hook.borrow_mut() = Some(Box::new(move |step| {
                 if matches!(step, "complete" | "picker pin") {
                     let disk = Store::load(&backend::data_dir())?;
-                    assert_eq!(disk.instances["guarded"].held.on.as_deref(), Some(old));
+                    for id in ["guarded", "unpacked"] {
+                        assert_eq!(disk.instances[id].held.on.as_deref(), Some(old));
+                    }
                     assert!(disk
                         .instances
                         .get(DEFAULT)
@@ -661,7 +671,9 @@ fn picker_download_stays_private_until_both_the_file_and_pin_can_be_published() 
     drop(pending);
     assert!(backend::is_installed(tag));
     assert_eq!(selected().version.as_deref(), Some(tag));
-    assert_eq!(find("guarded").unwrap().resolve_version(None).unwrap(), old);
+    for id in ["guarded", "unpacked"] {
+        assert_eq!(find(id).unwrap().resolve_version(None).unwrap(), old);
+    }
 }
 
 fn picker_build(tag: &str) {
