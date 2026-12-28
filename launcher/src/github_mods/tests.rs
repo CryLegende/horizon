@@ -1085,6 +1085,7 @@ fn github_installs_a_registry_mod_using_an_existing_local_library() {
         let root = scratch.path();
         assert!(std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--include-ignored",
                 "--exact",
                 "github_mods::tests::github_installs_a_registry_mod_using_an_existing_local_library",
             ])
