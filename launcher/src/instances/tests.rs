@@ -1738,6 +1738,35 @@ fn a_picture_is_kept_small_and_goes_to_the_trash() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn java_pack_edits_ignore_a_missing_horizon_profile_directory() {
+    use horizon_platform::mod_package::settings_profile::{Mode, Profiles};
+    let root = tempfile::tempdir().unwrap();
+    let game = root.path().join("game");
+    let data = root.path().join("launcher");
+    let made = create_in(&game, &data, "Mine", None, None).unwrap();
+    let home = &made.home;
+    put(&home.join("options.txt"), "fov:90\n");
+    Profiles {
+        primary: Mode::Vanilla,
+        separate: true,
+        active: Some(Mode::Modded),
+    }
+    .save(home)
+    .unwrap();
+    assert!(settings_directory_in(home, &game, &data).is_err());
+    let java = Plays::Java {
+        minecraft: "26.4.1".into(),
+        loader: None,
+    };
+    switch::switch_in(&game, &data, &made.id, java).unwrap();
+    let settings = settings_directory_in(home, &game, &data).unwrap();
+    assert_eq!(
+        fs::read_to_string(settings.join("options.txt")).unwrap(),
+        "fov:90\n"
+    );
+}
+
 /// Edit switches what an instance plays (Horizon, Vanilla, a loader, another Minecraft version):
 /// its folder, with its worlds, mods and options, stays byte for byte as it was, a Java
 /// instance's settings come back after a turn as Horizon, and what can't keep working is named

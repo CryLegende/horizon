@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FILE: &str = "horizon-settings-profiles.json";
+pub const FILE: &str = "horizon-settings-profiles.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

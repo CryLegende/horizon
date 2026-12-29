@@ -1180,31 +1180,39 @@ pub fn for_launch(query: Option<&str>) -> Result<Instance, String> {
 /// Pack selections and graphics recovery belong to the Horizon profile that
 /// last ran. A folder edited to play Java always uses Java's own options.txt.
 pub fn settings_directory(home: &Path) -> Result<PathBuf, String> {
-    let settings = horizon_platform::mod_package::settings_profile::active_directory(home)
-        .map_err(|e| format!("{}: {e}", home.display()))?;
-    if settings == home {
-        return Ok(settings);
+    // The common case needs no instance-store read. A broken marker still
+    // goes through the Java check before Horizon tries to interpret it.
+    let marker = home.join(horizon_platform::mod_package::settings_profile::FILE);
+    if matches!(fs::symlink_metadata(marker), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(home.to_owned());
     }
-    let game = backend::game_home();
+    settings_directory_in(home, &backend::game_home(), &backend::data_dir())
+}
+
+fn settings_directory_in(home: &Path, game: &Path, data: &Path) -> Result<PathBuf, String> {
+    let horizon = || {
+        horizon_platform::mod_package::settings_profile::active_directory(home)
+            .map_err(|e| format!("{}: {e}", home.display()))
+    };
     let id = if home == game {
         DEFAULT
     } else if home.parent() == Some(game.join(OWN).as_path()) {
         match home.file_name().and_then(|name| name.to_str()) {
             Some(DEFAULT) => OWN_HORIZON,
             Some(name) => name,
-            None => return Ok(settings),
+            None => return horizon(),
         }
     } else {
-        return Ok(settings);
+        return horizon();
     };
-    if load_launch_store()?
+    if Store::load(data)?
         .instances
         .get(id)
         .is_some_and(|meta| meta.java.is_some())
     {
         return Ok(home.to_owned());
     }
-    Ok(settings)
+    horizon()
 }
 
 /// Read the selected instance without triggering installation recovery or saving settings.

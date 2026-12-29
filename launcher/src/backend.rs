@@ -3596,10 +3596,16 @@ fn start_crash_action_with_env<S: AsRef<str>>(
         });
     }
     let active = crate::instances::settings_directory(run_home).ok()?;
-    // The automatic recovery must never write into the other profile.
+    // A different default home also gets the fallback on Auto. Each home
+    // targets only its active profile. Failure to resolve the default must
+    // leave the crashed instance's own recovery available.
+    let game = if game_home == run_home {
+        None
+    } else {
+        crate::instances::settings_directory(game_home).ok()
+    };
     let run_home = active.as_path();
-    let game = crate::instances::settings_directory(game_home).ok()?;
-    let game_home = game.as_path();
+    let game_home = game.as_deref().unwrap_or(run_home);
     match configured_api(run_home) {
         ConfiguredApi::Manual { source, api, label } => {
             if os == "macos" {
@@ -7620,6 +7626,54 @@ pub fn {f}("
             fs::read_to_string(home.join(GRAPHICS_FILE)).unwrap(),
             "graphicsApi:vulkan\n"
         );
+    }
+
+    #[test]
+    fn start_crash_recovery_uses_each_homes_active_profile_and_tolerates_a_missing_default() {
+        use horizon_platform::mod_package::settings_profile::{Mode, Profiles};
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path();
+        let run = game.join("instances/survival");
+        let setup = |home: &Path, primary, active| {
+            let profiles = Profiles {
+                primary,
+                separate: true,
+                active: Some(active),
+            };
+            let dir = profiles.directory(home);
+            fs::create_dir_all(&dir).unwrap();
+            profiles.save(home).unwrap();
+            for folder in [home, &dir] {
+                fs::write(folder.join(GRAPHICS_FILE), "graphicsApi:auto\n").unwrap();
+            }
+            dir
+        };
+        let modded = setup(&run, Mode::Vanilla, Mode::Modded);
+        let vanilla = setup(game, Mode::Modded, Mode::Vanilla);
+        let recover = || {
+            let log = [
+                "Horizon renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
+                "Horizon renderer: creating the pipelines",
+            ];
+            assert!(matches!(
+                start_crash_action_with_env(log, "linux", &run, game, "", None, false),
+                Some(StartCrashAction::Switched { .. })
+            ));
+        };
+        let api = |dir: &Path| fs::read_to_string(dir.join(GRAPHICS_FILE)).unwrap();
+        recover();
+        assert_eq!(api(&modded), "graphicsApi:opengl\n");
+        assert_eq!(api(&vanilla), "graphicsApi:opengl\n");
+        assert_eq!(api(&run), "graphicsApi:auto\n");
+        assert_eq!(api(game), "graphicsApi:auto\n");
+
+        fs::remove_dir_all(&vanilla).unwrap();
+        fs::write(modded.join(GRAPHICS_FILE), "graphicsApi:auto\n").unwrap();
+        recover();
+        assert_eq!(api(&modded), "graphicsApi:opengl\n");
+        assert_eq!(api(&run), "graphicsApi:auto\n");
+        assert_eq!(api(game), "graphicsApi:auto\n");
+        assert!(!vanilla.exists());
     }
 
     #[test]
