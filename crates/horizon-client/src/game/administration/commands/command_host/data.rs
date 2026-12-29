@@ -59,7 +59,13 @@ impl DataHost for DataTarget<'_, '_> {
         Game::modified_text(self.game, &self.target)
     }
     fn query_data(&mut self) -> R<(Tag, Option<SavedOrder>)> {
-        Game::query_data_of(self.game, &self.target)
+        if matches!(self.target, DataRef::Entity(t) if !t.is_player()) {
+            let saved = self.saved_data_of()?;
+            let order = saved.order().clone();
+            Ok((saved.into_value(), Some(order)))
+        } else {
+            self.data_of().map(|tag| (tag, None))
+        }
     }
     fn query_text(&self, data: &Tag, path: Option<&NbtPath>, order: Option<&SavedOrder>) -> Text {
         Game::query_text(self.game, &self.target, data, path, order)

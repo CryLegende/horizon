@@ -460,6 +460,25 @@ fn custom_entity_data_keeps_independent_collision_order_through_commands() {
     });
 }
 
+/// Transformation.CODEC and ComponentSerialization.CODEC each put two
+/// fields in the same bucket. Querying a display must preserve both orders.
+#[test]
+#[ignore = "daily"]
+fn direct_entity_queries_keep_display_transformation_and_name_order() {
+    with_command_game("display-field-order", |game| {
+        assert!(game.run_command(
+            "summon block_display 6.5 200 4.5 {UUID:[I;352,0,0,4],\
+             CustomName:{text:'Display',bold:true}}"
+        ));
+        let display = say(game, "data get entity 00000160-0000-0000-0000-000000000004")[0].plain();
+        assert!(
+            display.contains("translation: [0.0f, 0.0f, 0.0f], right_rotation:")
+                && display.contains(r#"CustomName: {text: "Display", bold: 1b}"#),
+            "{display}"
+        );
+    });
+}
+
 /// NbtPredicate.getEntityTagToCompare, NbtPath.set, then CommandStorage's
 /// codec on 26.4.1. A stand has 24 fields without its id, just before the
 /// map doubles. Adding a rider crosses that boundary and only the rider

@@ -221,6 +221,8 @@ enum Order {
     Chunk,
     Entity,
     Attribute,
+    // Nested codec records such as ComponentSerialization's styled text.
+    Codec,
     Fields(&'static str),
     List(&'static Order),
 }
@@ -233,7 +235,7 @@ impl Order {
             Self::Entity => out.entity(id),
             Self::Attribute => out.fields("id base modifiers"),
             Self::Fields(names) => out.fields(names),
-            Self::List(_) => {}
+            Self::List(_) | Self::Codec => {}
         }
     }
 
@@ -251,6 +253,12 @@ impl Order {
         match self {
             Self::Chunk if is("Entities") => Some(&Self::List(&Self::Entity)),
             Self::Entity if is("Passengers") => Some(&Self::List(&Self::Entity)),
+            Self::Entity
+                if is("CustomName") || is("text") || is("description") || is("LastOutput") =>
+            {
+                Some(&Self::Codec)
+            }
+            Self::Codec => Some(&Self::Codec),
             // AttributeInstance.Packed and AttributeModifier codecs.
             Self::Entity if is("attributes") => Some(&Self::List(&Self::Attribute)),
             Self::Attribute if is("modifiers") => {
@@ -270,6 +278,12 @@ impl Order {
         }
     }
 
+    /// Keep the existing SNBT writer order for nested, codec-owned fields
+    /// without an entity-specific schema, including styled text and item stacks.
+    fn codec_value(value: Tag) -> SavedTag {
+        nbt::SavedOrder::copied_from(&value, &Self::Codec).capture_owned(value)
+    }
+
     /// `Entity.saveAsPassenger` builds a separate output for each child.
     /// Transfer existing payloads without running CompoundTag.copy here.
     fn command_value(
@@ -279,6 +293,9 @@ impl Order {
         custom: &super::EntityData,
         cursor: &mut usize,
     ) -> SavedTag {
+        if matches!(self, Self::Codec) {
+            return Self::codec_value(tag);
+        }
         if let Self::List(child) = self {
             return match tag {
                 Tag::List(items) => SavedTag::list(
@@ -315,12 +332,12 @@ impl Order {
                 // the next copy, so keep the owner's exact table here.
                 data.order().capture_owned(value)
             } else {
-                SavedTag::from_value(value)
+                Self::codec_value(value)
             };
             out.put(key, saved);
         });
         for (key, value) in fields {
-            out.put(key, SavedTag::from_value(value));
+            out.put(key, Self::codec_value(value));
         }
         out
     }
@@ -333,8 +350,12 @@ pub fn command_entity_tag(tag: Tag, custom: &super::EntityData) -> SavedTag {
 }
 
 impl WriteOrder for Order {
-    /// `CompoundTag.write` follows the buckets of the completed table.
+    /// Select the bucket traversal for the NBT writer. The writer emits
+    /// the named tags after this method has supplied the borrowed entries.
     fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
+        if matches!(self, Self::Codec) {
+            return crate::snbt::java_hash_order(values);
+        }
         if matches!(self, Self::List(_)) {
             // A malformed list field containing a compound instead.
             return values.iter().collect();
@@ -365,6 +386,7 @@ impl WriteOrder for Order {
     fn element(&self, _: usize) -> Option<&dyn WriteOrder> {
         match self {
             Self::List(item) => Some(*item),
+            Self::Codec => Some(self),
             _ => None,
         }
     }

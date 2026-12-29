@@ -13,7 +13,7 @@ use horizon_client::{
 };
 #[cfg(test)]
 use horizon_core::nbt::parse_snbt;
-use horizon_core::nbt::{Compound, JavaString, SavedOrder, SavedStep, SavedTag, Tag};
+use horizon_core::nbt::{Compound, JavaString, SavedOrder, SavedTag, Tag};
 
 /// A `DataAccessor`.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,14 +124,11 @@ impl Game<'_> {
     /// `NbtPredicate.getEntityTagToCompare` uses `Entity.saveWithoutId`.
     /// Omit the entity's type id but keep the ids in its passenger tree.
     pub(in crate::game) fn entity_tag_to_compare(&mut self, t: Target) -> Option<Tag> {
-        self.command_target_nbt(t).map(Self::without_entity_id)
-    }
-
-    fn without_entity_id(mut tag: Tag) -> Tag {
+        let mut tag = self.command_target_nbt(t)?;
         if let Tag::Compound(c) = &mut tag {
             c.remove(&"id".into());
         }
-        tag
+        Some(tag)
     }
     /// The entity as saved, including its type id. An entity
     /// in another level is read in the level that holds it.
@@ -1669,27 +1666,6 @@ impl Game<'_> {
         self.data_of(r).map(SavedTag::from_value)
     }
 
-    /// `EntityDataAccessor.getPrintSuccess` must select the rider's custom
-    /// data from the live passenger tree, not the root's raw NBT from disk.
-    pub(super) fn query_data_of(&mut self, r: &DataRef) -> R<(Tag, Option<SavedOrder>)> {
-        if let DataRef::Entity(t) = r
-            && let Some(id) = super::targets::non_player_entity_id(*t)
-        {
-            // cmd_data already entered this level. Keep the ordinary single
-            // entity query cheap (its one custom payload is available by id).
-            let tag = self
-                .command_target_nbt_here(*t)
-                .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
-            if tag.get("Passengers").is_some() {
-                let saved = self.saved_command_entity(tag, id as u32);
-                let order = saved.order().clone();
-                return Ok((saved.into_value(), Some(order)));
-            }
-            return Ok((Self::without_entity_id(tag), None));
-        }
-        self.data_of(r).map(|tag| (tag, None))
-    }
-
     pub(super) fn set_saved_data_of(&mut self, r: &DataRef, value: SavedTag) -> R<()> {
         if let DataRef::Storage(id) = r {
             self.score.storage.set_saved(id, value);
@@ -1942,6 +1918,8 @@ impl Game<'_> {
             ),
         }
     }
+    /// `EntityDataAccessor.getPrintSuccess` uses the selected live table for
+    /// a non-player entity, even if the path descends into a rider.
     pub(super) fn query_text(
         &self,
         r: &DataRef,
@@ -1974,23 +1952,6 @@ impl Game<'_> {
             && let Some(pretty) = self.score.storage.pretty(id, path, data)
         {
             pretty
-        } else if let DataRef::Entity(t) = r
-            && let Some(id) = super::targets::non_player_entity_id(*t)
-            && let Some(custom) = self.persist.custom.get(&(id as u32))
-            && let Some(raw) = self.custom_data_source(id as u32)
-            && raw.get("data") == Some(custom.value())
-        {
-            if root {
-                snbt::pretty_entity(data, custom.order())
-            } else if let Some(path) = path
-                && let [selected] = path.saved_paths(raw).as_slice()
-                && let [SavedStep::Field(key), tail @ ..] = selected.as_slice()
-                && key.0 == entity_nbt::CUSTOM_DATA_NAME
-            {
-                snbt::pretty_saved(data, custom.order().at(tail))
-            } else {
-                snbt::pretty(data)
-            }
         } else {
             piston.map_or_else(|| snbt::pretty(data), |p| snbt::pretty_piston(data, p))
         };
