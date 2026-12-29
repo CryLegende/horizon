@@ -508,6 +508,7 @@ mod tests {
                 "the tools retry still owns the build"
             );
             assert_eq!(this.native_tools_install.take().unwrap().0, other.id);
+            assert!(!this.min_launcher_activity().busy());
             this.choose_version(instances::DEFAULT, choices[0].clone(), None);
             let recv = |this: &Launcher| {
                 this.picker
@@ -526,6 +527,10 @@ mod tests {
                     Event::Finished(result) => panic!("worker ended before commit: {result:?}"),
                 }
             };
+            assert!(
+                this.min_launcher_activity().busy(),
+                "a required launcher restart must wait for the picker to publish or cancel"
+            );
             // A press from a tools card drawn before the switch must neither
             // claim the continuation nor erase the reason to offer it again.
             let retry = (
