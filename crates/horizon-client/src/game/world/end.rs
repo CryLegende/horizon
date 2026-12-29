@@ -2241,8 +2241,24 @@ impl Game<'_> {
         )
     }
 
-    /// `Entity.handlePortal` for the entities in an End gateway: they go
-    /// through to the gateway's exit, where they wait for its chunks.
+    /// Items may move in the first ordered run. Apply their gateway
+    /// cooldowns before that move, leaving other kinds at their usual phase.
+    pub(super) fn handle_item_gateway_portals(&mut self) {
+        if self.remote.is_some() || self.end.gateways.is_empty() || self.dropped.is_empty() {
+            return;
+        }
+        let ticking = self.entity_ticking_area();
+        let ticks = |at: Vec3| ticking(at.x.floor() as i32, at.z.floor() as i32);
+        let items = self
+            .dropped
+            .iter()
+            .filter(|item| self.end.gateways.contains_key(&item.id))
+            .map(|item| (item.id, true, ticks(item.position)))
+            .collect();
+        self.advance_gateway_travellers(items, false);
+    }
+
+    /// `Entity.handlePortal` for mobs and vehicles in an End gateway.
     pub(super) fn handle_end_gateway_portals(&mut self) {
         self.handle_end_gateway_portals_phase(false);
     }
@@ -2257,14 +2273,9 @@ impl Game<'_> {
         let ticking = self.entity_ticking_area();
         let ticks = |at: Vec3| ticking(at.x.floor() as i32, at.z.floor() as i32);
         let ids: Vec<(u32, bool, bool)> = self
-            .dropped
+            .mobs
             .iter()
-            .map(|e| (e.id, true, ticks(e.position)))
-            .chain(
-                self.mobs
-                    .iter()
-                    .map(|m| (m.id, self.mob_portal_eligible(m), ticks(m.position))),
-            )
+            .map(|m| (m.id, self.mob_portal_eligible(m), ticks(m.position)))
             .chain(
                 self.boats
                     .iter()
@@ -2285,12 +2296,18 @@ impl Game<'_> {
             .collect();
         let mut present: std::collections::HashSet<u32> =
             ids.iter().map(|(id, _, _)| *id).collect();
+        // Items already advanced their cooldown before the ordered walk.
+        present.extend(self.dropped.iter().map(|item| item.id));
         // A pearl waiting for its exit keeps its portal cooldown.
         present.extend(self.end.arrivals.iter().map(|a| match &a.traveller {
             Arriving::Pearl(p) => p.id,
             Arriving::Live(id) => *id,
         }));
         self.end.gateways.retain(|id, _| present.contains(id));
+        self.advance_gateway_travellers(ids, after_move);
+    }
+
+    fn advance_gateway_travellers(&mut self, ids: Vec<(u32, bool, bool)>, after_move: bool) {
         let mut leaving: Vec<(u32, BlockPos)> = Vec::new();
         for (id, allowed, ticking) in ids {
             if !ticking {

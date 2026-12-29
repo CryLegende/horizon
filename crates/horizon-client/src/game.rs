@@ -5707,7 +5707,7 @@ impl Game<'_> {
             // Ordered items can move as early as the vehicles.
             span("vehicle_portals", || {
                 self.handle_vehicle_portals();
-                self.handle_end_gateway_portals();
+                self.handle_item_gateway_portals();
             });
             self.ordered_before(ordered_tick::Batch::ArmorStands)?;
             // Stands an earlier-joined shulker can reach wait for the mobs
@@ -5740,7 +5740,10 @@ impl Game<'_> {
             });
         }
         if running {
-            horizon_client::spans::time("entity_portals", || self.handle_entity_portals());
+            horizon_client::spans::time("entity_portals", || {
+                self.handle_entity_portals();
+                self.handle_end_gateway_portals();
+            });
             self.items_before_mobs()?;
             // Merged, burnt, despawned or picked up.
             span("mods_leaves_flush", || self.native_leaves_flush());
@@ -5810,7 +5813,7 @@ impl Game<'_> {
             // general rows (arismoko/horizon#792), then the mobile kinds' remainder.
             self.ordered_before(ordered_tick::Batch::General)?;
             horizon_client::spans::time("tick_general", || self.tick_general())?;
-            // Orbs, primed TNT and falling blocks still to tick, in join order.
+            // Any remaining ordered entities, including late item turns.
             self.finish_ordered_ticks()?;
             horizon_client::spans::time("tick_experience", || self.tick_experience());
             // Merged, despawned or picked up.

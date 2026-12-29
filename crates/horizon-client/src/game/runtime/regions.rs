@@ -3381,7 +3381,7 @@ impl Game<'_> {
         self.tick_summoned_eyes();
         // Ordered items can move as early as the vehicles, as in `tick_world`.
         self.handle_vehicle_portals();
-        self.handle_end_gateway_portals();
+        self.handle_item_gateway_portals();
         self.ordered_before(super::ordered_tick::Batch::ArmorStands)?;
         let late_stands = self.late_armor_stand_joins();
         self.ordered.hold_after_late_stands(&late_stands);
@@ -3402,6 +3402,7 @@ impl Game<'_> {
         self.tick_rockets();
         self.tick_ominous_item_spawners();
         self.handle_entity_portals();
+        self.handle_end_gateway_portals();
         self.items_before_mobs()?;
         self.native_leaves_flush();
         self.native_joins_flush(false, 0);
@@ -9167,7 +9168,7 @@ pub(super) mod tests {
                     "minecraft:ender_pearl",
                 ));
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 a.keep_gateway_destinations();
@@ -9217,7 +9218,7 @@ pub(super) mod tests {
                     "minecraft:ender_pearl",
                 ));
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 b.run_region_tasks();
@@ -9306,7 +9307,7 @@ pub(super) mod tests {
                 ));
 
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 assert!(
