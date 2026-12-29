@@ -95,6 +95,36 @@ impl OrientedBox {
             && self.projections(&bounds.into(), |_, gap, reach| gap.abs() < reach)
     }
 
+    /// Test a lookahead segment in the part's local frame. A ray touching
+    /// only the outer face leaves the interior clear.
+    pub fn crosses_segment(&self, from: Vec3, to: Vec3) -> bool {
+        let origin = from.subtract(self.center);
+        let delta = to.subtract(from);
+        let (mut enter, mut exit) = (0.0_f64, 1.0_f64);
+        for (axis, half) in self
+            .axes
+            .into_iter()
+            .zip([self.half.x, self.half.y, self.half.z])
+        {
+            let at = axis.dot(origin);
+            let speed = axis.dot(delta);
+            if speed.abs() < 1.0e-12 {
+                if at.abs() >= half {
+                    return false;
+                }
+                continue;
+            }
+            let a = (-half - at) / speed;
+            let b = (half - at) / speed;
+            enter = enter.max(a.min(b));
+            exit = exit.min(a.max(b));
+            if enter >= exit {
+                return false;
+            }
+        }
+        true
+    }
+
     /// How far a moving block must push this part along `direction` to
     /// separate them. For overlapping boxes this is the earliest exit from
     /// any projection, including the side faces of a slanted part.
@@ -176,6 +206,39 @@ mod tests {
         assert!((beam.collide(Axis::X, &body.into(), 8.0) - distance).abs() < 1.0e-10);
         assert!((beam.collide(Axis::Z, &body.into(), -8.0) + distance).abs() < 1.0e-10);
         assert_eq!(beam.collide(Axis::Y, &body.into(), -3.0), -3.0);
+    }
+
+    #[test]
+    fn a_lookahead_ray_misses_the_empty_corner_of_a_beam() {
+        let beam = OrientedBox::new(
+            Vec3::new(0.5, 0.5, 1.8),
+            Vec3::new(2.0, 0.5, 0.125),
+            [Vec3::new(C, 0.0, C), BASIS[1], Vec3::new(-C, 0.0, C)],
+        );
+        let crosses = |z| beam.crosses_segment(Vec3::new(0.0, 0.51, z), Vec3::new(0.8, 0.51, z));
+        assert!(!crosses(0.4));
+        assert!(crosses(1.8));
+    }
+
+    #[test]
+    fn a_body_already_on_a_slope_can_step_uphill() {
+        let slope = OrientedBox::new(
+            Vec3::ZERO,
+            Vec3::new(3.0, C, 1.0),
+            [Vec3::new(C, C, 0.0), Vec3::new(-C, C, 0.0), BASIS[2]],
+        );
+        let body = Aabb::new(Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.5, 3.3, 0.5));
+        let step = crate::geometry::try_resolve_step_movement_with_boxes(
+            Vec3::new(0.1, -0.08, 0.0),
+            body,
+            0.6,
+            true,
+            &[slope],
+            &mut Vec::<crate::geometry::VoxelShape>::new(),
+            |_, _| Ok::<_, ()>(()),
+        )
+        .unwrap();
+        assert!((step.x - 0.1).abs() < 1.0e-6 && (step.y - 0.1).abs() < 1.0e-6);
     }
 
     #[test]

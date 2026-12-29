@@ -222,14 +222,13 @@ impl Solids {
         player: u32,
         [x, y, z]: [f64; 3],
         width: f32,
+        dimension: &str,
+        since: u64,
     ) -> bool {
         let half = f64::from(width) / 2.0;
         let start = self.ids.len() - self.mod_roots.len();
-        (start..self.ids.len()).any(|k| {
-            if self.own_box(k, player) {
-                return false;
-            }
-            match &boxes[k] {
+        let supports = |obstacle: &EntityObstacle| {
+            match obstacle {
                 EntityObstacle::Aligned(b) => {
                     let (lo, hi) = (b.min_position(), b.max_position());
                     (y - hi.y).abs() <= 0.0625
@@ -246,7 +245,7 @@ impl Solids {
                         Vec3::new(x - half, y + 0.0625, z - half),
                         Vec3::new(x + half, y + 0.125, z + half),
                     );
-                    if !boxes[k]
+                    if !obstacle
                         .bounds()
                         .intersects(feet.expand_towards(Vec3::new(0.0, FALL, 0.0)))
                     {
@@ -259,6 +258,25 @@ impl Solids {
                         .any(|b| b.collide(Axis::Y, &moving, FALL) > FALL)
                 }
             }
+        };
+        let level = self.levels.get(dimension);
+        (start..self.ids.len()).any(|k| {
+            if self.own_box(k, player) {
+                return false;
+            }
+            if supports(&boxes[k]) {
+                return true;
+            }
+            // A landing can have been clipped by the pose in the last update
+            // the guest received. Test each actual pose, never their union.
+            let Some(track) = level.and_then(|level| level.tracks.get(&self.ids[k])) else {
+                return false;
+            };
+            let from = track
+                .boxes
+                .partition_point(|b| b.0 <= since)
+                .saturating_sub(1);
+            track.boxes[from..].iter().any(|(_, b)| supports(b))
         })
     }
 
@@ -333,14 +351,26 @@ mod tests {
         assert_eq!(&*s.for_player(&boxes, 7), &[vanilla.clone(), other.clone()]);
         assert_eq!(&*s.for_player(&boxes, 8), &[vanilla.clone(), rider.clone()]);
         assert_eq!(&*s.for_player(&boxes, 23), &[vanilla, other]);
-        assert!(!s.mod_support(&boxes, 7, [3.0, 63.0625, 0.0], 0.6));
-        assert!(s.mod_support(&boxes, 8, [3.0, 63.0625, 0.0], 0.6));
-        assert!(!s.mod_support(&boxes, 8, [3.0, 64.0, 0.0], 0.6));
-        assert!(!s.mod_support(&boxes, 8, [0.0, 63.0625, 0.0], 0.6));
+        assert!(!s.mod_support(&boxes, 7, [3.0, 63.0625, 0.0], 0.6, "a", 1));
+        assert!(s.mod_support(&boxes, 8, [3.0, 63.0625, 0.0], 0.6, "a", 1));
+        assert!(!s.mod_support(&boxes, 8, [3.0, 64.0, 0.0], 0.6, "a", 1));
+        assert!(!s.mod_support(&boxes, 8, [0.0, 63.0625, 0.0], 0.6, "a", 1));
         // A second pass against the client's plausible positions must not put a rider back.
         s.note("a", &boxes, 1);
         assert!(s.certain("a", &boxes, 1, &rider.bounds(), 7).is_empty());
         assert!(!s.certain("a", &boxes, 1, &rider.bounds(), 8).is_empty());
+    }
+
+    #[test]
+    fn landing_on_an_old_platform_expires_when_the_new_pose_is_known() {
+        let mut s = solids(&[(1, Some(boat(3.0, 62.5))), (12, Some(boat(8.0, 62.5)))]);
+        s.mod_roots = vec![7];
+        let boxes = [boat(8.0, 62.5)];
+        let stands =
+            |since, player| s.mod_support(&boxes, player, [3.0, 63.0625, 0.0], 0.6, "a", since);
+        assert!(stands(11, 8));
+        assert!(!stands(12, 8));
+        assert!(!stands(11, 7));
     }
 
     #[test]

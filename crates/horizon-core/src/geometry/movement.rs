@@ -115,8 +115,15 @@ pub fn try_resolve_step_movement_with_boxes<S: std::borrow::Borrow<VoxelShape>, 
         collect(query, shapes)?;
         let mut heights =
             collect_step_heights_inline(step_box, shapes.as_slice(), max_step, resolved.y as f32);
+        // Separating the obstacle downward from the horizontal sweep is
+        // equivalent to lifting the mover above the contacted patch. A tilted
+        // surface can continue far above that patch outside the mover's path.
+        let sweep = step_box.expand_towards(Vec3::new(movement.x, 0.0, movement.z));
         for b in boxes {
-            let height = (b.bounds().max(Axis::Y) - step_box.min(Axis::Y)) as f32;
+            let Some(lift) = b.push_out(sweep, super::Direction::Down) else {
+                continue;
+            };
+            let height = lift as f32;
             if height >= 0.0 && height <= max_step && height != resolved.y as f32 {
                 heights.push_unique(height);
             }

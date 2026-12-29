@@ -145,12 +145,12 @@ impl Game<'_> {
                     velocity: Vec3::ZERO,
                     rotation: [yaw, pitch],
                     previous_rotation: [yaw, pitch],
+                    on_ground: false,
                     age: 0,
                     dimensions_override: None,
                     render_bounds_override: None,
                     pickable_override: None,
                     collider: None,
-                    on_ground: false,
                     fall_distance: 0.0,
                     payload_version: 0,
                     payload_bytes: Vec::new(),
@@ -464,12 +464,14 @@ impl Game<'_> {
             let rows = &mut self.resident_entities.general.rows;
             if let Some(i) = rows.iter().position(|row| row.id == id as u32) {
                 rows.update(i, |row| {
+                    row.on_ground = on_ground;
                     if path.is_some() {
                         row.position = at;
                         row.previous = at;
                     }
                     if let Some((yaw, pitch)) = rotation {
                         row.rotation = [yaw, pitch];
+                        row.previous_rotation = row.rotation;
                     }
                 });
                 return;

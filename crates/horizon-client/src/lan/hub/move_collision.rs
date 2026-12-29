@@ -236,6 +236,12 @@ impl Hub {
                 g.entity_id as u32,
                 at,
                 g.dimensions().width,
+                &g.dimension,
+                solids::heard_since(
+                    self.ticks,
+                    g.record.as_deref().and_then(|record| record.seen()),
+                    g.latency.load(std::sync::atomic::Ordering::Relaxed),
+                ),
             )
     }
 

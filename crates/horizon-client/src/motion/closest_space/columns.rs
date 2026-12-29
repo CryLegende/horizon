@@ -15,13 +15,16 @@ pub(super) fn nudge(
 ) -> [Option<f64>; 2] {
     let mut out = [None; 2];
     let (min_y, max_y) = (body.min_position().y, body.max_position().y);
-    let suffocates_at = |x: i32, z: i32| {
+    let suffocates_at = |x: i32, z: i32, start: bool| {
         let (x0, z0) = (f64::from(x), f64::from(z));
         let area = Aabb::new(
             Vec3::new(x0 + 1.0e-7, min_y + 1.0e-7, z0 + 1.0e-7),
             Vec3::new(x0 + 1.0 - 1.0e-7, max_y - 1.0e-7, z0 + 1.0 - 1.0e-7),
         );
-        mod_boxes.iter().any(|b| b.intersects(area)) || block_in(x, z, &area)
+        // Vanilla blocks and potential exits use the entire column. A mod
+        // part can start an escape only where the body actually overlaps it.
+        let occupied = if start { area.intersect(body) } else { area };
+        mod_boxes.iter().any(|b| b.intersects(occupied)) || block_in(x, z, &area)
     };
     let side = f64::from(width) * 0.35;
     let (px, pz) = (position.x, position.z);
@@ -32,7 +35,7 @@ pub(super) fn nudge(
         (px + side, pz + side),
     ] {
         let (bx, bz) = (x.floor() as i32, z.floor() as i32);
-        if !suffocates_at(bx, bz) {
+        if !suffocates_at(bx, bz, true) {
             continue;
         }
         let (xd, zd) = (x - f64::from(bx), z - f64::from(bz));
@@ -46,7 +49,7 @@ pub(super) fn nudge(
             } else {
                 (bx, bz + step)
             };
-            if distance < closest && !suffocates_at(nx, nz) {
+            if distance < closest && !suffocates_at(nx, nz, false) {
                 closest = distance;
                 chosen = Some((axis, step));
             }
@@ -123,10 +126,12 @@ mod tests {
     }
 
     #[test]
-    fn a_sliver_in_the_deflated_column_counts_but_contact_does_not() {
+    fn a_sliver_only_counts_inside_the_body() {
         let corner = |y| Aabb::new(Vec3::new(3.01, y, 5.01), Vec3::new(3.02, 66.0, 5.02));
         let walls = [(2, 5), (3, 4), (3, 6)];
-        assert_eq!(escape(&[corner(65.79)], &walls), [Some(0.1), None]);
+        assert_eq!(escape(&[corner(65.79)], &walls), [None, None]);
+        let inside = corner(65.79).move_by(Vec3::new(0.3, 0.0, 0.3));
+        assert_eq!(escape(&[inside], &walls), [Some(0.1), None]);
         assert_eq!(escape(&[corner(65.8 - 1.0e-8)], &walls), [None, None]);
         let floor = column(3.0, 5.0).move_by(Vec3::new(0.0, -2.0, 0.0));
         assert_eq!(escape(&[floor], &walls), [None, None]);

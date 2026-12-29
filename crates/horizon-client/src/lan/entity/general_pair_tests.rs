@@ -473,7 +473,15 @@ fn a_general_collider_pairs_once_then_sends_only_replacements_and_resets() {
         let rail =
             ColliderBox::new([1.0, 0.5, -2.0], [0.5, 1.0, 4.0]).rotated([1.0, 0.0, 0.0, 1.0]);
         let full = [rail; 256];
+        let riding = Riding::default();
+        let before = ServerEntity::new(&row, None, &riding);
         row.collider = CompoundCollider::new(&full);
+        let mut paired = Vec::new();
+        before
+            .pairing_bodies(&row, before.last_sent(), &riding, &mut paired)
+            .unwrap();
+        assert!(paired.iter().any(|p| matches!(p, C::CustomPayload(packet)
+            if matches!(general_entity::decode(&packet.data), Ok(general_entity::Message::Collider { id: 10, .. })))));
         assert_eq!(tick(&row), vec![full.to_vec()]);
         row.position[0] += 1.0;
         row.yaw = 75.0;
@@ -489,28 +497,33 @@ fn a_general_collider_pairs_once_then_sends_only_replacements_and_resets() {
 #[test]
 fn a_small_turn_of_a_long_arm_reaches_clients_without_angle_rounding() {
     with_declared(&[("arm", 4, 1)], || {
-        let riding = Riding::default();
-        let mut row = general_state(11, "testmod:arm", [8.0, 64.0, 8.0]);
-        row.collider = CompoundCollider::new(&[mod_api::ColliderBox::new(
-            [64.0, 0.5, 0.0],
-            [128.0, 1.0, 1.0],
-        )]);
-        let mut tracker = ServerEntity::new(&row, None, &riding);
-        let mut out = Vec::new();
-        tracker.send_changes(&row, &riding, &mut out);
-        out.clear();
-        // Both angles still pack as zero, but the end of the arm moved.
-        row.yaw = 0.125;
-        row.pitch = 0.25;
-        tracker.send_changes(&row, &riding, &mut out);
-        assert!(out.iter().any(|packet| matches!(packet,
-            C::EntityPositionSync(sync) if sync.yaw == 0.125 && sync.pitch == 0.25
-        )));
-        out.clear();
-        tracker.send_changes(&row, &riding, &mut out);
-        assert!(
-            !out.iter()
-                .any(|packet| matches!(packet, C::EntityPositionSync(_)))
-        );
+        for mounted in [false, true] {
+            let mut riding = Riding::default();
+            if mounted {
+                riding.add(9, 11);
+            }
+            let mut row = general_state(11, "testmod:arm", [8.0, 64.0, 8.0]);
+            row.collider = CompoundCollider::new(&[mod_api::ColliderBox::new(
+                [64.0, 0.5, 0.0],
+                [128.0, 1.0, 1.0],
+            )]);
+            let mut tracker = ServerEntity::new(&row, None, &riding);
+            let mut out = Vec::new();
+            tracker.send_changes(&row, &riding, &mut out);
+            out.clear();
+            // Both angles still pack as zero, but the end of the arm moved.
+            row.yaw = 0.125;
+            row.pitch = 0.25;
+            tracker.send_changes(&row, &riding, &mut out);
+            assert!(out.iter().any(|packet| matches!(packet,
+                C::EntityPositionSync(sync) if sync.yaw == 0.125 && sync.pitch == 0.25
+            )));
+            out.clear();
+            tracker.send_changes(&row, &riding, &mut out);
+            assert!(
+                !out.iter()
+                    .any(|packet| matches!(packet, C::EntityPositionSync(_)))
+            );
+        }
     });
 }
