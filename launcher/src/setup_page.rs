@@ -457,7 +457,6 @@ impl Render for Setup {
         let viewport = window.viewport_size();
         // The card's controls use the launcher's glass look and the player's accent, as the
         // launcher draws them (`crate::button` and `crate::switch` pick it from these).
-        glass_ui::set_on(t.glass);
         glass_ui::set_light(!t.dark);
         glass_ui::set_look(t.look);
         // Defer atlas frees until a frame actually painted content, not a cached-layer replay.

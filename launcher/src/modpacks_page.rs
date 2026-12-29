@@ -429,7 +429,7 @@ impl Launcher {
 
     fn pack_log_plate(&self, t: &Theme) -> Div {
         let start = self.pack_log.len().saturating_sub(LOG_SHOWN);
-        plate(t)
+        plate()
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -459,7 +459,7 @@ impl Launcher {
                 _ => t.ink,
             };
             counts = counts.child(
-                plate(&t)
+                plate()
                     .flex()
                     .flex_col()
                     .flex_1()

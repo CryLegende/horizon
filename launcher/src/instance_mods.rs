@@ -8,20 +8,17 @@
 //! asked for in one request and kept beside the image cache, the images through the Mods page's
 //! cache at the row's size), else the package's icon or the one its jar names, else a generic glyph.
 use super::*;
-use crate::a11y::A11yName;
 use crate::plate::alpha;
-use crate::shell::{c, Action};
+use crate::shell::c;
 use build_mode::ModKind;
 use horizon_launcher::browser::{
     horizon, images, installed, java, java_instance::switch_jar, modrinth, Kind as PackKind,
     SourceId,
 };
-use servers_page::Field;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use theme::night;
 
 /// A turned-off jar's suffix, which the loaders don't read.
 const OFF: &str = ".disabled";
@@ -53,12 +50,6 @@ pub(super) struct ModRow {
 }
 
 impl ModRow {
-    /// Whether it is a native mod in the format from before the SDK, which asks for no build:
-    /// its note says so ([`native_status::legacy_note`], set as the list is read).
-    pub(super) fn legacy(&self) -> bool {
-        self.error.as_deref() == Some(native_status::legacy_note())
-    }
-
     /// Its mod id when it is a native mod: one that builds, needs the native permission and has
     /// a build log. A hand-copied `.hmod` in `horizon-mods/` is not one.
     pub(super) fn native_id(&self) -> Option<&str> {
@@ -841,7 +832,7 @@ impl Launcher {
             (None, Some(image)) => tile.child(gpui::img(image).size(px(side)).rounded(px(r))),
             (None, None) => tile
                 .bg(alpha(n.card_hi, n.card_hi_alpha))
-                .child(blocks::icon("box", side * 0.5, c(n.muted))),
+                .child(parts::icon("box", side * 0.5, c(n.muted))),
         }
     }
 
@@ -931,330 +922,6 @@ impl Launcher {
         }
         self.mark_switched(!row.on, |r| r.file == row.file);
         self.instance_mods.invalidate();
-    }
-
-    /// The Mods tab: its buttons (beside the tabs) and the list.
-    pub(super) fn instance_mods_tab(&mut self, cx: &mut Context<Self>) -> (Div, Div) {
-        let t = self.theme;
-        let n = t.night;
-        let busy = self.mods.busy.is_some();
-        let updates = self.mods_updatable().len();
-        let missing = self.missing_mods();
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .children((missing > 0 && !busy).then(|| {
-                shell::action("instance-mods-remove-missing", Action::Raised, &t)
-                    .a11y_name(trf(
-                        "Remove missing ({count})",
-                        &[("count", &missing.to_string())],
-                    ))
-                    .child(shell::label(trf(
-                        "Remove missing ({count})",
-                        &[("count", &missing.to_string())],
-                    )))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.forget_missing_mods(None);
-                        cx.notify();
-                    }))
-            }))
-            .children((updates > 0 && !busy).then(|| {
-                shell::action("instance-mods-update-all", Action::Raised, &t)
-                    .a11y_name(trf(
-                        "Update all ({count})",
-                        &[("count", &updates.to_string())],
-                    ))
-                    .child(shell::label(trf(
-                        "Update all ({count})",
-                        &[("count", &updates.to_string())],
-                    )))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.mods_update_all();
-                        cx.notify();
-                    }))
-            }))
-            .child(
-                shell::action("instance-mods-add", Action::Raised, &t)
-                    .a11y_name(tr("Add mods"))
-                    .child(shell::label(tr("Add mods").to_string()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.go(Page::Mods);
-                        cx.notify();
-                    })),
-            );
-        let loader = self
-            .selected_instance()
-            .and_then(|i| i.java.as_ref())
-            .map(|j| j.loader.as_ref().map(|l| l.kind.name()));
-        let title = match loader {
-            Some(Some(loader)) => trf("{loader} mods", &[("loader", loader)]),
-            _ => tr("Horizon mods").to_string(),
-        };
-        let filter = self
-            .servers
-            .value(Field::InstanceModsFilter)
-            .trim()
-            .to_lowercase();
-        let field = self.field(Field::InstanceModsFilter, tr("Filter installed"), 240., cx);
-        let m = &self.instance_mods;
-        let rows: Vec<ModRow> = m
-            .list
-            .iter()
-            .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
-            .cloned()
-            .collect();
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .px(px(18.))
-            .py(px(14.))
-            .child(
-                shell::text(night::UI, c(n.ink))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(field);
-        let empty = |s: &str| {
-            shell::text(night::UI, c(n.muted))
-                .px(px(18.))
-                .py(px(16.))
-                .child(tr(s).to_string())
-        };
-        let rule = |row: AnyElement| div().child(row);
-        let body = if !m.listed() {
-            rule(empty("Reading the mods…").into_any_element())
-                .child(m.pending_list(&self.content_scroll.handle))
-        } else if m.list.is_empty() {
-            rule(empty("No mods yet: Add mods finds some for this instance.").into_any_element())
-        } else if rows.is_empty() {
-            rule(empty("No mod matches.").into_any_element())
-        } else {
-            let shown = (rows.len(), filter);
-            if self.instance_mods.shown != shown {
-                self.instance_mods.shown = shown;
-                self.instance_mods.cull.reset();
-            }
-            let (cull, scroll) = (
-                self.instance_mods.cull.clone(),
-                self.content_scroll.handle.clone(),
-            );
-            let native_snapshot = rows
-                .iter()
-                .any(|r| matches!(r.kind, Some((ModKind::Native, _))) && r.has_switch())
-                .then(|| self.native_row_snapshot(cx));
-            let mods_list = rows
-                .iter()
-                .any(|r| !r.missing && r.native.is_some())
-                .then(|| java::mods_list(&self.mods.home()));
-            cull.column(
-                &scroll,
-                rows.len(),
-                0.,
-                |_| false,
-                |i| {
-                    rule(
-                        self.mod_row(
-                            rows[i].clone(),
-                            native_snapshot.as_ref(),
-                            mods_list.as_deref(),
-                            busy,
-                            cx,
-                        )
-                        .into_any_element(),
-                    )
-                },
-            )
-        };
-        let native = self.mods.java.is_none()
-            && (native_status::asks_for_build(
-                self.instance_mods
-                    .list
-                    .iter()
-                    .filter_map(|r| r.native.as_ref()),
-            ) || self.instance_mods.list.iter().any(|r| {
-                !r.legacy()
-                    && r.entry
-                        .as_ref()
-                        .is_some_and(|e| native_status::is_native_file(&e.file))
-            }));
-        let build = native.then(|| self.native_build(cx)).flatten();
-        let card = plate::cut(
-            night::PIXEL_CORNER,
-            2,
-            // Nearly opaque: a list reads over the sunset.
-            Some(alpha(n.card, 0.94)),
-        )
-        .flex()
-        .flex_col()
-        .child(header)
-        .children(build)
-        .child(body);
-        (
-            actions,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .children(self.mods_busy_plate())
-                .child(card),
-        )
-    }
-
-    fn mod_row(
-        &mut self,
-        row: ModRow,
-        native_snapshot: Option<&build_mode::NativeRowSnapshot>,
-        mods_list: Option<&str>,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let t = self.theme;
-        let n = t.night;
-        let icon = self.mod_icon(
-            row.entry.as_ref(),
-            row.icon.clone(),
-            40.,
-            night::RADIUS_CONTROL,
-        );
-        let chip = row
-            .kind
-            .as_ref()
-            .filter(|(kind, _)| *kind == ModKind::Native)
-            // Its menu can turn the mod off: not from a row that may not switch that id.
-            .filter(|_| row.has_switch())
-            .and_then(|(_, id)| native_snapshot.and_then(|snap| self.route_chip_in(id, snap, cx)));
-        let controls = if row.missing {
-            // A missing file has nothing to switch: its one action is Remove.
-            let doomed = row.clone();
-            let remove = shell::action(
-                SharedString::from(format!("mod-remove-missing-{}", row.file)),
-                Action::Raised,
-                &t,
-            )
-            .a11y_name(trf("Remove {name}", &[("name", &row.name)]))
-            .child(shell::label(tr("Remove").to_string()));
-            div().child(match busy {
-                true => remove.opacity(theme::DISABLED),
-                false => remove.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.forget_missing_mods(Some(&doomed.file));
-                    cx.notify();
-                })),
-            })
-        } else if let Some(native) = &row.native {
-            self.native_mod_actions(native, mods_list, busy, cx)
-        } else {
-            let switch_row = row.clone();
-            div().child(
-                switch(format!("mod-switch-{}", row.file), row.on, &t).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.switch_mod(&switch_row);
-                        cx.notify();
-                    },
-                )),
-            )
-        };
-        let source = if row.missing {
-            tr("File missing").to_string()
-        } else if let Some(error) = &row.error {
-            error.clone()
-        } else if let Some(origin) = row.native.as_ref().and_then(|n| n.origin.as_ref()) {
-            trf("from GitHub: {source}", &[("source", &origin.label())])
-        } else {
-            match &row.entry {
-                Some(e) if e.dependency => trf(
-                    "{source} · needed by another mod",
-                    &[("source", e.source.label())],
-                ),
-                Some(e) => e.source.label().to_string(),
-                None => trf(
-                    "Local file · {file}",
-                    &[("file", row.file.trim_start_matches("mods/"))],
-                ),
-            }
-        };
-        let update = row.entry.as_ref().filter(|_| !row.missing).and_then(|e| {
-            let key = (e.source, e.project.clone());
-            let offer = self.mods.updates.get(&key)?.clone();
-            let (source, id): (SourceId, String) = key;
-            let chip = div()
-                .id(SharedString::from(format!("mod-update-{id}")))
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(24.))
-                .px(px(10.))
-                .rounded(px(night::RADIUS_CONTROL))
-                .bg(alpha(n.warn, 0.16))
-                .cursor_pointer()
-                .hover(move |s| s.bg(alpha(n.warn, 0.26)))
-                .child(
-                    shell::text(night::CAPTION, c(n.warn))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(match offer.back {
-                            true => offer.label(),
-                            false => trf("Update {version}", &[("version", &offer.number)]),
-                        }),
-                );
-            Some(match busy {
-                true => chip.opacity(theme::DISABLED),
-                false => chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mods_install(crate::mods_page::InstallRequest::Installed(
-                        source,
-                        id.clone(),
-                    ));
-                    cx.notify();
-                })),
-            })
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .px(px(18.))
-            .py(px(12.))
-            .child(icon)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(6.))
-                            .child(
-                                shell::text(night::UI, c(n.ink))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.name.clone()),
-                            )
-                            .child(shell::text(night::CAPTION, c(n.muted)).child(row.version)),
-                    )
-                    .child(
-                        shell::text(
-                            night::CAPTION,
-                            c(if row.missing {
-                                n.warn
-                            } else if row.error.is_some() {
-                                n.danger
-                            } else {
-                                n.muted
-                            }),
-                        )
-                        .truncate()
-                        .child(source),
-                    ),
-            )
-            .children(row.kind.as_ref().map(|(kind, _)| self.kind_badge(*kind)))
-            .children(chip)
-            .children(self.internals_chip(&row.file, &row.internals))
-            .children(update)
-            .child(controls)
     }
 }
 

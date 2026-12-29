@@ -19,7 +19,7 @@ impl Render for Launcher {
         if std::mem::take(&mut self.restyle) || tinted {
             self.theme = self.settings_theme(window);
         }
-        glass_ui::set_on(self.theme.glass);
+        glass_ui::begin_frame();
         glass_ui::set_light(!self.theme.dark);
         glass::set_light(!self.theme.dark);
         self.look = self.theme.look;
@@ -33,7 +33,7 @@ impl Render for Launcher {
         let performance = self.settings.performance();
         // Performance mode's plates are solid: no glass, no blur, nothing sampled from the scene.
         // So are an OLED theme's, over its own black sky.
-        let sunset = self.theme.glass && self.theme.dark && self.theme.scene;
+        let sunset = self.theme.dark && self.theme.scene;
         glass::set_plain(
             performance || (self.theme.dark && !self.theme.scene),
             self.theme.edge,
@@ -64,15 +64,15 @@ impl Render for Launcher {
         self.window_width = f32::from(size.width);
         self.window_long_side = f32::from(size.width).max(f32::from(size.height));
         self.scale_factor = window.scale_factor();
-        let shown = if t.glass && self.page == Page::Settings {
+        let shown = if self.page == Page::Settings {
             self.behind
         } else {
             self.page
         };
         let open_sky = self.on_open_sky(cx);
+        let fills = self.fills_window(cx);
         let content = match shown {
             Page::Play => self.play_page(cx),
-            Page::Versions => self.versions_page(cx),
             Page::Mods => self.mods_page(cx),
             Page::Servers => self.servers_page(cx),
             Page::Wardrobe => self.wardrobe_page(cx),
@@ -88,7 +88,13 @@ impl Render for Launcher {
             // Home fills the window's height.
             .flex()
             .flex_col()
-            .child(content.flex_none().min_w_0().when(open_sky, |d| d.flex_1()))
+            .child(
+                content
+                    .flex_none()
+                    .min_w_0()
+                    .when(fills, |d| d.flex_1().min_h_0()),
+            )
+            .when(fills && !open_sky, |d| d.h_full())
             // Marks frames that actually paint content (including non-glass themes) so retired
             // atlas images are only freed after a real paint, not a cached-layer replay (#23953).
             .child(glass::content_paint_ack())
@@ -178,21 +184,17 @@ impl Render for Launcher {
                             .w_full()
                             .min_w_0()
                             .when(open_sky, |d| d.min_h_full())
+                            .when(fills && !open_sky, |d| d.h_full())
                             .px(px(if open_sky {
                                 frame::MARGIN
                             } else {
                                 theme::PAGE_GUTTER
                             }))
                             // Level with the glass look's sidebar.
-                            .pt(px(match self.page {
-                                _ if t.glass => frame::MARGIN,
-                                Page::Play => 0.,
-                                _ => 28.,
-                            }))
-                            .pb(px(if open_sky { frame::MARGIN } else { 48. }))
+                            .pt(px(frame::MARGIN))
+                            .pb(px(if fills { frame::MARGIN } else { 48. }))
                             .child(content),
                     ),
-                &t,
                 // A scrolled page is drawn from its layer, not
                 // rendered: the Mods page's card asks, once the
                 // offset has moved, whether it must follow. This hears
@@ -236,20 +238,7 @@ impl Render for Launcher {
             .min_h_0()
             .child(self.rubber_lift(cx));
         // Dark: the glass frame over the scene; Light keeps the night one over the dawn.
-        let frame = if t.glass {
-            self.glass_frame(page, cx)
-        } else {
-            let (topbar, sidebar) = (self.topbar(cx), self.sidebar(window, cx));
-            div().relative().flex().size_full().child(sidebar).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(topbar)
-                    .child(page),
-            )
-        };
+        let frame = self.glass_frame(page, cx);
         let mut root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -315,13 +304,11 @@ impl Render for Launcher {
         if let Some(dialog) = self.instance_dialog(cx) {
             root = root.child(dialog);
         }
-        if t.glass {
-            // Settings eases in over the page it opened from, and back out as it closes.
-            let open = self.page == Page::Settings;
-            let p = motion::toward("settings-dialog", open, motion::PAGE);
-            if open || p > 0. {
-                root = root.child(self.settings_dialog(p, !open, cx));
-            }
+        // Settings eases in over the page it opened from, and back out as it closes.
+        let open = self.page == Page::Settings;
+        let p = motion::toward("settings-dialog", open, motion::PAGE);
+        if open || p > 0. {
+            root = root.child(self.settings_dialog(p, !open, cx));
         }
         if let Some(panel) = self.native_log_panel(cx) {
             root = root.child(panel);

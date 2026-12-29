@@ -12,8 +12,6 @@ use super::*;
 use crate::glass_ui::{self as ui, white};
 use horizon_theme::glass::{fill, ink, radius};
 
-/// The index of Updates in [`SECTIONS`], for deep-linking straight to Settings → Updates.
-pub(super) const UPDATES_SECTION: usize = 3;
 /// The index of Accounts in [`SECTIONS`], for Manage accounts.
 pub(super) const ACCOUNTS_SECTION: usize = 2;
 
@@ -72,7 +70,7 @@ const INDEX: [&[&str]; 10] = [
         "Update mods automatically",
         "Memory",
     ],
-    &["Proxy", "Custom Certificate"],
+    &["Proxy", "Custom certificate"],
     &["Storage", "Disk space", "Cache"],
     &["Data collection", "Telemetry", "Crash reports"],
     &["No AI", "Agents", "MCP"],
@@ -347,7 +345,7 @@ impl Launcher {
 
     /// Escape closes the Settings dialog, back to the page under it.
     pub(super) fn settings_escape(&mut self) -> bool {
-        if self.theme.glass && self.page == Page::Settings {
+        if self.page == Page::Settings {
             self.go(self.behind);
             return true;
         }
@@ -565,13 +563,11 @@ impl Launcher {
         };
         let wardrobe = (self.wardrobe_shown())
             .then(|| page_row("settings-wardrobe", tr("Wardrobe"), Page::Wardrobe));
-        let versions = page_row("settings-versions", tr("Versions"), Page::Versions);
         let account = section(ACCOUNTS_SECTION)
             .child(self.glass_account(cx))
             .children(wardrobe);
         let updates = section(3)
             .child(self.update_tiles(b.horizon, b.horizon_action, b.launcher, b.launcher_action))
-            .child(versions)
             .child(index_row(
                 0,
                 tr("Install new versions automatically"),
@@ -621,11 +617,11 @@ impl Launcher {
             .child(self.language_row(cx))
             .child(self.while_playing_row(n, cx));
         let network = section(5)
-            .child(self.proxy_row(n, cx))
-            .child(self.cert_row(n + 1, cx));
+            .child(self.proxy_row(cx))
+            .child(self.cert_row(cx));
         let game = section(4)
-            .child(self.game_architecture_row(n, cx))
-            .child(self.game_args_row(n + 1, cx))
+            .child(self.game_architecture_row(cx))
+            .child(self.game_args_row(cx))
             .child(self.mods_auto_update_row(cx));
         let ai = section(8)
             .child(self.no_ai_row(n, cx))
@@ -891,7 +887,6 @@ mod search_tests {
 
     #[test]
     fn section_constants_match_their_entries() {
-        assert_eq!(SECTIONS[super::UPDATES_SECTION].0, "Updates");
         assert_eq!(SECTIONS[super::ACCOUNTS_SECTION].0, "Accounts");
     }
 

@@ -4,19 +4,17 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use horizon_launcher_scenery::{art, glass, rain, scene, sky};
-mod blocks_chrome;
-mod blocks_play;
-mod blocks_settings;
-mod blocks_versions;
 mod launcher_messages;
 mod launcher_play;
 mod launcher_render;
 mod launcher_setup;
+mod local_builds;
+mod play_page;
+mod settings_rows;
 mod widgets;
 pub(crate) use widgets::*;
 mod a11y;
 mod agents_page;
-mod blocks;
 mod build_mode;
 mod cli;
 mod cli_tools;
@@ -47,7 +45,6 @@ mod glass_resume;
 mod glass_settings;
 mod glass_sheet;
 mod glass_shot_blur;
-mod glass_smp;
 mod glass_storage;
 mod glass_toast;
 mod glass_ui;
@@ -80,11 +77,11 @@ mod native_consent;
 mod native_log_page;
 mod native_registry_consent;
 mod new_instance;
-mod notes_cache;
 mod owner_page;
 mod packs_page;
 mod pad_nav;
 mod partner;
+mod parts;
 mod perf;
 mod picture_cache;
 mod plate;
@@ -141,7 +138,6 @@ use theme::Theme;
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Play,
-    Versions,
     /// Mods, resource packs and modpacks (imported ones and the browser's).
     Mods,
     Servers,
@@ -154,7 +150,7 @@ enum Page {
 }
 
 impl Page {
-    /// `HORIZON_LAUNCHER_PAGE=mods` (or `modpacks`, `resourcepacks`, `shaders`, `servers`, `versions`,
+    /// `HORIZON_LAUNCHER_PAGE=mods` (or `modpacks`, `resourcepacks`, `shaders`, `servers`,
     /// `settings`) opens on that page, for screenshots; Home otherwise (`getting-ready`: Home
     /// preparing, `home::getting_ready_preview`; `sign-in`: the owner gate's sheet with a
     /// made-up code, `owner_page::sign_in_preview`; `new-instance`: Home with the New instance
@@ -165,7 +161,6 @@ impl Page {
             Ok("servers") => Page::Servers,
             Ok("wardrobe") if horizon_cosmetics::forced() => Page::Wardrobe,
             Ok("shop") if horizon_cosmetics::forced() => Page::Shop,
-            Ok("versions") => Page::Versions,
             Ok("settings") => Page::Settings,
             _ => Page::Play,
         };
@@ -179,13 +174,12 @@ impl Page {
 
     /// Every page, with its name and icon: the top bar shows all but Settings, which has its
     /// own button.
-    const ALL: [(Page, &'static str, &'static str); 7] = [
+    const ALL: [(Page, &'static str, &'static str); 6] = [
         (Page::Play, "Home", "home"),
         (Page::Mods, "Mods", "package"),
         (Page::Servers, "Servers", "server"),
         (Page::Wardrobe, "Wardrobe", "user"),
         (Page::Shop, "Shop", "bag"),
-        (Page::Versions, "Versions", "archive"),
         (Page::Settings, "Settings", "sliders"),
     ];
 
@@ -292,25 +286,16 @@ struct Launcher {
     settings_query: line_edit::LineEdit,
     settings_query_focus: FocusHandle,
     settings_query_focused: bool,
-    /// The tags whose "What's new" the glass Versions page shows open; None is the newest's.
+    /// The releases whose "What's new" the list shows open; None is the newest's.
     whats_new_open: Option<std::collections::HashSet<String>>,
-    /// Explicit open/closed choice per Minecraft version on the Versions page (#23669).
-    /// Absent entries use the default (current open, earlier closed unless an error is shown).
-    versions_open: HashMap<String, bool>,
     /// The page the glass Settings is on (`glass_settings`).
     settings_marked: usize,
-    /// Window-space top of the Blocky Settings "Updates" heading, for scrolling straight to it.
-    blocks_updates_top: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
-    /// The Game version dropdown of the instance dialog and sheet is open.
-    version_menu: bool,
-    /// The instance dialog's Minecraft version picker is open (#23669).
-    minecraft_menu: bool,
+    /// The instance dialog and sheet list the older releases too.
+    older_versions: bool,
     /// The instance sheet's Storage: which instance was measured, and its size once known.
     sheet_size: Option<(String, Option<u64>)>,
     /// The Mods page's project card, kept in view beside its list.
     mods_sticky: sticky::Sticky,
-    /// The rows of the page's long list (Versions) last drawn.
-    long_list: cull::Cull,
     updates: Updates,
     checked: Option<Instant>,
     /// An update check is in flight (its thread has not answered yet): the
@@ -449,12 +434,8 @@ struct Launcher {
     /// The top bar's Build log panel (`native_log_page.rs`).
     native_log: native_log_page::NativeLog,
     confirm_remove: Option<String>,
-    /// The releases whose patch notes the Versions page shows open.
-    notes_open: std::collections::HashSet<String>,
-    /// Release notes parsed from `releases`, for the patch log and Patch notes.
-    notes: notes_cache::NotesCache,
-    /// Versions cards whose "Technical details" are open.
-    technical_open: std::collections::HashSet<String>,
+    /// The releases whose notes show every change.
+    all_notes: std::collections::HashSet<String>,
     picker: glass_home::PickerState,
     /// Settings' any-colour swatch shows the hue strip (the glass look).
     accent_strip: bool,
@@ -595,9 +576,6 @@ struct Launcher {
     /// Another such crash of it shows the crash notice with "Prepare again" instead, so a
     /// preparation that can't help never loops.
     auto_prepared: Option<String>,
-    /// Join a friend: the code typed on the Play page, and the one the game
-    /// starting now joins.
-    friend_code: line_edit::LineEdit,
     friend_focused: bool,
     friend_focus: FocusHandle,
     /// The window's width at the last frame: Home's head lays out by it, as the mockup's `xl`.
@@ -808,26 +786,8 @@ impl Launcher {
         from_releases.or_else(|| self.installed_minecraft.get(tag).map(String::as_str))
     }
 
-    /// Whether a build in an earlier Minecraft group or `Other builds` must remain visible on
-    /// the Versions page even when the outdated-versions opt-in is off.
-    pub(crate) fn keep_version_row(&self, tag: &str) -> bool {
-        self.installed.iter().any(|t| t == tag)
-            || self.removing.iter().any(|t| t == tag)
-            || self.installing.as_ref().is_some_and(|(t, _)| t == tag)
-            || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
-            || self
-                .instances
-                .list
-                .iter()
-                .any(|i| i.java.is_none() && i.version.as_deref() == Some(tag))
-    }
-
-    /// Records an actionable version error and clears any explicit fold choice on that
-    /// version's Minecraft group so the error is immediately surfaced.
+    /// Records an actionable version error.
     pub(crate) fn record_install_error(&mut self, tag: String, error: String) {
-        if let Some(mc) = self.minecraft_of_tag(&tag).map(str::to_owned) {
-            self.versions_open.remove(&mc);
-        }
         self.install_error = Some((tag, error));
     }
 }

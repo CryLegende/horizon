@@ -114,7 +114,7 @@ impl Launcher {
         let body = self
             .collection
             .welcome_scroll
-            .wrap(body, &t)
+            .wrap(body)
             .flex_1()
             .min_h_0()
             .child(fade);

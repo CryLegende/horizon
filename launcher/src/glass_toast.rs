@@ -64,15 +64,11 @@ impl Launcher {
 
     /// The toast, over every page and screen.
     pub(super) fn toast_float(&self) -> Option<Div> {
-        let t = self.theme;
         let (said, _, leaving) = current()?;
         let p = shown(leaving);
-        let (toast, line) = if t.glass {
+        let (toast, line) = {
             let line = ui::text(13., FontWeight::NORMAL, ink::FULL).text_color(white(ink::FULL));
             (crate::glass::float(20.), line)
-        } else {
-            let toast = plate(&t).bg(t.page);
-            (toast, text(theme::LABEL).text_color(t.ink))
         };
         Some(
             div()

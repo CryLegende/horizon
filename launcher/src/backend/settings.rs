@@ -991,7 +991,7 @@ mod tests {
         let mut window = Settings {
             theme: Some("first_light".into()),
             accent: Accent::RED,
-            theme_accents: [("nord".into(), Accent::BLUE)].into(),
+            theme_accents: [("sunrise".into(), Accent::BLUE)].into(),
             ..Settings::default()
         };
         window.save_in(dir).unwrap();
@@ -1000,7 +1000,7 @@ mod tests {
             saved
                 .theme_accents
                 .insert("first_light".into(), Accent::RED);
-            saved.theme = Some("nord".into());
+            saved.theme = Some("sunrise".into());
             saved.accent = Accent::BLUE;
             Ok(true)
         })
@@ -1010,7 +1010,7 @@ mod tests {
         window.save_changes_in(dir, &mut baseline).unwrap();
 
         let saved = Settings::load_from(&dir.join("settings.json"));
-        assert_eq!(saved.theme.as_deref(), Some("nord"));
+        assert_eq!(saved.theme.as_deref(), Some("sunrise"));
         assert_eq!(saved.accent, Accent::BLUE);
         assert_eq!(
             starting_accent(Some("first_light"), &saved.theme_accents),
@@ -1027,14 +1027,14 @@ mod tests {
         let mut window = Settings {
             theme: Some("first_light".into()),
             accent: Accent::RED,
-            theme_accents: [("nord".into(), Accent::BLUE)].into(),
+            theme_accents: [("sunrise".into(), Accent::BLUE)].into(),
             ..Settings::default()
         };
         window.save_in(dir).unwrap();
         let mut baseline = window.clone();
         Settings::edit_in(dir, |saved| {
             saved.accent = Accent::GREEN;
-            saved.theme_accents.insert("nord".into(), Accent::TEAL);
+            saved.theme_accents.insert("sunrise".into(), Accent::TEAL);
             Ok(true)
         })
         .unwrap();
@@ -1042,12 +1042,12 @@ mod tests {
         window
             .theme_accents
             .insert("first_light".into(), Accent::RED);
-        window.theme = Some("nord".into());
+        window.theme = Some("sunrise".into());
         window.accent = Accent::BLUE;
         window.save_changes_in(dir, &mut baseline).unwrap();
 
         let saved = Settings::load_from(&dir.join("settings.json"));
-        assert_eq!(saved.theme.as_deref(), Some("nord"));
+        assert_eq!(saved.theme.as_deref(), Some("sunrise"));
         assert_eq!(saved.accent, Accent::TEAL);
         assert_eq!(window.accent, Accent::TEAL);
         assert_eq!(
@@ -1062,11 +1062,11 @@ mod tests {
 
         let home = tempfile::tempdir().unwrap();
         let dir = home.path();
-        // Back on nord, which still remembers the color it had when it was last left.
+        // Back on sunrise, which still remembers the color it had when it was last left.
         let mut window = Settings {
-            theme: Some("nord".into()),
+            theme: Some("sunrise".into()),
             accent: Accent::BLUE,
-            theme_accents: [("nord".into(), Accent::BLUE)].into(),
+            theme_accents: [("sunrise".into(), Accent::BLUE)].into(),
             ..Settings::default()
         };
         window.save_in(dir).unwrap();
@@ -1184,7 +1184,7 @@ mod tests {
         let s = Settings::parse(
             r##"{"game_args":"--x","proxy":42,"keep_versions":"many","ping_off":"no",
                 "partner_seen_secs":-3,"minecraft_dir":7,
-                "native_mod_consents":{"maps":["aaa"],"hud":"bbb"},"theme":"nord"}"##,
+                "native_mod_consents":{"maps":["aaa"],"hud":"bbb"},"theme":"sunrise"}"##,
         );
         assert_eq!(s.game_args, "--x");
         assert_eq!(s.proxy, None);
@@ -1192,7 +1192,7 @@ mod tests {
         assert!(!s.ping_off);
         assert_eq!(s.partner_seen_secs, 0);
         assert_eq!(s.minecraft_dir, None);
-        assert_eq!(s.theme.as_deref(), Some("nord"));
+        assert_eq!(s.theme.as_deref(), Some("sunrise"));
         assert_eq!(s.native_mod_consents.len(), 1);
         assert!(s.native_mod_consents["maps"].contains("aaa"));
         // A mistyped migration flag counts as migrated, never as not-yet-migrated.

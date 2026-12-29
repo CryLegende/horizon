@@ -65,7 +65,7 @@ impl Launcher {
                                 ui::quiet_icon(
                                     "instance-mods-find",
                                     Some("search-01"),
-                                    tr("Find Mods"),
+                                    tr("Find mods"),
                                     38.,
                                     &t,
                                 )
@@ -75,7 +75,7 @@ impl Launcher {
                                 ui::quiet_icon(
                                     "instance-mods-add",
                                     Some("plus-sign"),
-                                    tr("Add Mods"),
+                                    tr("Add mods"),
                                     38.,
                                     &t,
                                 )
@@ -195,7 +195,7 @@ impl Launcher {
                         ui::quiet_icon(
                             "instance-mods-find",
                             Some("search-01"),
-                            tr("Find Mods"),
+                            tr("Find mods"),
                             36.,
                             &t,
                         )
@@ -205,7 +205,7 @@ impl Launcher {
                         ui::quiet_icon(
                             "instance-mods-add",
                             Some("plus-sign"),
-                            tr("Add Mods"),
+                            tr("Add mods"),
                             36.,
                             &t,
                         )

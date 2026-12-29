@@ -529,11 +529,7 @@ pub(super) fn picture(image: Option<gpui::ImageSource>, fallback: &'static str) 
 
 /// Why an action failed, in the menu's Delete red, over the list.
 pub(super) fn danger_line(message: String) -> Div {
-    div().px(px(12.)).pb(px(8.)).child(
-        ui::text(13., FontWeight::NORMAL, ink::FULL)
-            .text_color(ui::danger())
-            .child(message),
-    )
+    div().px(px(12.)).pb(px(8.)).child(ui::error_line(message))
 }
 
 /// A destructive button's second step (the menu's "Click again to delete"): its red text on

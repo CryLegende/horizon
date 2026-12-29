@@ -62,8 +62,8 @@ impl Launcher {
             )
         };
         let (find_label, add_label) = match kind {
-            PackKind::Resource => (tr("Find Resource Packs"), tr("Add Resource Packs")),
-            PackKind::Shader => (tr("Find Shaders"), tr("Add Shaders")),
+            PackKind::Resource => (tr("Find resource packs"), tr("Add resource packs")),
+            PackKind::Shader => (tr("Find shaders"), tr("Add shaders")),
         };
         if count == 0 {
             return Some(
@@ -344,13 +344,7 @@ impl Launcher {
                 )
         });
         let error = match (&self.screenshots.note, self.screenshots.viewing) {
-            (Some(Err(e)), None) => Some(
-                div().mt(px(8.)).child(
-                    ui::text(13., FontWeight::NORMAL, ink::FULL)
-                        .text_color(ui::danger())
-                        .child(e.clone()),
-                ),
-            ),
+            (Some(Err(e)), None) => Some(div().mt(px(8.)).child(ui::error_line(e.clone()))),
             _ => None,
         };
         Some(

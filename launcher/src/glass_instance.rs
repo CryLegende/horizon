@@ -1002,10 +1002,7 @@ impl Launcher {
             .bg(white(0.03))
             // Why Create failed takes the folder's place, by the buttons.
             .child(match error {
-                Some(e) => ui::text(13., FontWeight::NORMAL, ink::FULL)
-                    .min_w_0()
-                    .text_color(ui::danger())
-                    .child(e),
+                Some(e) => ui::error_line(e),
                 None => ui::text(13., FontWeight::NORMAL, ink::FAINT)
                     .min_w_0()
                     .truncate()

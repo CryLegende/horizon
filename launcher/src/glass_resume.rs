@@ -17,6 +17,8 @@ use std::time::SystemTime;
 const CHIPS: usize = 4;
 const CHIPS_NARROW: usize = 3;
 const CHIP: f32 = 44.;
+/// The widest a recent place's pill gets, however long its server's address.
+const CHIP_MAX: f32 = 230.;
 const BAR: f32 = 108.;
 const BAR_RADIUS: f32 = 28.;
 const NEWS: f32 = 290.;
@@ -57,6 +59,14 @@ impl Entry {
 
 fn unnamed(server: &Server) -> bool {
     server.name.trim().is_empty() || server.name == UNNAMED
+}
+
+/// `word` as it reads on its own, not inside a sentence: "Today".
+fn capitalized(word: String) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// A day in a line of text: "today", "yesterday", "Friday" within the week, then "Oct 31".
@@ -133,10 +143,15 @@ impl Launcher {
         } else {
             self.page
         };
-        self.theme.glass
-            && shown == Page::Play
-            && !self.sheet_open()
-            && self.open_home_tab(cx) == HomeTab::Overview
+        shown == Page::Play && !self.sheet_open() && self.open_home_tab(cx) == HomeTab::Overview
+    }
+
+    /// Whether the page is as tall as the window: the open sky, and the log.
+    pub(super) fn fills_window(&mut self, cx: &mut Context<Self>) -> bool {
+        self.on_open_sky(cx)
+            || (self.page == Page::Play
+                && !self.sheet_open()
+                && self.open_home_tab(cx) == HomeTab::Console)
     }
 
     /// Home: `notices`, then the open tab.
@@ -152,16 +167,20 @@ impl Launcher {
             return page.child(self.open_sky(cx));
         }
         let body = self.home_tab_body(tab, cx);
-        page.child(
+        // The log takes the rest of the window; other tabs are as long as what they hold.
+        let fills = tab == HomeTab::Console;
+        page.when(fills, |d| d.min_h_0()).child(
             crate::glass::plate(radius::PANEL)
                 .p(px(16.))
                 .min_h(px(320.))
+                .when(fills, |d| d.flex().flex_col().flex_1())
                 .child(
                     div()
                         .relative()
                         .flex()
                         .flex_col()
                         .gap(px(12.))
+                        .when(fills, |d| d.flex_1().min_h_0())
                         .children(body),
                 ),
         )
@@ -533,6 +552,7 @@ impl Launcher {
         };
         crate::glass::plate(CHIP / 2.)
             .min_w_0()
+            .max_w(px(CHIP_MAX))
             .h(px(CHIP))
             .child(chip)
     }
@@ -610,7 +630,7 @@ impl Launcher {
             .text_size(px(14.))
             .text_color(ui::accent_text())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.go(Page::Versions);
+                this.open_version_list();
                 cx.notify();
             }));
         crate::glass::plate(24.)
@@ -656,7 +676,7 @@ impl Launcher {
                                     .child(
                                         ui::text(14., FontWeight::NORMAL, ink::BODY)
                                             .flex_none()
-                                            .child(day_word(one.day)),
+                                            .child(capitalized(day_word(one.day))),
                                     ),
                             )
                             .child(
@@ -693,7 +713,7 @@ impl Launcher {
             )
             .child(ui::icon("arrow-right-01", 15., white(ink::BODY)))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.go(Page::Versions);
+                this.open_version_list();
                 cx.notify();
             }));
         crate::glass::plate(20.)

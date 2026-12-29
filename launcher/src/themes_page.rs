@@ -282,56 +282,6 @@ impl Launcher {
         themes::background(&backend::data_dir(), self.settings.background.as_deref())
     }
 
-    pub(super) fn accent_row(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let mut swatches = div().flex().gap(px(6.));
-        for accent in Accent::ALL {
-            let face = Theme::for_appearance(
-                backend::Appearance::Dark,
-                accent,
-                gpui::WindowAppearance::Dark,
-            )
-            .face;
-            let chosen = self.settings.accent == accent;
-            swatches = swatches.child(
-                keyboard(
-                    div().id(SharedString::from(format!("accent-{}", accent.name()))),
-                    &t,
-                )
-                .size(px(SWATCH))
-                .bg(face)
-                .cursor_pointer()
-                .when(chosen, |d| {
-                    d.flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().size(px(8.)).bg(t.on_face))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.settings.accent = accent;
-                    this.save_settings();
-                    this.theme = this.settings_theme(window);
-                    cx.notify();
-                })),
-            );
-        }
-        index_row(
-            0,
-            tr("Accent colour"),
-            None,
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(swatches)
-                    .child(self.hue_strip(0., &t, cx))
-                    .into_any_element(),
-            ),
-            &t,
-        )
-    }
-
     /// The glass look's accent row (the mockup's): its seven swatches, the any-colour swatch
     /// (a click shows the hue strip under them, the browser's colour picker in the mockup) and
     /// the hex field, which takes the colour as soon as it is one.
@@ -945,7 +895,7 @@ mod tests {
     fn reset_look_keeps_what_is_not_the_look() {
         let mut s = Settings {
             accent: Accent::custom(120.),
-            theme: Some("nord".into()),
+            theme: Some("taiga".into()),
             glass: Some(3.),
             blur: Some(9.),
             background: Some("mine.png".into()),

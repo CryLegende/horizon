@@ -190,8 +190,7 @@ The opening, then Play ([clip](docs/opening.webm)):
   instance id inside it, so a rename doesn't lose it. `horizon-launcher instance shortcut
   [instance] [--remove]`; `HORIZON_LAUNCHER_DESKTOP` points it at another folder.
 - **Steam shortcuts on Linux**. Edit an instance and choose **Add to Steam** for that
-  instance or for Horizon Launcher. In the blocky look, use the Instance row on Home.
-  The shortcut uses the selected [Microsoft account](../docs/microsoft-account.md).
+  instance or for Horizon Launcher. The shortcut uses the selected [Microsoft account](../docs/microsoft-account.md).
   On SteamOS with one Steam account, Horizon asks the running client to import new
   shortcuts through the same desktop action as Dolphin. Check the library to confirm.
   For other native Linux installations, multiple profiles, or any change to an existing
@@ -296,7 +295,7 @@ page `servers.json` (the list), `servers/<name>/` (the servers created there) an
   does an imported build. Older
   Nightlies are removed once nothing plays them. Worlds are never touched: they live in the game's
   folder, not in a version's. The last week's Nightlies (`nightly-<date>`), the `vX.Y.Z`
-  releases and the old Alpha pre-releases stay on the Versions page to install by hand, never as
+  releases and the old Alpha pre-releases stay in the release list (Instance settings → Installation) to install by hand, never as
   an update. The "Nightly builds" setting and its `nightly` key are gone (an old key is ignored);
   its "Nightly" instance stays and keeps following the Nightly. The `update_channel` and
   `beta_builds` keys older launchers wrote are ignored and dropped on the next save.

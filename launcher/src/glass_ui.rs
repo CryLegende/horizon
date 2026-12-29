@@ -18,7 +18,6 @@ use std::rc::Rc;
 
 thread_local! {
     /// Whether this frame's pages draw the glass look (the dark appearance).
-    static ON: Cell<bool> = const { Cell::new(false) };
     /// The look's colours for the player's accent.
     static LOOK: Cell<Glass> = Cell::new(Glass::default_look());
     /// Whether the rows being built go in a Settings card ([`flat_rows`]).
@@ -277,14 +276,8 @@ pub fn wide_field(field: Stateful<Div>, focused: bool) -> Stateful<Div> {
         .relative()
 }
 
-/// Whether the pages being built draw the glass look: helpers with no theme at hand ask.
-pub fn on() -> bool {
-    ON.get()
-}
-
 /// Set as each frame's pages start being built.
-pub fn set_on(on: bool) {
-    ON.set(on);
+pub fn begin_frame() {
     BACKS.set(0);
 }
 
@@ -1179,6 +1172,24 @@ pub fn list_tools() -> Div {
         .pb(px(8.))
 }
 
+/// Why something failed, where it was asked for: the one look of an error inside a card, a
+/// dialog or a form. A failure that stands on its own is a `notice`.
+pub fn error_line(message: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .min_w_0()
+        .child(icon("information-circle", 16., danger()).mt(px(1.)))
+        .child(
+            text(13., FontWeight::MEDIUM, 1.)
+                .flex_1()
+                .min_w_0()
+                .text_color(danger())
+                .child(message.into()),
+        )
+}
+
 /// A tab's line while it has nothing to list (`Empty`): 14 px, white at 60 %, `px-3 py-10`.
 pub fn empty() -> Div {
     text(14., FontWeight::NORMAL, ink::NOTE)
@@ -1748,14 +1759,13 @@ mod tabular_shaping_tests {
 #[cfg(test)]
 mod rounded_clip_tests {
     use super::*;
-    use crate::{blocks, profile_heads, progress_bar, Theme};
+    use crate::{parts, profile_heads, progress_bar, Theme};
     use gpui::{Context, Render, TestAppContext};
 
     struct Shown(fn(&Theme) -> Div);
 
     impl Render for Shown {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            set_on(true);
             (self.0)(&Theme::for_appearance(
                 horizon_launcher::backend::Appearance::Dark,
                 Default::default(),
@@ -1835,7 +1845,7 @@ mod rounded_clip_tests {
                 .child(progress_button("clip-some", "Installing", Some(0.4), 36.))
                 .child(progress_button("clip-none", "Installing", None, 36.))
                 .child(progress_bar(Some((0.2, 0.4)), t))
-                .child(blocks::slot(None, "Sodium", 40., 8., t))
+                .child(parts::slot(None, "Sodium", 40., 8., t))
                 .child(heads.draw(None, 26., 7., 1., t))
                 .child(
                     div()

@@ -402,7 +402,7 @@ impl Launcher {
             MemorySaved::Error(e) => text(theme::CAPTION).text_color(t.danger).child(e.clone()),
         });
         Some(
-            blocks::panel(&t)
+            parts::panel()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
@@ -415,7 +415,7 @@ impl Launcher {
                         .items_center()
                         .justify_between()
                         .child(
-                            blocks::pixel(16., FontWeight::MEDIUM)
+                            parts::pixel(16., FontWeight::MEDIUM)
                                 .text_color(t.ink)
                                 .child(tr("Maximum memory")),
                         )
@@ -541,167 +541,6 @@ impl Launcher {
                 ),
             )
             .px_0(),
-        )
-    }
-
-    /// The Linux switches this computer can use: GameMode and MangoHud when installed, the
-    /// dedicated GPU with two cards.
-    fn linux_switches(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let found = self.launch.as_ref()?.found;
-        let now = self.selected_instance()?.launch.clone();
-        let gpu_about = match found.nvidia {
-            true => "NVIDIA render offload: __NV_PRIME_RENDER_OFFLOAD and its Vulkan layer.",
-            false => "Mesa's DRI_PRIME=1, so Vulkan picks the other card.",
-        };
-        let mut list = div().flex().flex_col().gap(px(10.));
-        for (toggle, shown, on, label, about) in [
-            (
-                Toggle::GameMode,
-                found.gamemode,
-                now.gamemode,
-                "GameMode",
-                "Feral's gamemoderun: CPU and scheduler tuned while you play.",
-            ),
-            (
-                Toggle::MangoHud,
-                found.mangohud,
-                now.mangohud,
-                "MangoHud",
-                "The frame time, CPU and GPU overlay.",
-            ),
-            (
-                Toggle::Gpu,
-                found.two_gpus,
-                now.dedicated_gpu,
-                "Dedicated graphics card",
-                gpu_about,
-            ),
-        ] {
-            if !shown {
-                continue;
-            }
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("launch-switch-{label}")))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .child(switch(
-                        SharedString::from(format!("launch-switch-{label}-s")),
-                        on,
-                        &t,
-                    ))
-                    .child(text(theme::LABEL).text_color(t.ink_soft).child(tr(label)))
-                    .child(text(theme::CAPTION).text_color(t.muted).child(tr(about)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.flip(toggle);
-                        cx.notify();
-                    })),
-            );
-        }
-        found.any().then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(caps(tr("On this computer")).text_color(t.muted))
-                .child(list)
-        })
-    }
-
-    /// The panel under the Instance row, while open for the selected instance.
-    pub(super) fn launch_panel(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let selected = self.selected_instance().map(|i| i.id.clone());
-        if self.launch.as_ref().map(|p| &p.instance) != selected.as_ref() {
-            self.launch = None;
-        }
-        let saved = self.launch.as_ref()?.saved.clone();
-        let row = |this: &mut Self,
-                   cx: &mut Context<Self>,
-                   label: &'static str,
-                   field: Field,
-                   placeholder: &'static str,
-                   about: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(caps(tr(label)).text_color(t.muted))
-                .child(this.field(field, tr(placeholder), 520., cx))
-                .child(text(theme::CAPTION).text_color(t.muted).child(tr(about)))
-        };
-        let pre = row(
-            self,
-            cx,
-            "Before the game",
-            Field::PreLaunch,
-            "For example ./backup.sh",
-            "A shell command, run in the instance's folder. The game starts only if it succeeds.",
-        );
-        let wrapper = row(
-            self,
-            cx,
-            "Run the game through",
-            Field::Wrapper,
-            "For example nice -n 5",
-            "A program and its arguments; the game's command line goes after them.",
-        );
-        let env = row(
-            self,
-            cx,
-            "Environment variables",
-            Field::LaunchEnv,
-            "For example NAME=value OTHER=\"two words\"",
-            "For the game and the commands; INST_NAME, INST_DIR and the other instance variables are set too.",
-        );
-        let post = row(
-            self,
-            cx,
-            "After the game",
-            Field::PostExit,
-            "For example ./backup.sh",
-            "A shell command, run in the instance's folder once the game has exited.",
-        );
-        let save = button("launch-save", "Save", Kind::Secondary, &t).on_click(cx.listener(
-            |this, _: &ClickEvent, _, cx| {
-                this.save_launch();
-                cx.notify();
-            },
-        ));
-        let result = saved.map(|s| match s {
-            Ok(Some(what)) => text(theme::CAPTION)
-                .text_color(t.muted)
-                .child(trf("Saved: the next Play {what}.", &[("what", &what)])),
-            Ok(None) => text(theme::CAPTION)
-                .text_color(t.muted)
-                .child(tr("Saved: nothing runs around the game.")),
-            Err(e) => text(theme::CAPTION).text_color(t.danger).child(e),
-        });
-        Some(
-            plate(&t)
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .px(px(14.))
-                .py(px(12.))
-                .ml(px(40.))
-                .child(caps(tr("When it starts")).text_color(t.muted))
-                .child(pre)
-                .child(wrapper)
-                .child(env)
-                .child(post)
-                .children(self.linux_switches(cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(save)
-                        .children(result),
-                ),
         )
     }
 }

@@ -579,7 +579,7 @@ impl Launcher {
             .flex_1()
             .min_w_0()
             .child(head)
-            .child(self.servers.create_scroll.wrap(body, &t).flex_1().min_h_0())
+            .child(self.servers.create_scroll.wrap(body).flex_1().min_h_0())
             .child(self.create_foot(cx))
     }
 
@@ -772,11 +772,10 @@ impl Launcher {
             let last = self.servers.job_log.back().cloned().unwrap_or_default();
             Some(ui::card_note(format!("{} {last}", tr("Creating…"))).truncate())
         } else if let Some(p) = &self.servers.problem {
-            Some(foot_status(p.message.clone().into(), ui::danger()))
+            Some(foot_status(p.message.clone().into()))
         } else if missing {
             Some(foot_status(
                 tr("Tick the EULA box to create the server.").into(),
-                ui::danger(),
             ))
         } else {
             None
@@ -866,14 +865,12 @@ impl Launcher {
 /// across the foot, wrapping over at most two lines with an ellipsis, so however long the
 /// message is the foot keeps its height (#16086: sharing the EULA's row squeezed the message
 /// into a column a word wide, and its wrap swallowed the dialog's body).
-fn foot_status(message: SharedString, color: Hsla) -> Div {
-    ui::text(13., FontWeight::NORMAL, ink::FULL)
-        .text_color(color)
+fn foot_status(message: SharedString) -> Div {
+    ui::error_line(message)
         .debug_selector(|| "create-foot-status".into())
         .w_full()
         .line_clamp(2)
         .text_ellipsis()
-        .child(message)
 }
 
 /// The foot: the message on its own row, then the EULA and its link on the left, the buttons on
@@ -956,7 +953,7 @@ mod foot_layout {
             div().w(px(760.)).child(create_foot_row(
                 agree,
                 read,
-                Some(foot_status(self.message.clone(), ui::danger())),
+                Some(foot_status(self.message.clone())),
                 buttons,
             ))
         }

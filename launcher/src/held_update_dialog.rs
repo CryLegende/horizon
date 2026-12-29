@@ -370,11 +370,7 @@ impl Launcher {
                         }))
                 })),
         };
-        let plate = if t.glass {
-            crate::glass_ui::dialog_plate(radius::MODAL)
-        } else {
-            plate(&t).bg(t.surface).rounded(px(16.)).shadow_lg()
-        };
+        let plate = crate::glass_ui::dialog_plate(radius::MODAL);
         Some(
             div()
                 .track_focus(&self.held.focus)
@@ -474,11 +470,7 @@ impl Launcher {
                 cx.notify();
             }))
         });
-        let shell = if t.glass {
-            crate::glass::plate(radius::PANEL)
-        } else {
-            plate(&t)
-        };
+        let shell = crate::glass::plate(radius::PANEL);
         Some(
             shell
                 .flex()

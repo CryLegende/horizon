@@ -96,15 +96,15 @@ pub(super) fn colour_of(i: &Instance) -> Option<u32> {
 /// The ways to look at a tab: what is there, what can be found. None for one with only itself.
 fn ways_of(tab: HomeTab) -> Vec<(&'static str, To)> {
     let find = |kind| (tr("Browse"), To::Find(kind));
-    let installed = (tr("Installed"), To::Tab(tab));
+    let manage = (tr("Manage"), To::Tab(tab));
     match tab {
         HomeTab::Mods => vec![
-            installed,
+            manage,
             find(Find::Mod),
             (tr("Modpacks"), To::Find(Find::Modpack)),
         ],
-        HomeTab::Packs => vec![installed, find(Find::ResourcePack)],
-        HomeTab::Shaders => vec![installed, find(Find::Shader)],
+        HomeTab::Packs => vec![manage, find(Find::ResourcePack)],
+        HomeTab::Shaders => vec![manage, find(Find::Shader)],
         HomeTab::Worlds => vec![
             (tr("Worlds"), To::Tab(tab)),
             (tr("Data packs"), To::Find(Find::DataPack)),
@@ -117,8 +117,10 @@ fn ways_of(tab: HomeTab) -> Vec<(&'static str, To)> {
     }
 }
 
-/// A row of the sidebar, `lit` while what it leads to is shown.
+/// A row of the sidebar, `lit` while what it leads to is shown. Its light fades over from the row
+/// left to the one opened.
 fn sidebar_row(id: String, name: &'static str, icon: &'static str, lit: bool) -> Stateful<Div> {
+    let glow = motion::settle(&id, lit, horizon_theme::MOVE);
     div()
         .id(SharedString::from(id))
         .flex()
@@ -129,7 +131,7 @@ fn sidebar_row(id: String, name: &'static str, icon: &'static str, lit: bool) ->
         .pl(px(4.))
         .pr(px(8.))
         .rounded_full()
-        .when(lit, |d| d.bg(ui::accent().opacity(0.16)))
+        .bg(ui::accent().opacity(0.34 * glow))
         .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
         .child(
             div()
@@ -139,8 +141,16 @@ fn sidebar_row(id: String, name: &'static str, icon: &'static str, lit: bool) ->
                 .justify_center()
                 .size(px(30.))
                 .rounded_full()
-                .bg(ui::accent().opacity(0.12))
-                .child(ui::icon(icon, 16., ui::accent_text())),
+                .bg(ui::accent().opacity(if lit { 1. } else { 0.12 }))
+                .child(ui::icon(
+                    icon,
+                    16.,
+                    if lit {
+                        gpui::rgb(ui::look().on_accent).into()
+                    } else {
+                        ui::accent_text()
+                    },
+                )),
         )
         .child(
             ui::text(14.5, FontWeight::SEMIBOLD, ink::FULL)
@@ -168,6 +178,12 @@ fn title_lines(words: &[f32], space: f32, room: f32) -> usize {
 }
 
 impl Launcher {
+    /// Whether `event` is the press that just closed a menu from outside it (on the menu's
+    /// own button): the button then leaves the menu closed instead of opening it again.
+    pub(crate) fn closed_by_this_press(&mut self, event: &ClickEvent) -> bool {
+        closed_by_press(self.menu_closed_at.take(), event)
+    }
+
     /// The sidebar, and `page` beside it, or the instance's settings while they are open.
     pub(super) fn glass_frame(&mut self, page: Div, cx: &mut Context<Self>) -> Div {
         self.load_packs();
@@ -184,10 +200,17 @@ impl Launcher {
             .items_center()
             .gap(px(12.))
             .children(icon)
-            .child(self.sidebar_name(room - 90., cx).flex_1().min_w_0());
-        let played = (self.selected_instance())
-            .map(instances_page::time_played)
-            .unwrap_or_default();
+            .child(
+                self.sidebar_name(room - 90., cx)
+                    .flex_1()
+                    .min_w_0()
+                    .children(self.sidebar_plays().map(|line| {
+                        ui::text(13., FontWeight::NORMAL, ink::QUIET)
+                            .mt(px(2.))
+                            .truncate()
+                            .child(line)
+                    })),
+            );
         let play = self.sidebar_play(cx);
         let rows = self.sidebar_rows(cx);
         let foot = self.sidebar_foot(room, cx);
@@ -199,11 +222,6 @@ impl Launcher {
                 .size_full()
                 .p(px(PADDING))
                 .child(head)
-                .child(
-                    ui::text(13.5, FontWeight::NORMAL, ink::STRONG)
-                        .mt(px(10.))
-                        .child(played),
-                )
                 .child(div().flex().mt(px(14.)).children(play))
                 .child(crate::pad_nav::viewport_scope(rows))
                 .child(foot.pt(px(8.))),
@@ -282,6 +300,25 @@ impl Launcher {
             .child(div().relative().children(self.glass_instance_menu(cx)))
     }
 
+    /// The selected instance's game: its loader or Vanilla with the Minecraft version, or
+    /// Horizon's build and the Minecraft it plays.
+    fn sidebar_plays(&self) -> Option<String> {
+        let instance = self.selected_instance()?;
+        if let Some(java) = &instance.java {
+            let loader = java.loader.as_ref().map_or("Vanilla", |l| l.kind.name());
+            return Some(format!("{loader} {}", java.minecraft));
+        }
+        let Some(tag) = self.version_of(instance) else {
+            return Some(tr("No version installed").to_string());
+        };
+        let build = horizon_launcher::nightly::commit_of(tag)
+            .map_or_else(|| self.version_label(tag), str::to_owned);
+        Some(match self.minecraft_of_tag(tag) {
+            Some(minecraft) => format!("Horizon {build} · {minecraft}"),
+            None => format!("Horizon {build}"),
+        })
+    }
+
     /// Play for the selected instance, on any page; None while no version is installed.
     fn sidebar_play(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let java = self.selected_instance().is_some_and(|i| i.java.is_some());
@@ -322,8 +359,9 @@ impl Launcher {
             let row = sidebar_row(format!("sidebar-{tab:?}"), name, icon, lit);
             rows = rows.child(self.leads(row, To::Tab(tab), cx));
             let ways = ways_of(tab);
-            if lit && !ways.is_empty() {
-                rows = rows.child(self.sidebar_ways(format!("ways-{tab:?}"), ways, now, cx));
+            if !ways.is_empty() {
+                rows =
+                    rows.children(self.sidebar_ways(format!("ways-{tab:?}"), lit, ways, now, cx));
             }
         }
         let Some(instance) = self.selected_instance().cloned() else {
@@ -336,23 +374,26 @@ impl Launcher {
             sheet,
         );
         rows = rows.child(self.leads(row, To::Sheet(SheetTab::General), cx));
-        if sheet {
-            let ways = SheetTab::shown(&instance)
-                .map(|tab| (tr(tab.about().0), To::Sheet(tab)))
-                .collect();
-            rows = rows.child(self.sidebar_ways("ways-settings".into(), ways, now, cx));
-        }
-        rows
+        let ways = SheetTab::shown(&instance)
+            .map(|tab| (tr(tab.about().0), To::Sheet(tab)))
+            .collect();
+        rows.children(self.sidebar_ways("ways-settings".into(), sheet, ways, now, cx))
     }
 
-    /// The `ways` to look at an open row, dropped down under it and in line with it.
+    /// The `ways` to look at a row, dropped down under it and in line with it while it is
+    /// `open`; they fold away again after.
     fn sidebar_ways(
         &self,
         key: String,
+        open: bool,
         ways: Vec<(&'static str, To)>,
         now: To,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<Div> {
+        let shown = motion::settle(&key, open, horizon_theme::MOVE);
+        if shown <= 0. {
+            return None;
+        }
         let unsaved = self.sheet_changes();
         let high = ways.len() as f32 * (WAY + 2.) + 6.;
         let list = div()
@@ -374,7 +415,9 @@ impl Launcher {
                     .pl(px(44.))
                     .pr(px(10.))
                     .rounded(px(9.))
-                    .when(lit, |d| d.bg(white(0.08)))
+                    .bg(white(
+                        0.08 * motion::settle(&format!("{key}-{way}"), lit, horizon_theme::MOVE),
+                    ))
                     .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
                     .child(
                         div()
@@ -407,16 +450,14 @@ impl Launcher {
                     });
                 self.leads(el, to, cx)
             }));
-        div()
-            .flex_none()
-            .cut_straight()
-            .child(list)
-            .with_animation(
-                SharedString::from(key),
-                motion::eased(horizon_theme::QUICK),
-                move |d, t| d.h(px(high * t)).opacity(t),
-            )
-            .into_any_element()
+        Some(
+            div()
+                .flex_none()
+                .cut_straight()
+                .h(px(high * shown))
+                .opacity(shown)
+                .child(list),
+        )
     }
 
     /// `el`, leading to `to` when pressed.
@@ -441,6 +482,10 @@ impl Launcher {
                 match to {
                     To::Sheet(_) => {}
                     To::Tab(tab) => {
+                        // Home's tabs share a page: fade the new one in, as between pages.
+                        if this.home_tab != tab && this.page == Page::Play {
+                            this.switches += 1;
+                        }
                         this.home_tab = tab;
                         this.go(Page::Play);
                     }
@@ -467,14 +512,17 @@ impl Launcher {
         let name = self.who_plays().0;
         let font = horizon_theme::glass::FONT;
         let wide = ui::text_width(cx, &name, font, 14., FontWeight::SEMIBOLD);
-        let account = self.sidebar_account(wide > room - REST, cx);
+        let account = if self.accounts.selected().is_none() {
+            self.sidebar_sign_in(cx)
+        } else {
+            self.sidebar_account(wide > room - REST, cx)
+        };
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
             .child(account)
-            .children(self.sidebar_sign_in(cx))
             .child(div().flex_1())
             .child(self.sidebar_settings(cx))
     }
@@ -485,8 +533,7 @@ impl Launcher {
         let (name, _) = self.who_plays();
         let face = self.accounts.selected().map(|a| a.uuid.clone());
         let open = self.account_menu;
-        // Signed out, the chip is only the face: the sign-in button beside it says it once.
-        let signed_in = face.is_some() && !tight;
+        let signed_in = !tight;
         let chip =
             div()
                 .id("account")
@@ -522,15 +569,7 @@ impl Launcher {
                         ))),
                 )
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    if this.closed_by_this_press(event) {
-                        return;
-                    }
-                    this.account_menu = !this.account_menu;
-                    if this.account_menu {
-                        this.accounts = Accounts::load();
-                        this.load_profile_heads();
-                    }
-                    cx.notify();
+                    this.toggle_account_menu(event, cx);
                 }));
         div()
             .relative()
@@ -538,29 +577,74 @@ impl Launcher {
             .children(self.glass_account_menu(cx))
     }
 
-    /// Signing in with Microsoft, while nobody is.
-    fn sidebar_sign_in(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        self.accounts.selected().is_none().then(|| {
-            keyboard(
+    /// Signed out, one chip for the player: Sign in with Microsoft, and the arrow to the menu.
+    fn sidebar_sign_in(&mut self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let open = self.account_menu;
+        let sign_in = div()
+            .id("sidebar-sign-in")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h_full()
+            .pl(px(12.))
+            .pr(px(8.))
+            .rounded_l(px(radius::ROW))
+            .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
+            .cursor_pointer()
+            .child(microsoft::logo(16.))
+            .child(ui::text(14., FontWeight::SEMIBOLD, ink::FULL).child(tr("Sign in")))
+            .tooltip(ui::tip(tr("Sign in with Microsoft")))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.start_sign_in();
+                cx.notify();
+            }));
+        let menu = div()
+            .id("account")
+            .flex()
+            .items_center()
+            .h_full()
+            .px(px(8.))
+            .rounded_r(px(radius::ROW))
+            .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
+            .cursor_pointer()
+            .child(
+                ui::icon("arrow-down-01", 16., white(ink::FAINT)).with_transformation(
+                    gpui::Transformation::rotate(gpui::radians(if open {
+                        std::f32::consts::PI
+                    } else {
+                        0.
+                    })),
+                ),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                this.toggle_account_menu(event, cx);
+            }));
+        div()
+            .relative()
+            .child(
                 div()
-                    .id("sidebar-sign-in")
                     .flex()
                     .items_center()
                     .h(px(40.))
-                    .px(px(14.))
                     .rounded(px(radius::ROW))
                     .bg(white(fill::BUTTON))
-                    .hover(|s| s.bg(white(fill::BUTTON_HOVER)))
-                    .cursor_pointer()
-                    .child(microsoft::logo(16.))
-                    .tooltip(ui::tip(tr("Sign in with Microsoft")))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.start_sign_in();
-                        cx.notify();
-                    })),
-                &self.theme,
+                    .child(keyboard(sign_in, &t))
+                    .child(keyboard(menu, &t)),
             )
-        })
+            .children(self.glass_account_menu(cx))
+    }
+
+    fn toggle_account_menu(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {
+        if self.closed_by_this_press(event) {
+            return;
+        }
+        self.account_menu = !self.account_menu;
+        if self.account_menu {
+            self.accounts = Accounts::load();
+            self.load_profile_heads();
+        }
+        cx.notify();
     }
 
     /// Settings, with a dot while the launcher's own update waits.
@@ -576,7 +660,7 @@ impl Launcher {
                 ui::icon_button(
                     "sidebar-settings",
                     tr("Settings"),
-                    "sliders-horizontal",
+                    "settings-02",
                     40.,
                     19.,
                     radius::ROW,

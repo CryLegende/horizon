@@ -344,14 +344,7 @@ impl Launcher {
                 .justify_center()
                 .bg(crate::glass_ui::scrim())
                 .child(
-                    if t.glass {
-                        crate::glass_ui::dialog_plate(horizon_theme::glass::radius::MODAL)
-                    } else {
-                        plate(&t)
-                            .bg(t.surface)
-                            .rounded(px(16.))
-                            .shadow_lg()
-                    }
+                    crate::glass_ui::dialog_plate(horizon_theme::glass::radius::MODAL)
                     .w(px(520.))
                     .p(px(28.))
                     .flex()
@@ -410,14 +403,6 @@ impl Launcher {
                         ),
                 ),
         )
-    }
-
-    /// Prepares the selected version, its Minecraft files from the player's install or, for an
-    /// owner who asks, from Mojang.
-    pub(crate) fn prepare(&mut self, from: backend::MinecraftFrom) {
-        if let Some(tag) = self.selected().cloned() {
-            self.prepare_version(tag, from);
-        }
     }
 
     /// Whether `tag`, and the version whose files it prepares (a native build's base), are still
@@ -1317,27 +1302,6 @@ impl Launcher {
         self.sign_in_state = None;
         self.sign_in_target = None;
         self.sign_in_restart_failed = None;
-    }
-
-    pub(crate) fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut paths))) = paths.await {
-                if let Some(path) = paths.pop() {
-                    let _ = this.update(cx, |this, cx| {
-                        this.settings.minecraft_dir = Some(path);
-                        this.save_settings();
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
     }
 }
 

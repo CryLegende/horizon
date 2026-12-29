@@ -92,7 +92,7 @@ impl Launcher {
                 .text_color(t.ink)
                 .children(s.lines().map(|l| div().child(l.to_owned())))
         };
-        let mut section = plate(&t)
+        let mut section = plate()
             .flex()
             .flex_col()
             .gap(px(12.))

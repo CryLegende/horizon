@@ -102,7 +102,7 @@ impl Launcher {
                 line(tr("Asking Mojang for its versions…").into(), ink::QUIET),
             ),
             VersionList::Failed(e) => list_box("mc-versions", 208.)
-                .child(line(e.clone(), ink::FULL).text_color(ui::danger())),
+                .child(ui::error_line(e.clone()).px(px(16.)).py(px(24.))),
             VersionList::Ready(versions) => {
                 let rows: Vec<_> = versions
                     .of(choice.snapshots, choice.old)

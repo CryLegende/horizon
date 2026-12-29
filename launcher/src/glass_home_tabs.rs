@@ -40,7 +40,7 @@ pub(super) fn tab_label(tab: HomeTab) -> (&'static str, &'static str) {
     match tab {
         HomeTab::Overview => (tr("Home"), "clock"),
         HomeTab::Mods => (tr("Mods"), "puzzle"),
-        HomeTab::Packs => (tr("Resource Packs"), "package-01"),
+        HomeTab::Packs => (tr("Resource packs"), "package-01"),
         HomeTab::Shaders => (tr("Shaders"), "flash"),
         HomeTab::Worlds => (tr("Worlds"), "earth"),
         HomeTab::Multiplayer => (tr("Servers"), "user-multiple-02"),

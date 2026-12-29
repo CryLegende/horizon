@@ -422,7 +422,7 @@ impl Launcher {
         };
         let (url, open) = (found.source_url(), found.source_url());
         let install = found.clone();
-        plate(&t)
+        plate()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -490,7 +490,7 @@ impl Launcher {
                 },
             )),
         );
-        plate(&t)
+        plate()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -532,7 +532,7 @@ impl Launcher {
             plan.clone(),
             home.to_owned(),
         );
-        plate(&t)
+        plate()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -695,14 +695,14 @@ impl Launcher {
             })
         });
         if native {
-            right = right.child(blocks::badge(tr("NATIVE"), t.muted, &t));
+            right = right.child(parts::badge(tr("NATIVE"), t.muted, &t));
         }
         // Canceling its prompt turns `mod.<id>` off: only a row that may switch it asks.
         if native && row.switch && self.settings.native_mods_allowed_at.is_none() {
             let id = row.id.clone();
             let display_name = display_name.clone();
             right = right
-                .child(blocks::badge(tr("Needs permission"), t.muted, &t))
+                .child(parts::badge(tr("Needs permission"), t.muted, &t))
                 .child(
                     button(
                         SharedString::from(format!("native-allow-{id}")),
@@ -776,7 +776,7 @@ impl Launcher {
             (None, None) => trf("Local file · {file}", &[("file", &row.file)]),
         };
         slot_row(
-            Some(blocks::slot(None, &row.id, 40., slot_radius(), &t)),
+            Some(parts::slot(None, &row.id, 40., slot_radius(), &t)),
             row.id.clone(),
             Some(
                 div()

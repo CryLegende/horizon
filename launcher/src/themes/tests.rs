@@ -11,12 +11,7 @@ fn blend(top: u32, under: u32, alpha: f32) -> u32 {
 
 #[test]
 fn every_accent_reads_as_well_as_the_violet() {
-    for base in [
-        NIGHT.blocks(),
-        DAWN.blocks(),
-        NORD_DARK.blocks(),
-        TAIGA_NIGHT.blocks(),
-    ] {
+    for base in [NIGHT.blocks(), DAWN.blocks(), TAIGA_NIGHT.blocks()] {
         for accent in Accent::ALL
             .into_iter()
             .chain((0..720).map(|i| Accent::custom(i as f32 * 0.5)))
@@ -215,5 +210,5 @@ fn each_theme_brings_back_its_own_accent() {
         Accent::PINK
     );
     // The older themes keep their ids.
-    assert!(theme(Some("first_light")).is_some() && theme(Some("nord")).is_some());
+    assert!(theme(Some("first_light")).is_some());
 }

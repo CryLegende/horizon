@@ -212,26 +212,6 @@ impl Launcher {
         draft.changed(saved)
     }
 
-    /// What `instance` plays, as its rows and the sheet's head name it: "Nightly · 514ecf9", or
-    /// "26.3 · Fabric" for a Java one.
-    pub(super) fn sheet_version(&self, instance: &Instance) -> String {
-        match &instance.java {
-            Some(java) => match &java.loader {
-                Some(loader) => format!(
-                    "{} · {} {}",
-                    java.minecraft,
-                    loader.kind.name(),
-                    loader.version
-                ),
-                None => java.minecraft.clone(),
-            },
-            None => instance.version.as_deref().map_or_else(
-                || tr("Latest version").to_string(),
-                |tag| self.version_label(tag),
-            ),
-        }
-    }
-
     /// The sheet, while the instance dialog edits an instance.
     pub(super) fn instance_sheet(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let t = self.theme;
@@ -370,11 +350,7 @@ impl Launcher {
             .pb(px(24.))
             // Why Save failed takes the folder's place.
             .child(match error {
-                Some(e) => ui::text(13., FontWeight::NORMAL, ink::FULL)
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(ui::danger())
-                    .child(e),
+                Some(e) => ui::error_line(e).flex_1(),
                 None => div().flex_1(),
             })
             .child(
@@ -398,10 +374,10 @@ impl Launcher {
             .flex_col()
             .size_full()
             // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
-            .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_h_0())
+            .child(self.sheet_scroll.wrap(pane).flex_1().min_h_0())
             .child(foot)
             .with_animation(
-                ElementId::named_usize("sheet-in", 0),
+                ElementId::named_usize("sheet-in", tab as usize),
                 motion::eased(motion::POP),
                 |d, p| d.opacity(p).top(px(motion::PAGE_RISE * (1. - p))),
             );
@@ -418,7 +394,7 @@ impl Launcher {
 
     /// Whether the settings of an instance are open in place of the page.
     pub(super) fn sheet_open(&self) -> bool {
-        self.theme.glass && (self.instances.dialog.as_ref()).is_some_and(|d| d.editing.is_some())
+        (self.instances.dialog.as_ref()).is_some_and(|d| d.editing.is_some())
     }
 
     /// Closes the instance's settings to show something else. False while they stay: they hold

@@ -141,7 +141,7 @@ fn run_launcher() {
     // The GPU's texture limit, which caps the pictures made from disk (`picture_cache`).
     horizon_launcher::pictures::probe_gpu_limit();
     gpui_platform::application()
-        .with_assets(blocks::Assets)
+        .with_assets(parts::Assets)
         // `move`: the closure owns `setup_window`; `run` wants it to outlive this frame.
         .run(move |cx: &mut App| {
             add_fonts(cx);

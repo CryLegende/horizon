@@ -123,7 +123,6 @@ fn tabular_demo() -> gpui::Div {
 }
 
 pub fn render(t: &Theme) -> gpui::Div {
-    ui::set_on(true);
     ui::set_light(false);
     crate::glass::set_light(false);
     ui::set_look(Glass::default_look());

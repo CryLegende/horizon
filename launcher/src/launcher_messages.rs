@@ -77,7 +77,7 @@ impl Launcher {
                 changed = true;
             }
             Some(perf::Step::Scroll) => {
-                self.go(Page::Versions);
+                self.go(Page::Mods);
                 changed = true;
             }
             Some(perf::Step::Quit) => cx.quit(),
@@ -100,12 +100,12 @@ impl Launcher {
                     }
                     self.releases =
                         r.map_or_else(Load::Failed, |catalog| Load::Ready(catalog.builds));
+                    self.note_releases();
                     if ok {
                         // Nightlies of one day are ordered by when they came out, known now, and
                         // installed builds name their Minecraft version where the list doesn't.
                         self.refresh_installed();
                     }
-                    self.notes.clear();
                     self.stale_list = stale_list();
                 }
                 Msg::StableRetry(next) => {
@@ -115,7 +115,10 @@ impl Launcher {
                         self.stable_install = Some(next);
                     }
                 }
-                Msg::ReleaseNotes(notes) => self.release_notes = notes,
+                Msg::ReleaseNotes(notes) => {
+                    self.release_notes = notes;
+                    self.note_releases();
+                }
                 Msg::Links(links) => {
                     // The official server may have moved: its list entry and its count follow.
                     self.multiplayer.stale();

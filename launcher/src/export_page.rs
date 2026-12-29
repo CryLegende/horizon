@@ -199,7 +199,7 @@ impl Launcher {
             None => None,
         };
         Some(
-            plate(&t)
+            plate()
                 .flex()
                 .flex_col()
                 .gap(px(12.))

@@ -99,13 +99,6 @@ pub(super) enum Tab {
     Backups,
 }
 
-const TABS: [(Tab, &str); 4] = [
-    (Tab::Overview, "Overview"),
-    (Tab::Players, "Players"),
-    (Tab::Settings, "Settings"),
-    (Tab::Backups, "Backups"),
-];
-
 const MODES: [(&str, &str); 3] = [
     ("survival", "Survival"),
     ("creative", "Creative"),
@@ -215,14 +208,6 @@ impl Servers {
             }
             None => tr("Stopped").to_string(),
         }
-    }
-
-    pub(super) fn sidebar_list(&self) -> Option<&[Entry]> {
-        self.loaded.then_some(&self.list[..])
-    }
-
-    pub(super) fn is_up(&self, dir: &std::path::Path) -> bool {
-        self.statuses.get(dir).is_some_and(|s| s.phase == "running")
     }
 }
 
@@ -524,9 +509,7 @@ impl Launcher {
     /// Called with the launcher's other work: what the background sent, and the next status poll.
     pub(super) fn servers_tick(&mut self) -> bool {
         // The glass page shows how friends reach the server beside it, whatever the tab.
-        let overview = self.page == Page::Servers
-            && self.servers.open.is_some()
-            && (self.servers.tab == Tab::Overview || self.theme.glass);
+        let overview = self.page == Page::Servers && self.servers.open.is_some();
         let mut changed = self.internet_tick(overview);
         while let Ok(event) = self.servers.rx.try_recv() {
             changed |= self.servers_event_and_ports(event);
@@ -799,39 +782,6 @@ impl Launcher {
         });
     }
 
-    fn stop_server(&mut self) {
-        let Some(dir) = self.servers.open.clone() else {
-            return;
-        };
-        self.server_job("Stopping", move |log| {
-            // The running server's API first; when it can't be reached or refuses, the CLI,
-            // whose error is the job's.
-            let via_api = servers::Api::open(&dir)
-                .is_some_and(|api| api.call("POST", "/api/v1/stop", None).is_ok());
-            if via_api {
-                return Ok(String::new());
-            }
-            servers::run_streamed(&dir, &["stop"], log).map(|_| String::new())
-        });
-    }
-
-    fn restart_server(&mut self) {
-        let Some(dir) = self.servers.open.clone() else {
-            return;
-        };
-        let tx = self.tx.clone();
-        self.server_job("Restarting", move |log| {
-            // The running server's API first; when it can't be reached or refuses, the CLI,
-            // whose error is the job's.
-            let via_api = servers::Api::open(&dir)
-                .is_some_and(|api| api.call("POST", "/api/v1/restart", None).is_ok());
-            if via_api {
-                return Ok(String::new());
-            }
-            run_managed_server(&tx, &dir, &["restart"], log).map(|_| String::new())
-        });
-    }
-
     fn fix(&mut self, fix: Fix, cx: &mut Context<Self>) {
         if matches!(fix, Fix::Prepare(_)) && self.servers.setup_busy() {
             return;
@@ -886,68 +836,52 @@ impl Launcher {
         self.focus_handle(Field::Name, cx);
         self.servers.focus_soon = Some(Field::Name);
         let worlds = servers::player_worlds();
-        let name = if self.servers.list.is_empty() {
-            "My server".to_string()
-        } else {
-            format!("Server {}", self.servers.list.len() + 1)
-        };
         // The glass dialog starts with an empty name (its placeholder says the default) and the
         // player as the first friend.
-        let glass = self.theme.glass;
         let own = own_name(&self.accounts).unwrap_or_default();
-        self.servers
-            .text(Field::Name)
-            .set(if glass { String::new() } else { name });
-        self.servers.selected = (!glass).then_some(Field::Name);
+        self.servers.text(Field::Name).set(String::new());
+        self.servers.selected = None;
         self.servers.text(Field::Seed).set(String::new());
-        self.servers
-            .text(Field::Players)
-            .set(if glass { String::new() } else { own.clone() });
-        let friends = if glass && !own.is_empty() {
+        self.servers.text(Field::Players).set(String::new());
+        let friends = if !own.is_empty() {
             vec![own]
         } else {
             Vec::new()
         };
-        let details = if glass {
-            horizon_launcher::worlds::list(&backend::game_home())
-                .into_iter()
-                .map(|w| {
-                    let line = format!("Horizon · {} · {}", tr(w.mode), bytes(w.size));
-                    (w.path, (w.name, line))
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+        let details = horizon_launcher::worlds::list(&backend::game_home())
+            .into_iter()
+            .map(|w| {
+                let line = format!("Horizon · {} · {}", tr(w.mode), bytes(w.size));
+                (w.path, (w.name, line))
+            })
+            .collect();
         // Decoding and shrinking each world's picture reads a file of up to 4096 px a side, so a
         // long saves folder is done off the UI thread; the rows show their pictures when it ends.
-        if glass {
-            let folders: Vec<PathBuf> = worlds.iter().map(|(_, path)| path.clone()).collect();
-            let task = cx.background_executor().spawn(async move {
-                let icons = worlds_page::icons(folders.iter().map(PathBuf::as_path));
-                (folders, icons)
+        let folders: Vec<PathBuf> = worlds.iter().map(|(_, path)| path.clone()).collect();
+        let task = cx.background_executor().spawn(async move {
+            let icons = worlds_page::icons(folders.iter().map(PathBuf::as_path));
+            (folders, icons)
+        });
+        cx.spawn(async move |this, cx| {
+            let (folders, icons) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // A dialog opened again meanwhile takes these pictures only when it lists
+                // the same worlds, whose pictures they are.
+                let Some(create) = &mut this.servers.create else {
+                    return;
+                };
+                if create
+                    .worlds
+                    .iter()
+                    .map(|(_, path)| path)
+                    .eq(folders.iter())
+                {
+                    create.icons = icons;
+                    cx.notify();
+                }
             });
-            cx.spawn(async move |this, cx| {
-                let (folders, icons) = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    // A dialog opened again meanwhile takes these pictures only when it lists
-                    // the same worlds, whose pictures they are.
-                    let Some(create) = &mut this.servers.create else {
-                        return;
-                    };
-                    if create
-                        .worlds
-                        .iter()
-                        .map(|(_, path)| path)
-                        .eq(folders.iter())
-                    {
-                        create.icons = icons;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
+        })
+        .detach();
         self.servers.problem = None;
         self.servers.create_scroll = Scrollbar::default();
         self.servers.create = Some(Create {
@@ -1051,9 +985,7 @@ impl Launcher {
         self.servers.text(f).show(((width - 24.) / 7.5) as usize);
         // Home's Add server line is in the glass look already; the other fields follow with
         // their pages.
-        // The dark appearance draws every field in the glass look.
-        let glass = t.glass;
-        let base = if glass {
+        let base = {
             // The mods filter and the log search sit by buttons: the mockup's small `FIELD`, as
             // tall as they are.
             crate::glass_ui::field(focused, invalid)
@@ -1111,22 +1043,6 @@ impl Launcher {
                         .font_family(theme::MONO)
                         .text_size(px(13.))
                 })
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .h(px(theme::FIELD))
-                .px(px(12.))
-                .overflow_hidden()
-                .rounded(px(theme::RADIUS))
-                .bg(if invalid {
-                    t.danger.opacity(0.14)
-                } else if focused {
-                    t.accent.opacity(0.12)
-                } else {
-                    t.surface
-                })
-                .text_size(px(theme::UI.px))
         };
         let field = base
             .id(SharedString::from(format!("field-{f:?}")))
@@ -1202,8 +1118,8 @@ impl Launcher {
     fn field_enter(&mut self, f: Field) {
         match f {
             // The glass dialog's friend field adds the name typed.
-            Field::Players if self.theme.glass => self.add_create_friend(),
-            Field::Name | Field::Seed | Field::Players => self.create_server(),
+            Field::Players => self.add_create_friend(),
+            Field::Name | Field::Seed => self.create_server(),
             Field::Command => {
                 let line = self.servers.text(Field::Command).take();
                 let line = line.trim().trim_start_matches('/').to_string();
@@ -1290,11 +1206,7 @@ impl Launcher {
 
     /// The corners of a face `size` px wide where the page sets none.
     fn head_radius(&self, size: f32) -> f32 {
-        if self.theme.glass {
-            size / 4.
-        } else {
-            3.
-        }
+        size / 4.
     }
 
     /// A player's face, from the default skin their UUID picks (the server knows no other).
@@ -1353,7 +1265,6 @@ impl Launcher {
     // ----- The page -------------------------------------------------------------------------
 
     pub(super) fn servers_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
         if !self.servers.loaded {
             self.servers.list = servers::list();
             self.servers.modes.clear();
@@ -1363,131 +1274,7 @@ impl Launcher {
                 self.open_server(dir);
             }
         }
-        if t.glass {
-            return self.glass_servers_page(cx);
-        }
-        if let Some(dir) = self.servers.open.clone() {
-            if self.servers.list.iter().any(|e| e.dir == dir) {
-                return self.server_dashboard(&dir, cx);
-            }
-            self.servers.open = None;
-        }
-        let header = page_header(
-            "Servers",
-            "Host a world for your friends on this computer. Create one, press Start, and give them \
-             the address.",
-            &t,
-        );
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                button("server-create", "Create a server", Kind::Primary, &t).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_create(cx);
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child({
-                let b = button("server-add", "Add a server folder…", Kind::Ghost, &t);
-                if self.servers.setup_busy() {
-                    disabled(b)
-                } else {
-                    b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.add_server_folder(cx);
-                        cx.notify();
-                    }))
-                }
-            });
-        let mut page = div()
-            .flex()
-            .flex_col()
-            .gap(px(32.))
-            .child(header)
-            .child(actions);
-        if let Some(p) = self
-            .servers
-            .problem
-            .clone()
-            .filter(|_| self.servers.create.is_none())
-        {
-            page = page.child(self.problem_notice(p, cx));
-        }
-        // The banner, with a "Hide" once it has been on screen a while. Nothing at all once hidden.
-        let partner = (!self.settings.partner_hidden).then(|| {
-            let mut slot = div().relative().w(px(600.)).child(super::partner::banner(
-                "partner-servers",
-                600.,
-                &t,
-            ));
-            if self.settings.partner_seen_secs >= super::partner::SEEN_BEFORE_HIDE {
-                slot = slot.child(
-                    super::partner::hide_button("partner-servers-hide", &t).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.settings.partner_hidden = true;
-                            this.save_settings();
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-            slot
-        });
-        if self.servers.list.is_empty() {
-            return page
-                .child(centered(
-                    tr("No server yet. Create one: it takes a few seconds, and with the defaults (accept Minecraft's terms, press Create) you get a friends-only survival world."),
-                    &t,
-                ))
-                .children(partner);
-        }
-        let mut list = div().flex().flex_col();
-        for (i, e) in self.servers.list.clone().into_iter().enumerate() {
-            let status = self
-                .servers
-                .statuses
-                .get(&e.dir)
-                .cloned()
-                .unwrap_or_else(Status::stopped);
-            let detail = if status.running() {
-                format!(
-                    "{} · {}",
-                    phase_label(&status),
-                    trf(
-                        "{online} of {max} players",
-                        &[
-                            ("online", &status.players.len().to_string()),
-                            ("max", &status.max_players.unwrap_or(0).to_string()),
-                        ]
-                    )
-                )
-            } else {
-                format!("{} · {}", phase_label(&status), short(&e.dir))
-            };
-            let dir = e.dir.clone();
-            list = list.child(index_row(
-                i + 1,
-                e.name.clone(),
-                Some(detail.into_any_element()),
-                Some(
-                    button(
-                        SharedString::from(format!("server-open-{i}")),
-                        "Open",
-                        Kind::Secondary,
-                        &t,
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_server(dir.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                ),
-                &t,
-            ));
-        }
-        page.child(list).children(partner)
+        self.glass_servers_page(cx)
     }
 
     fn add_server_folder(&mut self, cx: &mut Context<Self>) {
@@ -1547,484 +1334,6 @@ impl Launcher {
         });
     }
 
-    fn problem_notice(&self, p: Problem, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let mut n = notice(p.message.clone(), &t).items_center();
-        if let Some(fix) = p.fix {
-            let label = match &fix {
-                Fix::UsePort(port) => trf("Use port {port}", &[("port", &port.to_string())]),
-                Fix::Prepare(_) => tr("Prepare the game files").into(),
-                Fix::AgreeEula => tr("I agree to the EULA").into(),
-                Fix::ShowLog => tr("Open the logs").into(),
-            };
-            n = n.child(
-                button("problem-fix", label, Kind::Secondary, &t)
-                    .bg(t.plate)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.fix(fix.clone(), cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        n.child(
-            button("problem-dismiss", "Dismiss", Kind::Ghost, &t).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.servers.clear_problem();
-                    cx.notify();
-                },
-            )),
-        )
-    }
-
-    fn server_dashboard(&mut self, dir: &Path, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let status = self.servers.status();
-        let name = self
-            .servers
-            .list
-            .iter()
-            .find(|e| e.dir == dir)
-            .map(|e| e.name.clone())
-            .unwrap_or_default();
-        let running = status.running();
-        let busy = self.servers.busy.clone();
-        let mut top = div().flex().flex_col().gap(px(10.));
-        if self.servers.list.len() > 1 || self.servers.create.is_none() {
-            top = top.child(
-                div().flex().child(
-                    caps(tr("← All servers"))
-                        .id("servers-back")
-                        .text_color(t.muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.text_color(t.ink))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.servers.open = None;
-                            this.servers.polled = None;
-                            this.servers.problem = None;
-                            this.servers.note = None;
-                            cx.notify();
-                        })),
-                ),
-            );
-        }
-        let dot = match status.phase.as_str() {
-            "running" if status.crashes > 0 => t.accent,
-            "running" => t.success,
-            "stopped" => t.muted,
-            _ => t.accent,
-        };
-        top = top
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().size(px(8.)).bg(dot))
-                    .child(caps(phase_label(&status)).text_color(t.muted))
-                    .when_some(status.uptime.filter(|_| running), |d, up| {
-                        d.child(caps(format!("· up {}", uptime(up))).text_color(t.muted))
-                    }),
-            )
-            .child(text(theme::DISPLAY).text_color(t.ink).child(name));
-        if status.crashes > 0 {
-            top = top.child(text(theme::CAPTION).text_color(t.muted).child(format!(
-                    "The game crashed {} time{} and was restarted by itself{}.",
-                    status.crashes,
-                    if status.crashes == 1 { "" } else { "s" },
-                    status
-                        .last_crash
-                        .as_ref()
-                        .map(|c| format!(" (last: {c})"))
-                        .unwrap_or_default()
-                )));
-        }
-
-        // The big buttons.
-        let big = |b: Stateful<Div>| {
-            b.min_w(px(132.))
-                .h(px(theme::CONTROL_LARGE))
-                .px(px(28.))
-                .text_size(px(theme::UI.px))
-        };
-        let idle = busy.is_none();
-        let start = big(button(
-            "server-start",
-            if running { "Stop" } else { "Start" },
-            if running {
-                Kind::Secondary
-            } else {
-                Kind::Primary
-            },
-            &t,
-        ));
-        let start = if !idle {
-            disabled(start)
-        } else if running {
-            start.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.stop_server();
-                cx.notify();
-            }))
-        } else {
-            start.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.start_server();
-                cx.notify();
-            }))
-        };
-        let restart = big(button("server-restart", "Restart", Kind::Secondary, &t));
-        let restart = if idle && running {
-            restart.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.servers.restart_needed.clear();
-                this.restart_server();
-                cx.notify();
-            }))
-        } else {
-            disabled(restart)
-        };
-        let panel = button("server-panel", "Open the web panel", Kind::Ghost, &t);
-        let panel = if running {
-            let d = dir.to_path_buf();
-            panel.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                match servers::Api::open(&d).map(|a| a.panel_link()) {
-                    Some(Ok(url)) => cx.open_url(&url),
-                    Some(Err(e)) => this.servers.set_problem(Problem::plain(e)),
-                    None => {}
-                }
-                cx.notify();
-            }))
-        } else {
-            disabled(panel)
-        };
-        let folder = dir.to_path_buf();
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(start)
-            .child(restart)
-            .child(panel)
-            .child(
-                button("server-folder", "Open the folder", Kind::Ghost, &t)
-                    .on_click(move |_, _, cx| crate::glass_toast::open(cx, &folder)),
-            );
-
-        let mut page = div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(top)
-            .child(buttons);
-        if let Some(label) = &busy {
-            let last = self.servers.job_log.back().cloned().unwrap_or_default();
-            page = page.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(progress_bar(None, &t))
-                    .child(
-                        text(theme::CAPTION)
-                            .text_color(t.muted)
-                            .truncate()
-                            .child(format!("{label}… {last}")),
-                    ),
-            );
-        }
-        if let Some(p) = self.servers.problem.clone() {
-            page = page.child(self.problem_notice(p, cx));
-        }
-        if let Some(n) = self.servers.note.clone() {
-            page = page.child(
-                plate(&t)
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(16.))
-                    .child(div().flex_none().size(px(6.)).bg(t.success))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(theme::UI.px))
-                            .text_color(t.ink)
-                            .child(n),
-                    ),
-            );
-        }
-        if running && !self.servers.restart_needed.is_empty() {
-            let names: Vec<String> = self
-                .servers
-                .restart_needed
-                .iter()
-                .map(|k| tr(setting_name(k)).to_string())
-                .collect();
-            page = page.child(
-                plate(&t)
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(16.))
-                    .child(div().flex_none().size(px(6.)).bg(t.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(theme::UI.px))
-                            .text_color(t.ink)
-                            .child(trf(
-                                "Saved. Restart to apply: {settings}.",
-                                &[("settings", &names.join(", "))],
-                            )),
-                    )
-                    .child({
-                        let b =
-                            button("restart-apply", "Restart now", Kind::Secondary, &t).bg(t.plate);
-                        if idle {
-                            b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.servers.restart_needed.clear();
-                                this.restart_server();
-                                cx.notify();
-                            }))
-                        } else {
-                            disabled(b)
-                        }
-                    }),
-            );
-        }
-        page = page.child(self.stats(&status));
-        let this = cx.entity().downgrade();
-        page = page.child(div().flex().child(segments(
-            "server-tabs",
-            &TABS,
-            self.servers.tab,
-            &t,
-            move |tab, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.servers.tab = tab;
-                    this.servers.confirm_restore = None;
-                    cx.notify();
-                });
-            },
-        )));
-        let body = match self.servers.tab {
-            Tab::Overview => self.overview_tab(&status, cx),
-            Tab::Players => self.players_tab(dir, &status, cx),
-            Tab::Settings => self.settings_tab(&status, cx),
-            Tab::Backups => self.backups_tab(&status, cx),
-        };
-        page.child(body)
-    }
-
-    fn stats(&self, status: &Status) -> Div {
-        let t = self.theme;
-        let tile = |value: String, label: &'static str| {
-            plate(&t)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .gap(px(4.))
-                .p(px(16.))
-                .child(text(theme::TITLE).text_color(t.ink).child(value))
-                .child(caps(tr(label)).text_color(t.muted))
-        };
-        let dash = || "–".to_string();
-        let on = status.running();
-        div()
-            .flex()
-            .gap(px(12.))
-            .child(tile(
-                if on {
-                    format!(
-                        "{} / {}",
-                        status.players.len(),
-                        status.max_players.unwrap_or(0)
-                    )
-                } else {
-                    dash()
-                },
-                "Players online",
-            ))
-            .child(tile(
-                status
-                    .tps
-                    .filter(|_| on)
-                    .map_or_else(dash, |v| format!("{v:.1}")),
-                "TPS · 20 is full speed",
-            ))
-            .child(tile(
-                status
-                    .mspt
-                    .filter(|_| on)
-                    .map_or_else(dash, |v| format!("{v:.1} ms")),
-                "MSPT · tick time",
-            ))
-            .child(tile(
-                status
-                    .ram_bytes
-                    .filter(|_| on)
-                    .map_or_else(dash, |b| format!("{:.2} GB", b as f64 / 1e9)),
-                "RAM",
-            ))
-    }
-
-    fn overview_tab(&mut self, status: &Status, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let port = self.servers.shown_u64("server", "port").unwrap_or(25565);
-        let lan = servers::lan_address();
-        let address = match lan {
-            Some(ip) if port == 25565 => ip.to_string(),
-            Some(ip) => format!("{ip}:{port}"),
-            None => format!("localhost:{port}"),
-        };
-        let copied = self
-            .servers
-            .copied
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
-        let copy_text = address.clone();
-        let address_plate = plate(&t)
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .p(px(20.))
-            .child(caps(tr("Address on this network")).text_color(t.muted))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        text(theme::TITLE)
-                            .font_family(theme::MONO)
-                            .text_color(t.ink)
-                            .child(address),
-                    )
-                    .child(
-                        button(
-                            "address-copy",
-                            if copied { "Copied" } else { "Copy" },
-                            Kind::Secondary,
-                            &t,
-                        )
-                        .bg(t.plate)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            copy_to_clipboard(cx, gpui::ClipboardItem::new_string(
-                                copy_text.clone(),
-                            ));
-                            this.servers.copied = Some(Instant::now());
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .child(text(theme::CAPTION).text_color(t.ink_soft).child(tr(
-                "Friends on the same Wi-Fi: Multiplayer, Add Server, then paste this address.",
-            )))
-            .child(text(theme::CAPTION).text_color(t.muted).child(trf(
-                "Friends elsewhere can't reach it as it is: use Tailscale (free, nothing to change on your router, only people you invite), or forward TCP port {port} on your router to this computer.",
-                &[("port", &port.to_string())],
-            )));
-        let mut tab = div().flex().flex_col().gap(px(20.)).child(address_plate);
-        if !status.players.is_empty() {
-            let mut row = div().flex().flex_wrap().gap(px(16.));
-            for p in status.players.clone() {
-                row = row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(self.head(&p.uuid, 20., self.head_radius(20.)))
-                        .child(text(theme::UI).text_color(t.ink).child(p.name.clone())),
-                );
-            }
-            tab = tab.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(caps(tr("Online now")).text_color(t.muted))
-                    .child(row),
-            );
-        }
-        tab.child(self.router_and_internet_panel(port as u16, cx))
-            .child(self.server_console(status.running(), cx))
-    }
-
-    fn server_console(&mut self, running: bool, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let lines: Vec<Div> = self
-            .servers
-            .log
-            .iter()
-            .map(|l| {
-                div()
-                    .when(l.starts_with("> "), |d| d.text_color(t.accent))
-                    .child(l.clone())
-            })
-            .collect();
-        let empty = self.servers.log.is_empty();
-        let log = div()
-            .id("server-console")
-            .h(px(240.))
-            .px(px(20.))
-            .py(px(12.))
-            .overflow_y_scroll()
-            .font_family(theme::MONO)
-            .text_size(px(theme::CAPTION.px))
-            .line_height(px(19.))
-            .text_color(t.ink_soft)
-            .when(empty, |d| {
-                d.child(div().text_color(t.muted).child(if running {
-                    tr("Waiting for the server's log…")
-                } else {
-                    tr("The server's log shows here while it runs.")
-                }))
-            })
-            .children(lines);
-        let log = self.servers.console_scroll.wrap(log, &t);
-        let input = if running {
-            self.field(
-                Field::Command,
-                "Type a command: say Hello, time set day, gamemode creative Alex…",
-                520.,
-                cx,
-            )
-            .flex_1()
-            .bg(t.plate_soft)
-            .font_family(theme::MONO)
-            .text_size(px(theme::CAPTION.px))
-            .into_any_element()
-        } else {
-            div()
-                .px(px(12.))
-                .h(px(theme::FIELD))
-                .flex()
-                .items_center()
-                .text_size(px(theme::CAPTION.px))
-                .text_color(t.muted)
-                .child(tr("Start the server to type commands"))
-                .into_any_element()
-        };
-        plate(&t)
-            .flex()
-            .flex_col()
-            .cut_straight()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(40.))
-                    .px(px(20.))
-                    .child(caps(tr("Console")).text_color(t.muted)),
-            )
-            .child(log)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .child(div().text_color(t.accent).ml(px(12.)).child("›"))
-                    .child(input),
-            )
-    }
-
     fn players_tab(&mut self, dir: &Path, status: &Status, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         // The glass look draws no rules between rows, as the mockup.
@@ -2037,18 +1346,17 @@ impl Launcher {
         let mut tab = div().flex().flex_col().gap(px(28.));
         // The glass look's rows are the mockup's: 28 px heads, the name in 14 px medium, its
         // note in 13 px.
-        let glass = t.glass;
-        let head = if glass { 28. } else { 24. };
+        let head = 28.;
         let person = move |name: String| {
             text(theme::UI)
                 .text_color(t.ink)
-                .when(glass, |d| d.font_weight(FontWeight::MEDIUM))
+                .map(|d| d.font_weight(FontWeight::MEDIUM))
                 .child(name)
         };
         let person_note = move |note: String| {
             text(theme::CAPTION)
                 .text_color(t.muted)
-                .when(glass, |d| d.text_size(px(13.)))
+                .map(|d| d.text_size(px(13.)))
                 .child(note)
         };
 
@@ -2103,7 +1411,7 @@ impl Launcher {
                     .gap(px(14.))
                     .min_h(px(theme::ROW))
                     .py(px(8.))
-                    .when(glass, |d| d.min_h(px(0.)).py(px(5.)))
+                    .map(|d| d.min_h(px(0.)).py(px(5.)))
                     .child(self.head(&p.uuid, head, self.head_radius(head)))
                     .child(
                         div()
@@ -2222,7 +1530,7 @@ impl Launcher {
                     .gap(px(14.))
                     .min_h(px(theme::ROW))
                     .py(px(8.))
-                    .when(glass, |d| d.min_h(px(0.)).py(px(5.)))
+                    .map(|d| d.min_h(px(0.)).py(px(5.)))
                     .child(face)
                     .child(
                         div()
@@ -2255,8 +1563,7 @@ impl Launcher {
                 )
                 .child(add)
                 .children(self.servers.invalid.and_then(|(f, e)| {
-                    (f == Field::AddPlayer)
-                        .then(|| text(theme::CAPTION).text_color(t.danger).child(tr(e)))
+                    (f == Field::AddPlayer).then(|| crate::glass_ui::error_line(tr(e)))
                 }))
                 .child(allowed),
         );
@@ -2326,30 +1633,7 @@ impl Launcher {
         error: Option<String>,
         control: AnyElement,
     ) -> Div {
-        let t = self.theme;
-        if t.glass {
-            return glass_setting_row(name, about, error, control);
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .min_h(px(theme::ROW))
-            .py(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(text(theme::UI).text_color(t.ink).child(name.to_string()))
-                    .child(match error {
-                        Some(e) => text(theme::CAPTION).text_color(t.danger).child(e),
-                        None => text(theme::CAPTION).text_color(t.muted).child(about),
-                    }),
-            )
-            .child(control)
+        glass_setting_row(name, about, error, control)
     }
 
     /// − value + for a number setting within `range`.
@@ -2359,45 +1643,9 @@ impl Launcher {
         range: std::ops::RangeInclusive<i64>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = self.theme;
         let (section, field) = key.split_once('.').unwrap_or_default();
         let value: i64 = self.servers.shown(section, field).parse().unwrap_or(0);
-        if t.glass {
-            return self.glass_stepper(key, value, range, cx);
-        }
-        let make = |id: &'static str, label: &'static str, to: i64, cx: &mut Context<Self>| {
-            let b = button(
-                SharedString::from(format!("{key}-{id}")),
-                label,
-                Kind::Secondary,
-                &t,
-            )
-            .w(px(36.))
-            .px(px(0.));
-            if range.contains(&to) && to != value {
-                b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_setting(key, to.to_string());
-                    cx.notify();
-                }))
-            } else {
-                disabled(b)
-            }
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(make("less", "−", value - 1, cx))
-            .child(
-                text(theme::UI)
-                    .w(px(44.))
-                    .flex()
-                    .justify_center()
-                    .text_color(t.ink)
-                    .child(value.to_string()),
-            )
-            .child(make("more", "+", value + 1, cx))
-            .into_any_element()
+        self.glass_stepper(key, value, range, cx)
     }
 
     fn choice(
@@ -3069,337 +2317,7 @@ impl Launcher {
     // ----- The Create dialog ----------------------------------------------------------------
 
     pub(super) fn create_dialog(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let t = self.theme;
-        if t.glass {
-            return self.glass_create_dialog(cx);
-        }
-        let c = self.servers.create.as_ref()?;
-        let (new_world, copy, worlds) = (c.new_world, c.copy.clone(), c.worlds.clone());
-        let (mode, difficulty, max_players) = (c.mode, c.difficulty, c.max_players);
-        let (friends_only, eula, eula_missing) = (c.friends_only, c.eula, c.eula_missing);
-        let creating = self.servers.creating;
-        let row = |label: &'static str, control: AnyElement| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(caps(label).text_color(t.muted))
-                .child(control)
-        };
-        let weak = cx.entity().downgrade();
-        let pick = move |f: fn(&mut Create, &'static str)| {
-            let weak = weak.clone();
-            move |value: &'static str, _: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(c) = &mut this.servers.create {
-                        f(c, value);
-                    }
-                    cx.notify();
-                });
-            }
-        };
-        let world_kind = segments(
-            "create-world",
-            &[("new", "New world"), ("copy", "Copy one of my worlds")],
-            if new_world { "new" } else { "copy" },
-            &t,
-            pick(|c, v| c.new_world = v == "new"),
-        );
-        let world_detail = if new_world {
-            self.field(
-                Field::Seed,
-                "Seed (optional: leave empty for a random world)",
-                400.,
-                cx,
-            )
-            .into_any_element()
-        } else if worlds.is_empty() {
-            text(theme::CAPTION)
-                .text_color(t.muted)
-                .child(tr(
-                    "You have no single-player world yet: play one first, or choose New world.",
-                ))
-                .into_any_element()
-        } else {
-            let mut list = div().flex().flex_col().gap(px(2.));
-            for (i, (name, path)) in worlds.into_iter().take(8).enumerate() {
-                let chosen = copy.as_ref() == Some(&path);
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("create-copy-{i}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .h(px(32.))
-                        .px(px(10.))
-                        .rounded(px(theme::RADIUS))
-                        .cursor_pointer()
-                        .when(chosen, |d| d.bg(t.plate_soft))
-                        .hover(move |s| s.bg(t.plate_soft))
-                        .child(
-                            div()
-                                .size(px(12.))
-                                .bg(if chosen { t.accent } else { t.well }),
-                        )
-                        .child(text(theme::UI).text_color(t.ink).child(name))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(c) = &mut this.servers.create {
-                                c.copy = Some(path.clone());
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(list)
-                .child(text(theme::CAPTION).text_color(t.muted).child(tr(
-                    "The server gets a copy: your single-player world stays as it is.",
-                )))
-                .into_any_element()
-        };
-        let modes = segments("create-mode", &MODES, mode, &t, pick(|c, v| c.mode = v));
-        let difficulties = segments(
-            "create-difficulty",
-            &DIFFICULTIES,
-            difficulty,
-            &t,
-            pick(|c, v| c.difficulty = v),
-        );
-        let who = segments(
-            "create-who",
-            &[
-                ("friends", "Friends only"),
-                ("anyone", "Anyone with the address"),
-            ],
-            if friends_only { "friends" } else { "anyone" },
-            &t,
-            pick(|c, v| c.friends_only = v == "friends"),
-        );
-        let step = |id: &'static str, label: &'static str, delta: i32, cx: &mut Context<Self>| {
-            button(id, label, Kind::Secondary, &t)
-                .w(px(36.))
-                .px(px(0.))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if let Some(c) = &mut this.servers.create {
-                        c.max_players = (c.max_players as i32 + delta).clamp(1, 100) as u32;
-                    }
-                    cx.notify();
-                }))
-        };
-        let players = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(step("create-fewer", "−", -1, cx))
-            .child(
-                text(theme::UI)
-                    .w(px(44.))
-                    .flex()
-                    .justify_center()
-                    .text_color(t.ink)
-                    .child(max_players.to_string()),
-            )
-            .child(step("create-more", "+", 1, cx));
-        let checkbox = |id: &'static str, on: bool| {
-            div()
-                .id(id)
-                .flex_none()
-                .size(px(18.))
-                .bg(if on { t.accent } else { t.well })
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(t.on_accent)
-                .text_size(px(12.))
-                .cursor_pointer()
-                .when(on, |d| d.child("✓"))
-        };
-        let eula_line = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(checkbox("create-eula", eula).on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    if let Some(c) = &mut this.servers.create {
-                        c.eula = !c.eula;
-                        c.eula_missing = false;
-                    }
-                    cx.notify();
-                },
-            )))
-            .child(
-                text(theme::UI)
-                    .text_color(if eula_missing { t.danger } else { t.ink })
-                    .child("I agree to the Minecraft EULA"),
-            )
-            .child(
-                div()
-                    .id("create-eula-read")
-                    .text_size(px(theme::UI.px))
-                    .text_color(t.accent)
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.8))
-                    .child(tr("Read it"))
-                    .on_click(|_, _, cx| cx.open_url(servers::EULA_URL)),
-            );
-        let body = div()
-            .id("create-body")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .gap(px(20.))
-            .px(px(28.))
-            .pt(px(28.))
-            .pb(px(20.))
-            .overflow_y_scroll()
-            .child(caps("New server").text_color(t.muted))
-            .child(
-                text(theme::HEADING)
-                    .text_color(t.ink)
-                    .child(tr("Create a server")),
-            )
-            .child(text(theme::CAPTION).text_color(t.muted).child(tr(
-                "Everything has a default: accept Minecraft's terms and Create makes a friends-only survival \
-                world. You can change all of it later, from the server's Settings tab.",
-            )))
-            .child(row(
-                "Name",
-                self.field(Field::Name, "My server", 400., cx)
-                    .into_any_element(),
-            ))
-            .child(row(
-                "World",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(div().flex().child(world_kind))
-                    .child(world_detail)
-                    .into_any_element(),
-            ))
-            .child(row(
-                "Game mode",
-                div().flex().child(modes).into_any_element(),
-            ))
-            .child(row(
-                "Difficulty",
-                div().flex().child(difficulties).into_any_element(),
-            ))
-            .child(row("Most players at once", players.into_any_element()))
-            .child(row(
-                "Who can join",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(div().flex().child(who))
-                    .when(friends_only, |d| {
-                        d.child(self.field(
-                            Field::Players,
-                            "Players allowed in, separated by commas (you first)",
-                            480.,
-                            cx,
-                        ))
-                        .child(text(theme::CAPTION).text_color(t.muted).child(
-                            "The first one becomes an operator. Add more later on the Players tab.",
-                        ))
-                    })
-                    .into_any_element(),
-            ))
-            .child(eula_line);
-        let mut foot = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_end()
-            .gap(px(12.))
-            .px(px(28.))
-            .pt(px(8.))
-            .pb(px(28.));
-        if creating {
-            let last = self.servers.job_log.back().cloned().unwrap_or_default();
-            foot = foot.child(
-                text(theme::CAPTION)
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(t.muted)
-                    .truncate()
-                    .child(format!("Creating… {last}")),
-            );
-        } else if let Some(p) = &self.servers.problem {
-            foot = foot.child(
-                text(theme::CAPTION)
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(t.danger)
-                    .child(p.message.clone()),
-            );
-            if let Some(fix @ Fix::Prepare(_)) = p.fix.clone() {
-                foot = foot.child(
-                    button("create-fix", "Prepare the game files", Kind::Secondary, &t).on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.fix(fix.clone(), cx);
-                            cx.notify();
-                        }),
-                    ),
-                );
-            }
-        } else if eula_missing {
-            foot = foot.child(
-                text(theme::CAPTION)
-                    .flex_1()
-                    .text_color(t.danger)
-                    .child(tr("Tick the EULA box to create the server.")),
-            );
-        }
-        let cancel = button("create-cancel", tr("Cancel"), Kind::Secondary, &t);
-        let create = button("create-go", tr("Create"), Kind::Primary, &t);
-        foot = if creating {
-            foot.child(disabled(cancel)).child(disabled(create))
-        } else {
-            foot.child(cancel.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.servers.create = None;
-                this.servers.problem = None;
-                cx.notify();
-            })))
-            .child(if self.servers.busy.is_some() {
-                disabled(create)
-            } else {
-                create.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.create_server();
-                    cx.notify();
-                }))
-            })
-        };
-        let card = plate(&t)
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(640.))
-            .max_h_full()
-            .bg(t.page)
-            .child(self.servers.create_scroll.wrap(body, &t))
-            .child(foot);
-        Some(
-            div()
-                .id("create-dialog")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .px(px(32.))
-                .py(px(24.))
-                .bg(t.page.opacity(0.92))
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .occlude()
-                .child(card),
-        )
+        self.glass_create_dialog(cx)
     }
 }
 

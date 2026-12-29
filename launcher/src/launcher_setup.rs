@@ -143,14 +143,10 @@ impl Launcher {
             settings_query_focus: cx.focus_handle(),
             settings_query_focused: false,
             whats_new_open: None,
-            versions_open: HashMap::new(),
             settings_marked: 0,
-            blocks_updates_top: std::rc::Rc::new(std::cell::Cell::new(None)),
-            version_menu: false,
-            minecraft_menu: false,
+            older_versions: false,
             sheet_size: None,
             mods_sticky: sticky::Sticky::default(),
-            long_list: cull::Cull::default(),
             updates: Updates::default(),
             checked: None,
             checking_updates: false,
@@ -220,9 +216,7 @@ impl Launcher {
             native_builds: Default::default(),
             native_log: Default::default(),
             confirm_remove: None,
-            notes_open: Default::default(),
-            notes: Default::default(),
-            technical_open: Default::default(),
+            all_notes: Default::default(),
             picker: glass_home::PickerState::default(),
             accent_strip: false,
             look_sliders: Default::default(),
@@ -318,7 +312,6 @@ impl Launcher {
             pre_launch_stop: None,
             play_when_prepared: None,
             auto_prepared: None,
-            friend_code: line_edit::LineEdit::new(String::new(), 256, 32),
             friend_focused: false,
             window_width: 0.,
             window_long_side: 0.,
@@ -496,7 +489,7 @@ impl Launcher {
                 .px(px(theme::PAGE_GUTTER))
                 .py(px(12.))
                 .child(
-                    crate::plate::plate(&t.night)
+                    crate::glass::plate(horizon_theme::glass::radius::POPOVER)
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -558,8 +551,7 @@ impl Launcher {
         self.wardrobe_reload |= matches!(page, Page::Wardrobe | Page::Shop);
         // The glass look's Settings is a dialog over the page: opening or closing it keeps the
         // page under it as it was (its scroll, no fade).
-        let dialog = self.theme.glass
-            && (page == Page::Settings || (self.page == Page::Settings && page == self.behind));
+        let dialog = page == Page::Settings || (self.page == Page::Settings && page == self.behind);
         if page != Page::Settings {
             self.behind = page;
         }
@@ -571,7 +563,6 @@ impl Launcher {
             self.content_scroll = Scrollbar::default();
             // A bounce on the page left behind isn't carried to the new one.
             self.rubber = glide::Rubber::default();
-            self.long_list = cull::Cull::default();
             self.mods_sticky.reset();
             if page == Page::Mods {
                 self.mods.reset_lists();
@@ -588,34 +579,6 @@ impl Launcher {
         self.settings_query.set(String::new());
         self.settings_open(section);
         self.go(Page::Settings);
-    }
-
-    /// Opens Settings straight on Updates: its page in Glass; in Blocky, scrolled to once layout
-    /// completes.
-    pub(crate) fn open_settings_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(glass_settings::UPDATES_SECTION);
-        if self.theme.glass {
-            cx.notify();
-        } else {
-            self.blocks_updates_top.set(None);
-            cx.notify();
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |this, _, cx| {
-                    if !this.theme.glass && this.page == Page::Settings {
-                        if let Some(top) = this.blocks_updates_top.get() {
-                            let pane = this.content_scroll.handle.bounds();
-                            let scrolled = -this.content_scroll.handle.offset().y;
-                            let target = (top - pane.top() + scrolled - px(20.)).max(px(0.));
-                            let clamped = target.min(this.content_scroll.handle.max_offset().y);
-                            this.content_scroll
-                                .handle
-                                .set_offset(gpui::point(px(0.), -clamped));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        }
     }
 
     /// The periodic check: as at startup, the release list (which Stable reads) is refreshed with
@@ -641,18 +604,6 @@ impl Launcher {
             });
             let _ = tx.send(Msg::Updates(updates.map(Box::new)));
         });
-    }
-
-    /// A downloaded launcher update's line in both sidebar styles: when it goes in.
-    pub(crate) fn launcher_ready_note(&self, version: &str) -> String {
-        if horizon_launcher::update_handoff::installs_on_close() {
-            trf(
-                "Launcher {version} installs when you close Horizon",
-                &[("version", version)],
-            )
-        } else {
-            trf("Launcher {version}", &[("version", version)])
-        }
     }
 
     /// Recovery text shared by both sidebar styles and Settings.
@@ -789,7 +740,6 @@ impl Launcher {
 
     pub(crate) fn fetch_releases(&mut self) {
         self.releases = Load::Loading;
-        self.notes.clear();
         let tx = self.tx.clone();
         let generation = self.stable_generation;
         std::thread::spawn(move || {
@@ -821,7 +771,15 @@ impl Launcher {
     }
 
     /// Reads what is new for Home, which shows no news when this fails.
-    fn fetch_release_notes(&self) {
+    /// Adds GitHub's notes and times to the release list, whichever of the two arrived last.
+    pub(super) fn note_releases(&mut self) {
+        if let Load::Ready(releases) = &mut self.releases {
+            glass_instance_versions::add_notes(releases, &self.release_notes);
+            horizon_launcher::nightly::note_published(releases);
+        }
+    }
+
+    pub(super) fn fetch_release_notes(&self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             if let Ok(notes) = backend::recent_notes() {

@@ -44,6 +44,11 @@ pub(super) fn settle(settings: &mut Settings) {
             crate::themes::starting_accent(settings.theme.as_deref(), &settings.theme_accents);
     }
     settings.appearance = Appearance::Dark;
+    // Nord was removed: its players get Horizon's own theme, in the accent they kept for it.
+    if settings.theme.as_deref() == Some("nord") {
+        settings.theme = None;
+        settings.accent = crate::themes::starting_accent(None, &settings.theme_accents);
+    }
 }
 
 #[cfg(test)]
@@ -54,7 +59,7 @@ mod tests {
     #[test]
     fn theme_accents_and_motion_survive_bad_entries() {
         let s = Settings::parse(
-            r##"{"theme_accents": {"sunrise": "#c2366f", "nord": 12, "horizon": "teal"},
+            r##"{"theme_accents": {"sunrise": "#c2366f", "taiga": 12, "horizon": "teal"},
                 "reduce_motion": "yes", "game_args": "--x"}"##,
         );
         assert_eq!(s.game_args, "--x");

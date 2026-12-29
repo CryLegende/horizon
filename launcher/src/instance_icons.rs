@@ -132,8 +132,8 @@ pub(super) fn logo_png(loader: &str) -> Option<&'static [u8]> {
 /// grass block.
 pub(super) fn chosen(bytes: Vec<u8>, scale: f32) -> Option<Chosen> {
     let png = instances::picture(bytes).ok()?;
-    let preview = fitted(png.clone(), 28., scale)?;
-    Some(Chosen { png, preview })
+    fitted(png.clone(), 28., scale)?;
+    Some(Chosen { png })
 }
 
 /// An image made by [`fitted`], centred in a `size` points square.
@@ -156,7 +156,6 @@ pub(super) fn centred(image: Arc<RenderImage>, size: f32, scale: f32) -> Div {
 #[derive(Clone)]
 pub(super) struct Chosen {
     pub(super) png: Vec<u8>,
-    pub(super) preview: Arc<RenderImage>,
 }
 
 impl Launcher {
@@ -184,8 +183,8 @@ impl Launcher {
                         .ok()
                         .ok_or_else(|| format!("{}: too big, or unreadable", path.display()))?;
                     let png = instances::picture(bytes)?;
-                    let preview = fitted(png.clone(), 28., scale).ok_or("Not a picture")?;
-                    Ok::<_, String>(Chosen { png, preview })
+                    fitted(png.clone(), 28., scale).ok_or("Not a picture")?;
+                    Ok::<_, String>(Chosen { png })
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

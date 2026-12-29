@@ -318,12 +318,12 @@ impl Launcher {
                 .rounded(px(radius::ROW))
                 .bg(white(fill::ROW_HOVER))
                 .children(dot.map(|c| div().flex_none().size(px(7.)).rounded_full().bg(c)))
-                .child(
+                .children((!text.is_empty()).then(|| {
                     ui::text(14., FontWeight::NORMAL, ink::FULL)
                         .flex_1()
                         .min_w_0()
-                        .child(text),
-                )
+                        .child(text)
+                }))
         };
         let mut out = Vec::new();
         if let Some(label) = self.servers.busy.clone() {
@@ -342,7 +342,7 @@ impl Launcher {
             );
         }
         if let Some(p) = self.servers.problem.clone() {
-            let mut d = line(Some(ui::danger()), p.message.clone());
+            let mut d = line(None, String::new()).child(ui::error_line(p.message.clone()).flex_1());
             if let Some(fix) = p.fix {
                 let label = match &fix {
                     Fix::UsePort(port) => trf("Use port {port}", &[("port", &port.to_string())]),
@@ -448,7 +448,7 @@ impl Launcher {
                 .line_height(px(21.))
                 .text_color(white(ink::SOFT))
                 .children(lines);
-            self.servers.console_scroll.wrap(log, &t).into_any_element()
+            self.servers.console_scroll.wrap(log).into_any_element()
         };
         let send = ui::quiet("server-send", tr("Send"), 32., &t)
             .px(px(12.))
@@ -897,37 +897,13 @@ pub(super) fn glass_setting_row(
 impl Launcher {
     /// A tab's section heading: the mockup's small card heading in the glass look.
     pub(super) fn tab_heading(&self, label: impl Into<SharedString>) -> Div {
-        if self.theme.glass {
-            return ui::card_heading(label);
-        }
-        text(theme::HEADING)
-            .text_color(self.theme.ink)
-            .child(label.into())
+        ui::card_heading(label)
     }
 
     /// A switch with its name and note: a `SettingRow` in the glass look, the switch first in
     /// the other.
     pub(crate) fn toggle_row(&self, name: &str, about: String, toggle: Stateful<Div>) -> Div {
-        let t = self.theme;
-        if t.glass {
-            return glass_setting_row(name, about, None, toggle.into_any_element());
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .child(toggle)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        text(theme::UI)
-                            .text_color(t.ink)
-                            .child(tr(name).to_string()),
-                    )
-                    .child(text(theme::CAPTION).text_color(t.muted).child(about)),
-            )
+        glass_setting_row(name, about, None, toggle.into_any_element())
     }
 
     /// A row of a tab's list (backups, banned players): the mockup's `ROW` text in the glass
@@ -939,10 +915,6 @@ impl Launcher {
         detail: Option<AnyElement>,
         right: Option<AnyElement>,
     ) -> Div {
-        let t = self.theme;
-        if !t.glass {
-            return slot_row(lead, name, detail, right, &t);
-        }
         div()
             .flex()
             .items_center()

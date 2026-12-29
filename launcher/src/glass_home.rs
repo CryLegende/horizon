@@ -537,6 +537,8 @@ pub(super) fn play_notice(message: String, t: &Theme) -> Div {
         .flex_col()
         .gap(px(12.))
         .p(px(16.))
+        .border_1()
+        .border_color(ui::danger().opacity(0.45))
         .child(
             div()
                 .flex()

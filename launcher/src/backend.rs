@@ -789,7 +789,7 @@ pub fn release_catalog() -> Result<ReleaseCatalog, String> {
 /// The newest releases of the game and the launcher as GitHub shows them, newest first, for the
 /// notes and dates the signed list leaves out. Only shown: nothing is installed from these.
 pub fn recent_notes() -> Result<Vec<Release>, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=100");
     let list = get(&url)?.into_json().map_err(|e| e.to_string())?;
     Ok(recent_notes_in(&list))
 }
@@ -8011,22 +8011,22 @@ pub fn {f}("
         }
         // Dark and the system's keep the saved theme's look.
         for appearance in ["dark", "system"] {
-            let text = format!(r#"{{"appearance": "{appearance}", "theme": "nord"}}"#);
+            let text = format!(r#"{{"appearance": "{appearance}", "theme": "sunrise"}}"#);
             let kept = Settings::parse(&text);
             assert_eq!(
                 (kept.appearance, kept.theme.as_deref()),
-                (Appearance::Dark, Some("nord"))
+                (Appearance::Dark, Some("sunrise"))
             );
         }
         let future =
-            Settings::parse(r#"{"appearance": "sepia", "theme": "nord", "game_args": "--x"}"#);
+            Settings::parse(r#"{"appearance": "sepia", "theme": "sunrise", "game_args": "--x"}"#);
         assert_eq!(
             (
                 future.appearance,
                 future.theme.as_deref(),
                 future.game_args.as_str()
             ),
-            (Appearance::Dark, Some("nord"), "--x")
+            (Appearance::Dark, Some("sunrise"), "--x")
         );
         // Saved back as dark, so a migrated light stays on Taiga only until the player picks.
         let text = serde_json::to_string(&Settings::parse(r#"{"appearance": "light"}"#)).unwrap();
