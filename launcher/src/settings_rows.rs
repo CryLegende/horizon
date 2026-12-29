@@ -410,8 +410,7 @@ impl Launcher {
                 ))
     }
 
-    /// Settings' Game arguments row: the extra arguments the game starts with, kept in
-    /// `settings.json` and appended to the launcher's own (quotes group a word with spaces).
+    /// Settings' game architecture row, where this computer can run either.
     pub(crate) fn game_architecture_row(&self, cx: &mut Context<Self>) -> Div {
         if !backend::can_choose_game_architecture() {
             return div();
@@ -455,77 +454,6 @@ impl Launcher {
                     .into_any_element(),
             ),
             Some(picker.into_any_element()),
-            &t,
-        )
-    }
-
-    pub(crate) fn game_args_row(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let focused = self.args_focused;
-        let field = div()
-            .id("game-args")
-            .track_focus(&self.args_focus)
-            .child(crate::pad_nav::field(&self.args_focus))
-            .flex()
-            .items_center()
-            .w(px(300.))
-            .h(px(30.))
-            .px(px(12.))
-            .cut_straight()
-            .bg(if focused {
-                t.accent.opacity(0.12)
-            } else {
-                t.well
-            })
-            .font_family(theme::MONO)
-            .text_size(px(12.))
-            .cursor_text()
-            .child(line_edit::content(
-                &self.args_input,
-                &t,
-                focused,
-                false,
-                false,
-                tr("For example --server-thread"),
-            ))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                window.focus(&this.args_focus, cx);
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                match line_edit::handle(&mut this.args_input, ev, cx) {
-                    line_edit::Key::Pass => return,
-                    line_edit::Key::Escape => window.blur(cx),
-                    line_edit::Key::Edited => {
-                        this.settings.game_args = this.args_input.text().to_string();
-                        this.save_settings();
-                    }
-                    _ => {}
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }));
-        let field = line_edit::mouse(field, cx, |this| &mut this.args_input);
-        if glass_ui::flat() {
-            return glass_ui::setting_row_stacked(
-                tr("Game arguments"),
-                Some(
-                    div()
-                        .child(tr("Extra arguments for the game, passed through as-is (quotes group a word with spaces). Applies the next time the game starts."))
-                        .into_any_element(),
-                ),
-                glass_ui::wide_field(field, focused).into_any_element(),
-            );
-        }
-        index_row(
-            0,
-            tr("Game arguments"),
-            Some(
-                div()
-                    .child(tr("Extra arguments for the game, passed through as-is (quotes group a word with spaces). Applies the next time the game starts."))
-                    .into_any_element(),
-            ),
-            Some(field.into_any_element()),
             &t,
         )
     }

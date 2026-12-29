@@ -9,7 +9,6 @@ use gpui::{
     canvas, div, prelude::*, px, rgb, rgba, svg, AnimationExt, AnyElement, App, ClickEvent, Div,
     ElementId, FontWeight, Hsla, Pixels, SharedString, Stateful, Svg, Window,
 };
-use horizon_launcher::effects::Effects;
 use horizon_theme::glass::{fill, ink, radius, Glass};
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -25,7 +24,6 @@ thread_local! {
     /// The light appearance: the glass look's white ink and fills turn to [`INK`].
     static LIGHT: Cell<bool> = const { Cell::new(false) };
     /// The player's flourishes ([`effects`]).
-    static EFFECTS: Cell<Effects> = const { Cell::new(Effects::ALL) };
     /// How many [`hover_back`] layers this frame has built so far: the next one's name.
     static BACKS: Cell<usize> = const { Cell::new(0) };
     /// Whether the pointer is on each [`hover_back`] layer.
@@ -291,44 +289,12 @@ pub fn look() -> Glass {
     LOOK.get()
 }
 
-/// Set as each frame's pages start being built: the flourishes the player keeps.
-pub fn set_effects(effects: Effects) {
-    EFFECTS.set(effects);
-}
-
-/// The flourishes the player keeps (Settings > Appearance).
-pub fn effects() -> Effects {
-    EFFECTS.get()
-}
-
-/// A two-colour fill from `from` to `to` at `angle`, or `from` alone with Gradients off.
-pub fn grad(angle: f32, from: Hsla, to: Hsla) -> gpui::Background {
-    if effects().gradients {
-        gpui::linear_gradient(
-            angle,
-            gpui::linear_color_stop(from, 0.),
-            gpui::linear_color_stop(to, 1.),
-        )
-    } else {
-        from.into()
-    }
-}
-
 /// A menu or popover coming in as it opens, under `key`: a fade and a few pixels' drop
 /// ([`crate::motion::appear`]). `el` must be `relative` (popovers and plates are).
 pub fn drop_in<E: Styled>(key: &str, el: E) -> E {
     let p = crate::motion::appear(key, crate::motion::POP);
     el.opacity(p.clamp(0., 1.))
         .top(px(-crate::motion::POP_RISE * (1. - p)))
-}
-
-/// `shadows` with Glow on; none with it off.
-pub fn glows(shadows: Vec<gpui::BoxShadow>) -> Vec<gpui::BoxShadow> {
-    if effects().glow {
-        shadows
-    } else {
-        Vec::new()
-    }
 }
 
 /// White at `a`: the dark look's ink and fills. In light, the ink at `a`, so every part keeps
@@ -481,30 +447,13 @@ pub fn back_tint(r: f32, c: Hsla) -> AnyElement {
     hover_back(0., r, move |d, t| d.bg(c.opacity(c.a * t)))
 }
 
-/// A lifting card's glow under it, at `t` of its strength (the site's `0 14px 36px -12px`).
-fn lift_glow(t: f32) -> Vec<gpui::BoxShadow> {
-    glows(vec![gpui::BoxShadow {
-        color: color(look().accent).opacity(0.6 * t),
-        offset: gpui::point(px(0.), px(14.)),
-        blur_radius: px(36.),
-        spread_radius: px(-12.),
-        inset: false,
-    }])
-}
-
-/// The accent's lighter end, for the primary button's gradient (the mockup's `--accent2`).
-pub fn accent2() -> u32 {
-    horizon_theme::glass::mix_oklab(look().accent, 0xffffff, 0.25)
-}
-
 /// `d`, a card built by [`card`] with its children in, wrapped to rise [`crate::motion::LIFT`] px
-/// on the spring while the pointer is on it: its outline warms from white to the accent and a glow
-/// opens under it, as the site's cards do. Pressing sinks it [`crate::motion::PRESS`] px instead.
+/// on the spring while the pointer is on it. Pressing sinks it [`crate::motion::PRESS`] px instead.
 pub fn lift(id: &SharedString, d: Stateful<Div>) -> AnyElement {
     crate::hover_move(
         id,
         d.active(|s| s.top(px(crate::motion::PRESS))),
-        move |d, t| d.top(px(-crate::motion::LIFT * t)).shadow(lift_glow(t)),
+        move |d, t| d.top(px(-crate::motion::LIFT * t)),
     )
 }
 
@@ -611,38 +560,6 @@ fn rounded_rows(bounds: gpui::Bounds<Pixels>, r: Pixels, step: f32) -> Vec<gpui:
         rows.push(row(inset, height - bottom, height - top));
     }
     rows
-}
-
-/// One pass of light across a primary button while the pointer is on it (the site's sheen): a
-/// narrow band of white sliding through on its ease, and back the way it came when the pointer
-/// leaves. Put it inside the button, before its label; `r` is the button's corners. Reduced motion
-/// shows nothing.
-pub fn sheen(id: &SharedString, r: f32) -> AnyElement {
-    if crate::motion::still() || !effects().sheen {
-        // Out of the flow: an in-flow rest div would sit in the button's gap and widen it.
-        return div().absolute().into_any_element();
-    }
-    // One slow pass of light, as the site plays it (750 ms on a long ease-in-out).
-    const SHEEN: horizon_theme::Motion = horizon_theme::Motion {
-        name: "sheen",
-        ms: 750,
-        curve: [0.3, 0.7, 0.2, 1.],
-    };
-    crate::hover_ease(
-        id,
-        || div().absolute().top_0().left_0().size_full(),
-        move |d, t| {
-            // shortcut: GPUI gradients stop at two colours, so the sheen fades in but not
-            // out again; a second band mirrored would restore the full pass.
-            let light = gpui::linear_gradient(
-                105.,
-                gpui::linear_color_stop(gpui::white().opacity(0.), 0.),
-                gpui::linear_color_stop(gpui::white().opacity(0.3), 1.),
-            );
-            d.child(band(r, -0.6 + 1.65 * t, 0.55, light))
-        },
-        SHEEN,
-    )
 }
 
 /// The state dot before a row's second line (`Dot`): live green, amber for busy (the mockup
@@ -997,7 +914,7 @@ pub fn quiet(
 
 /// A [`quiet`] button at work: the accent fills it from the left as `fraction` grows, gliding
 /// between the fractions it is told, with the percentage after `label`. Before the first
-/// fraction (none, or 0) a soft band of the accent sweeps across it instead. Presses nothing.
+/// fraction (none, or 0) a soft band of the accent slides across it instead. Presses nothing.
 pub fn progress_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -1020,12 +937,12 @@ pub fn progress_button(
                     .repeat()
                     .with_easing(gpui::ease_in_out),
                 move |d, p| {
-                    let sweep = gpui::linear_gradient(
-                        90.,
-                        gpui::linear_color_stop(accent.opacity(0.), 0.),
-                        gpui::linear_color_stop(accent.opacity(0.45), 1.),
-                    );
-                    d.child(band(radius::CONTROL, -0.35 + 1.35 * p, 0.35, sweep))
+                    d.child(band(
+                        radius::CONTROL,
+                        -0.35 + 1.35 * p,
+                        0.35,
+                        accent.opacity(0.35),
+                    ))
                 },
             )
             .into_any_element(),
@@ -1166,6 +1083,7 @@ pub fn list_text(name: impl Into<SharedString>, note: impl Into<SharedString>) -
 pub fn list_tools() -> Div {
     div()
         .flex()
+        .flex_wrap()
         .justify_end()
         .gap(px(12.))
         .px(px(12.))
@@ -1341,37 +1259,18 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
     let name = label.clone();
     let a11y_id = id.clone();
     // The focusable wrapper owns the height so compact and tall actions resize the face too.
-    let d = control_face().h_full();
+    let d = control_face().h_full().w_full();
     #[cfg(all(test, debug_assertions))]
     let d = d.debug_selector({
         let id = id.clone();
         move || format!("{id}-face")
     });
     let d = match kind {
-        Kind::Primary => {
-            let accent2 = self::accent2();
-            d.cut_straight()
-                .bg(grad(135., color(look.accent), color(accent2)))
-                .text_color(color(look.on_accent))
-                .font_weight(FontWeight::SEMIBOLD)
-                .shadow(glows(vec![gpui::BoxShadow {
-                    color: color(look.accent).opacity(0.7),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(22.),
-                    spread_radius: px(-8.),
-                    inset: false,
-                }]))
-                .hover(move |s| {
-                    s.shadow(glows(vec![gpui::BoxShadow {
-                        color: color(look.accent).opacity(0.95),
-                        offset: gpui::point(px(0.), px(12.)),
-                        blur_radius: px(34.),
-                        spread_radius: px(-8.),
-                        inset: false,
-                    }]))
-                })
-                .child(sheen(&id, radius::CONTROL))
-        }
+        Kind::Primary => d
+            .bg(color(look.accent))
+            .text_color(color(look.on_accent))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(hover_edge(&id, radius::CONTROL, 0.12)),
         Kind::Secondary => d
             .bg(white(fill::BUTTON))
             .text_color(white(ink::FULL))
@@ -1642,13 +1541,6 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .bottom(px(3.))
             .rounded(px(radius::CONTROL - 3.))
             .bg(color(look().accent).opacity(0.2))
-            .shadow(glows(vec![gpui::BoxShadow {
-                color: color(look().accent).opacity(0.8),
-                offset: gpui::point(px(0.), px(4.)),
-                blur_radius: px(14.),
-                spread_radius: px(-6.),
-                inset: false,
-            }]))
     });
     seg.children(pill)
 }
@@ -1819,6 +1711,7 @@ mod rounded_clip_tests {
                     .child(action("small").h(px(32.)))
                     .child(action("standard"))
                     .child(action("large").h(px(44.)))
+                    .child(action("wide").w(px(160.)))
             })
         });
         visual.run_until_parked();
@@ -1827,11 +1720,12 @@ mod rounded_clip_tests {
             ("small", "small-face", 32.),
             ("standard", "standard-face", 38.),
             ("large", "large-face", 44.),
+            ("wide", "wide-face", 38.),
         ] {
             let target = visual.debug_bounds(id).unwrap();
             let face = visual.debug_bounds(face_id).unwrap();
             assert_eq!(target.size.height, px(height));
-            assert_eq!(face.size.height, target.size.height, "{id}");
+            assert_eq!(face.size, target.size, "{id}");
         }
     }
 

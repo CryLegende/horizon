@@ -202,10 +202,7 @@ impl Launcher {
             Vec::new()
         };
         let before = entries.split_off(entries.len().min(1));
-        let bar = match entries.first() {
-            Some(entry) => Some(self.last_place(entry, cx)),
-            None => read.then(|| self.nothing_played(cx)),
-        };
+        let bar = entries.first().map(|entry| self.last_place(entry, cx));
         let news = self.news();
         let news = match news.first() {
             Some(first) if narrow => Some(self.news_link(first, cx)),
@@ -413,69 +410,6 @@ impl Launcher {
             Reach::Offline => Some(tr("Offline").to_string()),
             _ => None,
         }
-    }
-
-    /// Before anything was played: how to get somewhere.
-    fn nothing_played(&self, cx: &mut Context<Self>) -> Div {
-        let world = self
-            .sky_button("first-world", tr("Create world"), None)
-            .tooltip(ui::tip(tr("Opens the game's title screen")));
-        let world = if self.can_start_selected() {
-            keyboard(
-                world
-                    .cursor_pointer()
-                    .hover(|s| s.bg(white(0.16)))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.play();
-                        cx.notify();
-                    })),
-                &self.theme,
-            )
-        } else {
-            world.opacity(0.45).cursor_default()
-        };
-        let server = keyboard(
-            self.sky_button("first-server", tr("Add server"), None)
-                .cursor_pointer()
-                .hover(|s| s.bg(white(0.16)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.home_tab = HomeTab::Multiplayer;
-                    this.multiplayer.adding = true;
-                    cx.notify();
-                })),
-            &self.theme,
-        );
-        let (plate, inner) = self.bar();
-        plate.child(
-            inner
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            ui::title(if self.narrow() { 24. } else { 28. }, 1.2)
-                                .child(tr("Nothing played yet")),
-                        )
-                        .child(
-                            ui::text(15., FontWeight::NORMAL, ink::STRONG)
-                                .mt(px(2.))
-                                .line_clamp(2)
-                                .child(tr(
-                                    "Make a world in the game, or add a server you play on.",
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap(px(10.))
-                        .child(world)
-                        .child(server),
-                ),
-        )
     }
 
     /// A button on the bar, quiet: Play in the sidebar is the one that stands out.

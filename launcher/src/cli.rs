@@ -925,8 +925,8 @@ enum Cmd {
         #[arg(requires = "key")]
         value: Option<String>,
     },
-    /// Show or set the extra arguments the game starts with (for example --server-thread);
-    /// quotes group a word with spaces in it
+    /// Show or set the extra game arguments (for example --server-thread) of instances that
+    /// have none of their own in their settings; quotes group a word with spaces in it
     GameArgs {
         /// Omit to show the current arguments
         #[arg(allow_hyphen_values = true)]
@@ -1844,6 +1844,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             if creative {
                 cmd.arg("--creative");
             }
+            backend::append_game_args(&mut cmd, &instance.launch);
             cmd.args(arg);
             let started = std::time::Instant::now();
             let vars = instance.vars(cmd.get_program());
@@ -4004,6 +4005,7 @@ fn pack_play_command(
     let tag = instance.resolve_version(version)?;
     let (mut cmd, recheck) = client(&tag)?;
     instances::apply(&mut cmd, &instance)?;
+    backend::append_game_args(&mut cmd, &instance.launch);
     Ok((cmd, recheck))
 }
 

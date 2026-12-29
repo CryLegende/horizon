@@ -142,7 +142,7 @@ fn tint(slot: &str) -> u32 {
 }
 
 /// A tile's ground: the page's colour nearly solid (the sky doesn't show through), `colour`
-/// washing down from the top at `top`.
+/// tinted at half of `top`.
 fn ground(colour: Hsla, top: f32, r: f32) -> [Div; 2] {
     let solid = if ui::light() {
         gpui::white().opacity(0.86)
@@ -163,11 +163,7 @@ fn ground(colour: Hsla, top: f32, r: f32) -> [Div; 2] {
             .left_0()
             .size_full()
             .rounded(px(r))
-            .bg(gpui::linear_gradient(
-                180.,
-                gpui::linear_color_stop(colour.opacity(top), 0.),
-                gpui::linear_color_stop(colour.opacity(0.05), 0.9),
-            )),
+            .bg(colour.opacity(top * 0.5)),
     ]
 }
 
@@ -738,7 +734,6 @@ impl Launcher {
         let price = self.shop_price(id, c, owned, currency);
         let picture = self.shop_picture(id, HERO, c, me);
         let accent = ui::color(horizon_theme::glass::ACCENT);
-        let warm = ui::color(tint("head"));
         let open = id.to_owned();
         let opened = id.to_owned();
         // What the account owns already has nothing to buy: "Owned" alone.
@@ -769,11 +764,7 @@ impl Launcher {
                     .left_0()
                     .size_full()
                     .rounded(px(radius::MODAL))
-                    .bg(gpui::linear_gradient(
-                        100.,
-                        gpui::linear_color_stop(warm.opacity(0.38), 0.),
-                        gpui::linear_color_stop(accent.opacity(0.34), 1.),
-                    )),
+                    .bg(accent.opacity(0.24)),
             )
             .child(
                 div()

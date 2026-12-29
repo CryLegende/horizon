@@ -364,9 +364,9 @@ impl Launcher {
                     rows.children(self.sidebar_ways(format!("ways-{tab:?}"), lit, ways, now, cx));
             }
         }
-        let Some(instance) = self.selected_instance().cloned() else {
+        if self.selected_instance().is_none() {
             return rows;
-        };
+        }
         let row = sidebar_row(
             "sidebar-instance-settings".into(),
             tr("Instance settings"),
@@ -374,7 +374,7 @@ impl Launcher {
             sheet,
         );
         rows = rows.child(self.leads(row, To::Sheet(SheetTab::General), cx));
-        let ways = SheetTab::shown(&instance)
+        let ways = SheetTab::shown()
             .map(|tab| (tr(tab.about().0), To::Sheet(tab)))
             .collect();
         rows.children(self.sidebar_ways("ways-settings".into(), sheet, ways, now, cx))

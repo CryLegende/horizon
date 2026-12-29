@@ -3908,14 +3908,10 @@ pub fn split_args(line: &str) -> Vec<String> {
     words
 }
 
-/// The extra game arguments the player set in Settings, split into words.
-pub fn game_args() -> Vec<String> {
-    split_args(&Settings::load().game_args)
-}
-
-/// Appends the player's extra game arguments, so they add to the launcher's own or override them.
-pub fn append_game_args(cmd: &mut Command) {
-    cmd.args(game_args());
+/// Appends the extra game arguments of the instance `launch` belongs to, after the launcher's
+/// own, so they add to them or override them.
+pub fn append_game_args(cmd: &mut Command, launch: &crate::launch::Launch) {
+    cmd.args(split_args(launch.game_args(&Settings::load().game_args)));
 }
 
 /// Renderer workarounds a player may have exported to start the launcher itself (a transparent
@@ -7950,26 +7946,6 @@ pub fn {f}("
         assert_eq!((future.language, future.game_args.as_str()), (None, "--x"));
         let saved = serde_json::to_value(Settings::default()).unwrap();
         assert!(saved.get("language").is_none(), "unset is left out");
-    }
-
-    #[test]
-    fn glass_and_blur_default_to_the_mockups_and_stay_in_range() {
-        let unset = Settings::parse("{}");
-        assert_eq!((unset.glass_tint(), unset.glass_blur()), (0.06, 24.));
-        let set = Settings::parse(r#"{"glass": 12, "blur": 8.5}"#);
-        assert_eq!((set.glass_tint(), set.glass_blur()), (0.12, 8.5));
-        let wild = Settings::parse(r#"{"glass": 90, "blur": -3}"#);
-        assert_eq!((wild.glass_tint(), wild.glass_blur()), (0.16, 0.));
-        // Not a number: the default, and the other settings survive.
-        let wrong = Settings::parse(r#"{"glass": "frosty", "blur": null, "game_args": "--x"}"#);
-        assert_eq!(
-            (
-                wrong.glass_tint(),
-                wrong.glass_blur(),
-                wrong.game_args.as_str()
-            ),
-            (0.06, 24., "--x")
-        );
     }
 
     #[test]

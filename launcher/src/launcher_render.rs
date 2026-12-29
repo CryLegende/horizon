@@ -24,7 +24,6 @@ impl Render for Launcher {
         glass::set_light(!self.theme.dark);
         self.look = self.theme.look;
         glass_ui::set_look(self.look);
-        glass_ui::set_effects(self.settings.effects);
         glass::set_look(self.look);
         // The mockup tints the scene with any accent but its violet.
         let tint = (self.theme.dark && self.look.accent != horizon_theme::glass::ACCENT)
@@ -56,7 +55,6 @@ impl Render for Launcher {
         self.friend_focused = self.friend_focus.is_focused(window);
         self.mods.note_focus(window);
         self.github.note_focus(window);
-        self.args_focused = self.args_focus.is_focused(window);
         self.proxy_focused = self.proxy_focus.is_focused(window);
         self.cert_focused = self.cert_focus.is_focused(window);
         self.settings_query_focused = self.settings_query_focus.is_focused(window);
@@ -224,11 +222,14 @@ impl Render for Launcher {
                         // the page's layer, so a flick meeting the edge would not bounce.
                         cx.on_next_frame(window, |_, _, cx| cx.notify());
                     }
-                    if this.page != Page::Mods {
-                        return;
-                    }
-                    cx.on_next_frame(window, |this, _, cx| {
-                        if this.mods_sticky.moved(&this.content_scroll.handle) {
+                    let pane = match this.page {
+                        Page::Mods => this.mods_sticky.clone(),
+                        // Home's tabs: the pane beside Mods, Resource packs and Shaders.
+                        Page::Play => this.manage_sticky.clone(),
+                        _ => return,
+                    };
+                    cx.on_next_frame(window, move |this, _, cx| {
+                        if pane.moved(&this.content_scroll.handle) {
                             cx.notify();
                         }
                     });

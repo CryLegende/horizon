@@ -49,6 +49,17 @@ pub struct Launch {
     /// Linux: the dedicated graphics card of a computer with two (PRIME render offload).
     #[serde(default, skip_serializing_if = "is_false")]
     pub dedicated_gpu: bool,
+    /// Extra arguments for a Horizon instance's game, as one line. Unset takes the shared line
+    /// in `settings.json` (`game-args`, once a setting of the launcher's); set and empty is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_args: Option<String>,
+}
+
+impl Launch {
+    /// The argument line the game starts with: the instance's own, else `shared`.
+    pub fn game_args<'a>(&'a self, shared: &'a str) -> &'a str {
+        self.game_args.as_deref().unwrap_or(shared)
+    }
 }
 
 fn is_false(b: &bool) -> bool {

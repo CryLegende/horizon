@@ -30,12 +30,9 @@ impl SheetTab {
         SheetTab::Storage,
     ];
 
-    /// The sections `instance` has something to set in: the Launch section is for a Java instance
-    /// (Horizon's own edition runs without Java).
-    pub(super) fn shown(instance: &Instance) -> impl Iterator<Item = SheetTab> + '_ {
-        SheetTab::ALL
-            .into_iter()
-            .filter(|t| *t != SheetTab::Launch || instance.java.is_some())
+    /// The sections of an instance's settings, in order.
+    pub(super) fn shown() -> impl Iterator<Item = SheetTab> {
+        SheetTab::ALL.into_iter()
     }
 
     /// Its name, icon and the line under its name.
@@ -108,6 +105,8 @@ struct Draft {
     /// Horizon's version and builds, for an instance that plays Horizon.
     horizon: Option<(Option<String>, Channel)>,
     plays: Plays,
+    /// Whether a Horizon instance's game arguments were edited.
+    game_args: bool,
     /// A Java instance's arguments and window size.
     java: (String, (String, String)),
     /// The hook fields (before, wrapper, after, variables), once the Hooks section was opened.
@@ -152,6 +151,7 @@ impl Draft {
                     Err(()) => true,
                 }
         });
+        let launch = launch || self.game_args;
         let l = &saved.launch;
         let hooks = self.hooks.as_ref().is_some_and(|typed| *typed != hooks)
             || self
@@ -198,6 +198,9 @@ impl Launcher {
             },
             horizon: (d.java.kind == NewKind::Horizon).then(|| (d.pin.clone(), d.channel)),
             plays: self.draft_plays(saved).unwrap_or_else(|| Plays::of(saved)),
+            game_args: saved.java.is_none()
+                && self.servers.value(Field::GameArgs).trim()
+                    != saved.launch.game_args(&self.settings.game_args).trim(),
             java: (
                 self.servers.value(Field::JavaArgs).trim().to_string(),
                 (
@@ -223,7 +226,7 @@ impl Launcher {
         let selected = self.selected_instance().is_some_and(|s| s.id == editing.id);
         // A section this instance doesn't have (a saved choice, or the screenshot variable) opens
         // General.
-        let tab = SheetTab::shown(&editing)
+        let tab = SheetTab::shown()
             .find(|t| *t == self.sheet_tab)
             .unwrap_or_default();
         let changes = self.sheet_changes();
@@ -290,9 +293,11 @@ impl Launcher {
                     self.glass_memory_row(cx)
                         .map(|row| group(Some(tr("Memory").into()), div().child(row))),
                 );
-                if editing.java.is_some() {
-                    pane = pane.child(self.sheet_java(cx));
-                }
+                pane = pane.child(if editing.java.is_some() {
+                    self.sheet_java(cx)
+                } else {
+                    self.sheet_game_args(cx)
+                });
             }
             SheetTab::Hooks if selected => {
                 pane = pane.children(self.glass_hooks(cx));
@@ -582,6 +587,23 @@ impl Launcher {
         group(None, rows)
     }
 
+    /// Launch's row for a Horizon instance: its own game arguments, kept by the sheet's Save.
+    fn sheet_game_args(&mut self, cx: &mut Context<Self>) -> Div {
+        let args = self.field(Field::GameArgs, tr("For example --server-thread"), 560., cx);
+        group(
+            Some(tr("Game").into()),
+            div().child(ui::setting_row_stacked(
+                tr("Game arguments"),
+                Some(
+                    div()
+                        .child(tr("Extra arguments for this instance's game, passed through as-is (quotes group a word with spaces)."))
+                        .into_any_element(),
+                ),
+                args.into_any_element(),
+            )),
+        )
+    }
+
     /// Launch's rows for a Java instance: its own JVM arguments and the game window's size, kept
     /// by the sheet's Save.
     fn sheet_java(&mut self, cx: &mut Context<Self>) -> Div {
@@ -813,6 +835,7 @@ mod tests {
             java: (String::new(), (String::new(), String::new())),
             hooks: None,
             switches: None,
+            game_args: false,
             memory: Ok(None),
         }
     }

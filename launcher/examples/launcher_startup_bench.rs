@@ -333,8 +333,6 @@ fn create_fixture(root: &Path, s: &Sizes) -> Fixture {
         welcomed: true,
         native_mod_consents: consents,
         theme_accents: accents,
-        glass: Some(6.0),
-        blur: Some(24.0),
         language: Some(Language::French),
         ..Settings::default()
     };

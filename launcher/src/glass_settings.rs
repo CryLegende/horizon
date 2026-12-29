@@ -36,14 +36,8 @@ const INDEX: [&[&str]; 10] = [
     &[
         "Theme",
         "Accent",
-        "Glass",
-        "Blur",
         "Performance mode",
         "Motion",
-        "Glow",
-        "Gradients",
-        "Shine on hover",
-        "Effects",
         "Home background",
         "Reset the launcher's look",
         "Dark",
@@ -526,6 +520,7 @@ impl Launcher {
         div()
             .flex()
             .gap(px(8.))
+            .px(px(8.))
             .child(tile(
                 self.horizon_mark(42.),
                 "Horizon".into(),
@@ -606,11 +601,8 @@ impl Launcher {
         let appearance = section(1)
             .child(self.launcher_theme_row(cx))
             .child(self.glass_accent_row(cx))
-            .child(self.look_slider_row(themes_page::LookKnob::Glass, cx))
-            .child(self.look_slider_row(themes_page::LookKnob::Blur, cx))
             .child(self.performance_row(cx))
             .child(self.motion_row(cx))
-            .children(self.effects_rows(cx))
             .child(self.home_background_row(cx))
             .child(self.reset_look_row(cx));
         let launcher = section(0)
@@ -621,7 +613,6 @@ impl Launcher {
             .child(self.cert_row(cx));
         let game = section(4)
             .child(self.game_architecture_row(cx))
-            .child(self.game_args_row(cx))
             .child(self.mods_auto_update_row(cx));
         let ai = section(8)
             .child(self.no_ai_row(n, cx))
@@ -893,7 +884,7 @@ mod search_tests {
     #[test]
     fn search_finds_rows_and_sections_by_every_word() {
         let look = SECTIONS.iter().position(|s| s.0 == "Appearance").unwrap();
-        assert!(search("blur").contains(&(look, Some("Blur"))));
+        assert!(search("motion").contains(&(look, Some("Motion"))));
         assert!(search("APPEAR").contains(&(look, None)));
         assert!(search("old delete")
             .iter()

@@ -245,7 +245,7 @@ MCP: `settings`, needs `confirm: true` to change `proxy`, `custom-cert-path`, `m
 
 ## `horizon-launcher game-args`
 
-Show or set the extra arguments the game starts with (for example --server-thread); quotes group a word with spaces in it.
+Show or set the extra game arguments (for example --server-thread) of instances that have none of their own in their settings; quotes group a word with spaces in it.
 
     horizon-launcher game-args [ARGS]
 

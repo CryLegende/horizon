@@ -142,7 +142,7 @@ pub fn in_accent(settings: &Settings, accent: Accent, system: WindowAppearance) 
         theme.night.art.mood = night::Mood::Plain;
         theme.look.own_sky = false;
     }
-    theme.with_glass(settings.glass_tint(), settings.glass_blur())
+    theme.with_glass(tokens::glass::TINT, tokens::glass::BLUR)
 }
 
 impl Theme {

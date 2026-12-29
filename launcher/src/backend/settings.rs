@@ -124,10 +124,7 @@ pub struct Settings {
     /// started with `HORIZON_NO_HEARTBEAT`. On by default, as upstream sends it.
     #[serde(default)]
     pub ping_off: bool,
-    /// The look's flourishes, each on or off (`effects`): glow, gradients, the hover shine.
-    #[serde(default)]
-    pub effects: crate::effects::Effects,
-    /// The player has been through the first-run welcome (theme, accent, effects).
+    /// The player has been through the first-run welcome (theme, accent).
     #[serde(default)]
     pub welcomed: bool,
     /// The player without an account that owns the game has read, once, why the launcher needs
@@ -147,14 +144,6 @@ pub struct Settings {
     /// The accent colour on top of the appearance (`themes::Accent`). Horizon's violet by default.
     #[serde(default)]
     pub accent: crate::themes::Accent,
-    /// How much white the glass look's plates take, in percent (the mockup's Glass, 0 to 16).
-    /// Unset is the mockup's 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub glass: Option<f32>,
-    /// How much the glass look's plates blur the scene behind them, in px (0 to 48). Unset is
-    /// the mockup's 24.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blur: Option<f32>,
     /// The launcher theme (`themes::theme`): its sky behind the light appearance. Unset is
     /// Horizon's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -526,32 +515,11 @@ impl Settings {
         // below used to be the only one, and it costs a whole `Value` tree (a map node and
         // a string allocation per leaf) plus a second traversal to convert it, for every
         // start. Anything the direct read rejects -- a bad appearance, a non-boolean
-        // effect flag, a non-numeric `glass` -- is exactly what the tolerant
-        // path salvages field by field, so a direct failure falls through to it unchanged
-        // rather than losing the rest. A direct success needs no tidying: every field it
-        // accepted is one the tolerant path would have kept as it stands -- with one
-        // exception. serde reads a struct from a JSON array by position, so the direct
-        // read accepts `"effects": [false, false, false]` as three flags off, where the
-        // tolerant path drops a non-object `effects` and keeps the default (all on). The
-        // forms can only disagree when the direct read turned something off, so a probe
-        // that reads only `effects` as a `Value` runs just then (however the key is
-        // spelled) and sends the array form through the tolerant path as before; an
-        // array that reads to all-on matches the default either way.
-        fn effects_is_array(text: &str) -> bool {
-            #[derive(serde::Deserialize)]
-            struct EffectsForm {
-                effects: Option<serde_json::Value>,
-            }
-            serde_json::from_str::<EffectsForm>(text)
-                .ok()
-                .and_then(|probe| probe.effects)
-                .is_some_and(|v| v.is_array())
-        }
+        // flag -- is exactly what the tolerant path salvages field by field, so a direct
+        // failure falls through to it unchanged rather than losing the rest.
         if let Ok(mut settings) = serde_json::from_str::<Self>(text) {
-            if settings.effects == crate::effects::Effects::ALL || !effects_is_array(text) {
-                look_settings::settle(&mut settings);
-                return Ok(settings);
-            }
+            look_settings::settle(&mut settings);
+            return Ok(settings);
         }
         let mut value = serde_json::from_str::<serde_json::Value>(text)?;
         if let Some(fields) = value.as_object_mut() {
@@ -681,18 +649,6 @@ impl Settings {
     /// Whether old versions are deleted after an install.
     pub fn auto_prune(&self) -> bool {
         self.prune_old_versions.unwrap_or(true)
-    }
-    /// The plates' white as a fraction (0 to 0.16): [`glass`](Self::glass) in percent.
-    pub fn glass_tint(&self) -> f32 {
-        self.glass
-            .filter(|v| v.is_finite())
-            .map_or(horizon_theme::glass::TINT, |v| v.clamp(0., 16.) / 100.)
-    }
-    /// The plates' blur in px (0 to 48).
-    pub fn glass_blur(&self) -> f32 {
-        self.blur
-            .filter(|v| v.is_finite())
-            .map_or(horizon_theme::glass::BLUR, |v| v.clamp(0., 48.))
     }
     /// Whether the cheaper scene is on ([`performance`](Self::performance)).
     pub fn performance(&self) -> bool {
@@ -825,7 +781,6 @@ impl Settings {
                     "native_mods_allowed_at"
                         | "native_mod_consents"
                         | "native_consents_migrated"
-                        | "effects"
                         | "theme"
                         | "accent"
                         | "theme_accents"
@@ -848,13 +803,6 @@ impl Settings {
             }
             let mut merged: Self =
                 serde_json::from_value(Value::Object(merged)).map_err(|e| e.to_string())?;
-            // Each effect switch can be edited independently.
-            for (flag, _, _) in crate::effects::Effects::LIST {
-                let value = self.effects.get(flag);
-                if value != baseline.effects.get(flag) {
-                    merged.effects.set(flag, value);
-                }
-            }
             merged.merge_theme_edits(baseline, self);
             // A migration refused by the disk at startup must not restore stale grants.
             merged.native_consents_migrated |= self.native_consents_migrated;
@@ -959,27 +907,23 @@ mod tests {
         let file = dir.join("settings.json");
         fs::write(
             &file,
-            r#"{"keep_versions":3,"show_outdated_versions":true,"effects":{"glow":false,"sheen":true}}"#,
+            r#"{"keep_versions":3,"show_outdated_versions":true}"#,
         )
         .unwrap();
         let mut window = Settings::load_from(&file);
         let mut baseline = window.clone();
         Settings::edit_in(dir, |saved| {
             saved.keep_versions = Some(6);
-            saved.effects.sheen = false;
             Ok(true)
         })
         .unwrap();
 
         window.show_outdated_versions = false;
-        window.effects.glow = true;
         window.save_changes_in(dir, &mut baseline).unwrap();
 
         let saved = Settings::load_from(&file);
         assert_eq!(saved.keep_versions, Some(6));
         assert!(!saved.show_outdated_versions);
-        assert!(saved.effects.glow);
-        assert!(!saved.effects.sheen);
     }
 
     #[test]

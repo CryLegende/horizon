@@ -51,7 +51,6 @@ const CONSOLE_KEEP: usize = 1000;
 pub(super) enum Field {
     Name,
     Seed,
-    Players,
     Command,
     AddPlayer,
     Motd,
@@ -85,6 +84,8 @@ pub(super) enum Field {
     ShopGift,
     /// The Wardrobe's search through what the player owns (`wardrobe_page.rs`).
     WardrobeSearch,
+    /// A Horizon instance's game arguments (the instance sheet's Launch).
+    GameArgs,
     /// A Java instance's own JVM arguments and window size (the instance sheet's Launch).
     JavaArgs,
     WindowWidth,
@@ -164,8 +165,7 @@ pub(super) struct Create {
     eula: bool,
     /// Create was pressed without the EULA ticked.
     eula_missing: bool,
-    /// The glass dialog's friends let in, the first an operator (the light one types them in
-    /// `Field::Players`).
+    /// Whitelisted from the start: the player's own name, so they can join.
     friends: Vec<String>,
 }
 
@@ -842,7 +842,6 @@ impl Launcher {
         self.servers.text(Field::Name).set(String::new());
         self.servers.selected = None;
         self.servers.text(Field::Seed).set(String::new());
-        self.servers.text(Field::Players).set(String::new());
         let friends = if !own.is_empty() {
             vec![own]
         } else {
@@ -921,12 +920,7 @@ impl Launcher {
                 seed: self.servers.value(Field::Seed).to_string(),
             },
         };
-        let mut players = c.friends.clone();
-        for p in self.servers.value(Field::Players).split([',', ' ']) {
-            if !p.is_empty() && !players.iter().any(|q| q == p) {
-                players.push(p.to_string());
-            }
-        }
+        let players = c.friends.clone();
         let name = self.servers.value(Field::Name).trim().to_string();
         let spec = NewServer {
             name: if !name.is_empty() {
@@ -1030,10 +1024,6 @@ impl Launcher {
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                 })
-                // The friend field sits in its chip, on the chip's fill.
-                .when(matches!(f, Field::Players), |d| {
-                    d.h_full().px(px(14.)).bg(gpui::transparent_black())
-                })
                 // The server's command line: the field is the line's middle, on its fill, in mono.
                 .when(f == Field::Command, |d| {
                     d.h_full()
@@ -1117,8 +1107,6 @@ impl Launcher {
 
     fn field_enter(&mut self, f: Field) {
         match f {
-            // The glass dialog's friend field adds the name typed.
-            Field::Players => self.add_create_friend(),
             Field::Name | Field::Seed => self.create_server(),
             Field::Command => {
                 let line = self.servers.text(Field::Command).take();
@@ -1147,6 +1135,7 @@ impl Launcher {
             | Field::InstanceModsFilter
             | Field::ConsoleSearch
             | Field::WardrobeSearch
+            | Field::GameArgs
             | Field::JavaArgs
             | Field::WindowWidth
             | Field::WindowHeight

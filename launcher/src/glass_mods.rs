@@ -460,10 +460,7 @@ impl Launcher {
                     .text_color(tone)
                     .child(tr(support.label()))
             };
-            let mut summary_line = match &p.built_for {
-                Some(target) => format!("{target} · {}", p.summary),
-                None => p.summary.clone(),
-            };
+            let mut summary_line = p.summary.clone();
             if p.source == SourceId::Horizon {
                 let n = browser::horizon::companion_count(&p.id);
                 if n > 0 {
@@ -500,10 +497,12 @@ impl Launcher {
                                     .truncate()
                                     .child(p.title.clone()),
                             )
-                            .child(ui::text(13., FontWeight::NORMAL, 0.5).truncate().child(
-                                match p.kind {
-                                    PackKind::Mod | PackKind::Shader => p.author.clone(),
-                                    _ => tr(kind_name(p.kind)).to_string(),
+                            // Authors are in the side pane: here they squeezed the titles.
+                            .children((!matches!(p.kind, PackKind::Mod | PackKind::Shader)).then(
+                                || {
+                                    ui::text(13., FontWeight::NORMAL, 0.5)
+                                        .flex_none()
+                                        .child(tr(kind_name(p.kind)))
                                 },
                             )),
                     )
@@ -671,12 +670,16 @@ impl Launcher {
         if !p.license.is_empty() {
             by.push(p.license.clone());
         }
+        let downloads = trf(
+            "{count} downloads",
+            &[("count", &super::thousands(p.downloads))],
+        );
         let (tone, reason) = match &support {
             Support::Works => (ui::live(), None),
             Support::Partial(_) => (ui::warn(), support.reason()),
             Support::No(_) => (white(0.55), support.reason()),
         };
-        let about = m.about(&p).map(|about| about.lines.join(" · "));
+        let about = m.about(&p).map(|about| about.lines.clone());
         let registry = about.is_some();
 
         let remove_warning = entry.as_ref().and_then(|e| {
@@ -874,17 +877,38 @@ impl Launcher {
                         .map(|s| s.mt(px(8.))),
                 )
                 .child(
+                    ui::text(13., FontWeight::NORMAL, 0.55)
+                        .mt(px(4.))
+                        .child(downloads),
+                )
+                .children(remove_warning.map(|warn| {
+                    ui::text(13., FontWeight::MEDIUM, 1.)
+                        .mt(px(16.))
+                        .text_color(ui::warn())
+                        .child(warn)
+                }))
+                .child(div().mt(px(16.)).child(button))
+                .child(
+                    div().flex().justify_center().mt(px(8.)).child(
+                        ui::link(
+                            SharedString::from(format!("mods-detail-page-{}", p.id)),
+                            tr("Open mod page"),
+                            &t,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.mods_open(open.clone());
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                )
+                .child(
                     ui::text(14., FontWeight::NORMAL, 0.75)
                         .mt(px(16.))
                         .line_height(px(22.4))
                         .child(p.summary.clone()),
                 )
-                .children(about.map(|a| {
-                    ui::text(13., FontWeight::NORMAL, 0.55)
-                        .mt(px(16.))
-                        .line_height(px(20.))
-                        .child(a)
-                }))
                 .child(
                     div()
                         .mt(px(16.))
@@ -900,37 +924,20 @@ impl Launcher {
                         .mt(px(4.))
                         .child(r.to_string())
                 }))
-                .child(
-                    ui::text(13., FontWeight::NORMAL, 0.55)
-                        .mt(px(16.))
-                        .child(trf(
-                            "{count} downloads",
-                            &[("count", &super::thousands(p.downloads))],
-                        )),
-                )
                 .children(deps_section.map(|d| d.mt(px(16.))))
-                .children(remove_warning.map(|warn| {
-                    ui::text(13., FontWeight::MEDIUM, 1.)
+                // What the registry says about trusting it, one fact a line.
+                .children(about.map(|lines| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
                         .mt(px(16.))
-                        .text_color(ui::warn())
-                        .child(warn)
+                        .children(lines.into_iter().map(|line| {
+                            ui::text(13., FontWeight::NORMAL, 0.55)
+                                .line_height(px(18.))
+                                .child(line)
+                        }))
                 }))
-                .child(div().mt(px(24.)).child(button))
-                .child(
-                    div().flex().justify_center().mt(px(12.)).child(
-                        ui::link(
-                            SharedString::from(format!("mods-detail-page-{}", p.id)),
-                            tr("Open mod page"),
-                            &t,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.mods_open(open.clone());
-                                cx.notify();
-                            },
-                        )),
-                    ),
-                )
                 // A registry mod: the rules it was listed under.
                 .when(registry, |d| {
                     d.child(

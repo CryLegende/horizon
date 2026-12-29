@@ -1,7 +1,8 @@
 //! Home's Mods tab in the glass look (the mockup's `InstanceMods`, `launcher-views.tsx`): "N mods
 //! in {instance}" and + Find mods over one `ROW` per mod, its icon, name and "version · source".
-//! The launcher's own controls fit in: the filter and Update all in the head, a mod's update
-//! and its on/off `Toggle` at the row's end. Dark appearance only.
+//! The launcher's own controls fit in: the filter and Update all in the head, a mod's on/off
+//! `Toggle` at the row's end. Clicking a row shows it in the pane beside the list
+//! (`glass_home_detail.rs`), which holds its update and other actions. Dark appearance only.
 use super::*;
 use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
@@ -90,7 +91,7 @@ impl Launcher {
             .value(Field::InstanceModsFilter)
             .trim()
             .to_lowercase();
-        let field = self.field(Field::InstanceModsFilter, tr("Filter installed"), 220., cx);
+        let field = self.field(Field::InstanceModsFilter, tr("Filter installed"), 140., cx);
         let update_all = (updates > 0 && !busy).then(|| {
             ui::quiet(
                 "instance-mods-update-all",
@@ -180,9 +181,13 @@ impl Launcher {
             }))
         });
         body = body.child(
-            ui::list_tools().child(
+            // Flush with the side pane's edge below.
+            ui::list_tools().pr_0().child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .min_w_0()
                     .items_center()
                     .gap(px(8.))
                     .child(field)
@@ -284,6 +289,12 @@ impl Launcher {
             self.content_scroll.handle.clone(),
         );
         let native_snapshot = native.then(|| self.native_row_snapshot(cx));
+        let at = glass_home_detail::picked_index(
+            self.manage_picked.as_ref(),
+            rows.iter().map(glass_home_detail::mod_key),
+        );
+        let picked = glass_home_detail::mod_key(&rows[at]);
+        let pane = self.mod_pane(&rows[at], busy, cx);
         let list = cull.column(
             &scroll,
             rows.len(),
@@ -292,6 +303,7 @@ impl Launcher {
             |i| {
                 self.glass_mod_row(
                     rows[i].clone(),
+                    &picked,
                     &left_out,
                     native_snapshot.as_ref(),
                     busy,
@@ -300,19 +312,21 @@ impl Launcher {
                 .into_any_element()
             },
         );
-        body.child(list)
+        body.child(self.manage_split(list, pane))
     }
 
     fn glass_mod_row(
         &mut self,
         row: ModRow,
+        picked: &SharedString,
         left_out: &[native_mods::LeftOut],
         native_snapshot: Option<&build_mode::NativeRowSnapshot>,
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let key = SharedString::from(format!("mod-{}", row.file));
+        let key = glass_home_detail::mod_key(&row);
+        let selected = &key == picked;
         let hovered = self.list_hover.as_ref() == Some(&key);
         let hover = self.list_hover_listener(key.clone(), cx);
         // `PixelIcon` at 36, round at `round(36 · 0.26)`; the lists' plain tile without one.
@@ -362,30 +376,14 @@ impl Launcher {
             true => source,
             false => format!("{} · {source}", row.version),
         };
-        let update = row.entry.as_ref().filter(|_| !row.missing).and_then(|e| {
-            let key = (e.source, e.project.clone());
-            let offer = self.mods.updates.get(&key)?.clone();
-            let (source, id) = key;
-            let chip = ui::quiet(
-                SharedString::from(format!("mod-update-{id}")),
-                match offer.back {
-                    true => offer.label(),
-                    false => trf("Update {version}", &[("version", &offer.number)]),
-                },
-                32.,
-                &t,
-            );
-            Some(match busy {
-                true => chip.opacity(0.4).cursor_default(),
-                false => chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mods_install(crate::mods_page::InstallRequest::Installed(
-                        source,
-                        id.clone(),
-                    ));
-                    cx.notify();
-                })),
-            })
-        });
+        let update = row
+            .entry
+            .as_ref()
+            .filter(|_| !row.missing)
+            .is_some_and(|e| {
+                let key = (e.source, e.project.clone());
+                self.mods.updates.contains_key(&key)
+            });
         let status = self.mod_status(&row, left_out, native_snapshot, cx);
         // Switched off or on, the row eases between its looks with the switch: the status fades
         // in anew, and an off mod's icon and name dim. A missing file has no switch to follow.
@@ -397,21 +395,6 @@ impl Launcher {
             horizon_theme::MOVE,
         );
         let dim = 0.5 + 0.5 * lit.clamp(0., 1.);
-        // A GitHub mod keeps its Update (or Check for updates) and Source on the row.
-        let github = row
-            .native
-            .as_ref()
-            .and_then(|n| n.origin.as_ref())
-            .map(|origin| self.github_actions(origin, busy || self.github.busy(), cx));
-        let destination = (row.entry.as_ref())
-            .and_then(installed_destination)
-            .or_else(|| {
-                row.native
-                    .as_ref()
-                    .and_then(|n| n.origin.as_ref())
-                    .map(|origin| ModDestination::External(origin.source_url()))
-            });
-        let menu = self.mod_menu(&row, busy, cx);
         let switch_row = row.clone();
         // A missing file has nothing to switch: its one action is Remove.
         let controls = if row.missing {
@@ -478,82 +461,50 @@ impl Launcher {
                 },
             )),
         };
-        let title = if let Some(destination) = destination {
-            let name = row.name.clone();
-            let row_file = row.file.clone();
-            crate::a11y::control(
-                SharedString::from(format!("mod-open-{row_file}")),
-                crate::keyboard(
-                    div()
-                        .id(SharedString::from(format!("mod-open-{row_file}")))
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(8.))
-                        .rounded(px(radius::SMALL))
-                        .px(px(4.))
-                        .py(px(2.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(white(0.06)))
-                        .child(div().flex_none().opacity(dim).child(icon))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .opacity(dim)
-                                .child(ui::list_text(name, note)),
-                        )
-                        .child(ui::icon("arrow-right-01", 15., white(ink::QUIET)).relative())
-                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                            if this.closed_by_this_press(event) {
-                                return;
-                            }
-                            match &destination {
-                                ModDestination::Project(project) => {
-                                    this.mods_open_from_home(project.as_ref().clone());
-                                }
-                                ModDestination::External(url) => cx.open_url(url),
-                            }
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                    &t,
-                ),
-                gpui::Role::Link,
-                trf("Open {page}", &[("page", &row.name)]),
-            )
-            .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(px(8.))
-                .child(div().flex_none().opacity(dim).child(icon))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .opacity(dim)
-                        .child(ui::list_text(row.name.clone(), note)),
-                )
-                .into_any_element()
-        };
-        ui::list_row_static(key, hovered, hover, &t)
+        let pick = key.clone();
+        let title = crate::a11y::control(
+            SharedString::from(format!("mod-pick-{}", row.file)),
+            crate::keyboard(
+                div()
+                    .id(SharedString::from(format!("mod-pick-{}", row.file)))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(radius::SMALL))
+                    .px(px(4.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .child(div().flex_none().opacity(dim).child(icon))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .opacity(dim)
+                            .child(ui::list_text(row.name.clone(), note)),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.manage_pick(pick.clone());
+                        cx.notify();
+                    })),
+                &t,
+            ),
+            gpui::Role::Button,
+            row.name.clone(),
+        );
+        ui::list_row_static(key, hovered || selected, hover, &t)
             .a11y_name(row.name.clone())
             .child(select)
             .child(title)
-            .children(row.kind.as_ref().map(|(kind, _)| {
-                self.with_reason(
-                    kind_pill(*kind).id(SharedString::from(format!("kind-{}", row.file))),
-                    kind.hint(),
-                )
+            .children(update.then(|| {
+                ui::text(12., FontWeight::MEDIUM, 1.)
+                    .relative()
+                    .flex_none()
+                    .text_color(ui::color(self.look.accent))
+                    .child(tr("Update"))
             }))
             .child(status.relative().opacity(fresh.clamp(0., 1.)))
-            .children(update.map(|u| u.relative()))
-            .children(github.map(|g| g.relative()))
             .child(
                 controls
                     .relative()
@@ -561,7 +512,6 @@ impl Launcher {
                     .items_center()
                     .rounded(px(radius::CONTROL)),
             )
-            .child(menu)
             .text_color(white(1.))
     }
 
@@ -726,217 +676,8 @@ impl Launcher {
         self.instance_mods_changed();
     }
 
-    /// The ⋮ button and, when open, its menu.
-    fn mod_menu(&mut self, row: &ModRow, busy: bool, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let id = format!("mod-menu:{}", row.file);
-        let open = self
-            .mods
-            .route_open
-            .as_deref()
-            .is_some_and(|o| o.starts_with(&id));
-        // The confirmation belongs to the row's state when it started: if a missing file comes
-        // back meanwhile, the row asks again before the ordinary Remove, which deletes the file.
-        let again = if row.missing {
-            format!("{id}:forget")
-        } else {
-            format!("{id}:remove")
-        };
-        let confirming = self.mods.route_open.as_deref() == Some(again.as_str());
-        let button = ui::icon_button(
-            format!("mod-more-{}", row.file),
-            trf("More for {name}", &[("name", &row.name)]),
-            "more-vertical",
-            32.,
-            18.,
-            radius::SMALL,
-            open,
-            &t,
-        )
-        .tooltip(ui::tip(tr("More for this mod")))
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if this.closed_by_this_press(event) {
-                return;
-            }
-            this.mods.route_open = match this.mods.route_open.as_deref() {
-                Some(o) if o.starts_with(&id) => None,
-                _ => Some(id.clone()),
-            };
-            cx.notify();
-        }));
-        let mut wrap = div().relative().flex_none().child(button);
-        if !open {
-            return wrap;
-        }
-        let home = self.mods.home();
-        let path = home.join(&row.file);
-        let folder = path.parent().map_or(home, |p| p.to_path_buf());
-        let item = |name: &str, label: SharedString, note: String, locked: bool| {
-            ui::menu_item(format!("mod-menu-{name}"), label, note, locked, &t)
-        };
-        let mut menu = ui::drop_in("mod-menu", ui::popover(260.))
-            .bg(if ui::light() {
-                gpui::white().opacity(0.94)
-            } else {
-                ui::color(0x16112b).opacity(0.94)
-            })
-            .id("mod-menu")
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.mods.route_open = None;
-                cx.notify();
-            }));
-        if let Some((entry, page)) =
-            (row.entry.as_ref()).and_then(|e| Some((e, e.listing()?.to_owned())))
-        {
-            if let Some(ModDestination::Project(project)) = installed_destination(entry) {
-                menu = menu.child(
-                    item(
-                        "page",
-                        tr("Open mod page").into(),
-                        trf("{source} page", &[("source", project.source.label())]),
-                        false,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.mods.route_open = None;
-                            this.mods_open_from_home(project.as_ref().clone());
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-            menu = menu.child(
-                item(
-                    "external",
-                    tr("Open link").into(),
-                    tr("The mod's listing in your browser").to_string(),
-                    false,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mods.route_open = None;
-                    cx.open_url(&page);
-                    cx.notify();
-                })),
-            );
-        }
-        if let Some(origin) = row.native.as_ref().and_then(|n| n.origin.as_ref()) {
-            let url = origin.source_url();
-            menu = menu.child(
-                item(
-                    "source",
-                    tr("Source").into(),
-                    tr("The GitHub repository and commit").to_string(),
-                    false,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.mods.route_open = None;
-                    cx.open_url(&url);
-                    cx.notify();
-                })),
-            );
-        }
-        menu = menu.child(
-            item(
-                "folder",
-                tr("Open folder").into(),
-                tr("Where the file is").to_string(),
-                false,
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.mods.route_open = None;
-                cx.open_with_system(&folder);
-                cx.notify();
-            })),
-        );
-        if row.native_id().is_some() {
-            menu = menu.child(
-                item(
-                    "log",
-                    tr("View build log").into(),
-                    tr("What the last build printed").to_string(),
-                    false,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mods.route_open = None;
-                    this.native_log_open();
-                    cx.notify();
-                })),
-            );
-        }
-        // What it reaches inside the game: off the row, never hidden (it runs as real code).
-        if !row.internals.is_empty() {
-            menu = menu.child(item(
-                "internals",
-                trf(
-                    "Uses game internals ({count})",
-                    &[("count", &row.internals.len().to_string())],
-                )
-                .into(),
-                row.internals.join(", "),
-                true,
-            ));
-        }
-        menu = menu.child(
-            item("file", tr("Show file").into(), row.file.clone(), false).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.mods.route_open = None;
-                    cx.reveal_path(&path);
-                    cx.notify();
-                },
-            )),
-        );
-        let label = if confirming {
-            tr("Remove for good")
-        } else {
-            tr("Remove")
-        };
-        let remove_note = if !row.required_by.is_empty() {
-            if confirming {
-                trf(
-                    "Required by {mods}. Click again to remove.",
-                    &[("mods", &row.required_by.join(", "))],
-                )
-            } else {
-                trf("Needed by {mods}", &[("mods", &row.required_by.join(", "))])
-            }
-        } else {
-            tr("Takes it out of this instance").to_string()
-        };
-        let doomed = row.clone();
-        menu = menu.child(
-            item("remove", label.into(), remove_note, busy)
-                .when(confirming && !row.required_by.is_empty(), |d| {
-                    d.text_color(ui::danger())
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if confirming && doomed.missing {
-                        this.forget_missing_mods(Some(&doomed.file));
-                        this.mods.route_open = None;
-                    } else if confirming {
-                        this.remove_mod_row(&doomed);
-                        this.mods.route_open = None;
-                    } else {
-                        this.mods.route_open = Some(again.clone());
-                    }
-                    cx.notify();
-                })),
-        );
-        wrap = wrap.child(
-            gpui::deferred(
-                div()
-                    .absolute()
-                    .top(px(34.))
-                    .right_0()
-                    .child(gpui::anchored().anchor(gpui::Anchor::TopRight).child(menu)),
-            )
-            .with_priority(1),
-        );
-        wrap
-    }
-
     /// Takes a mod out of the instance, whatever put it there.
-    fn remove_mod_row(&mut self, row: &ModRow) {
+    pub(super) fn remove_mod_row(&mut self, row: &ModRow) {
         if let Some(entry) = row
             .entry
             .as_ref()
@@ -1087,14 +828,14 @@ impl Launcher {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum ModDestination {
+pub(super) enum ModDestination {
     Project(Box<Project>),
     External(String),
 }
 
 /// Where an installed entry's name leads: its page in the launcher, or its listing in the web
 /// browser when the launcher can't ask its source (CurseForge). None without a listing.
-fn installed_destination(entry: &installed::Entry) -> Option<ModDestination> {
+pub(super) fn installed_destination(entry: &installed::Entry) -> Option<ModDestination> {
     let listing = entry.listing()?;
     Some(match browser::source(entry.source) {
         Some(_) => ModDestination::Project(Box::new(installed_project(entry))),
@@ -1133,7 +874,7 @@ fn find_mods(cx: &mut Context<Launcher>) -> Listener<ClickEvent> {
 
 /// What a Horizon mod is (Native, WebAssembly, Content), as the old look's badge says it: a
 /// native one is real code, never hidden.
-fn kind_pill(kind: ModKind) -> Div {
+pub(super) fn kind_pill(kind: ModKind) -> Div {
     div()
         .flex()
         .flex_none()

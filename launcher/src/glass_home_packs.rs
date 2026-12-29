@@ -1,11 +1,11 @@
 //! Home's Packs tab in the glass look (the mockup's `Packs`, `launcher-views.tsx`): one `ROW`
 //! per resource or shader pack, its picture, "Resource pack · on" and a `Toggle` that turns it on
-//! or off. Add pack… and Open folder head the list; packs dropped on it are added; Remove
-//! (clicked twice) shows under the pointer. Dark appearance only.
+//! or off. Add pack… and Open folder head the list; packs dropped on it are added. The pane
+//! beside it (`glass_home_detail.rs`) describes and removes the picked pack. Dark appearance only.
 use super::*;
 use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
-use glass_home_lists::{danger_button, danger_line, picture};
+use glass_home_lists::{danger_line, picture};
 use gpui::ExternalPaths;
 use horizon_launcher::packs::{self, Kind as PackKind, Pack};
 use horizon_theme::glass::{fill, ink, radius};
@@ -107,7 +107,8 @@ impl Launcher {
         }
         let folder = home.join(kind.folder());
         body = body.child(
-            ui::list_tools().child(
+            // Flush with the side pane's edge below.
+            ui::list_tools().pr_0().child(
                 div()
                     .flex()
                     .gap(px(8.))
@@ -137,73 +138,67 @@ impl Launcher {
                 "The game is running: change packs in its own menus, or here once it is closed.",
             )));
         }
-        for (pack, icon) in resource {
-            let row = self.glass_pack_row(pack, icon.map(gpui::ImageSource::from), cx);
-            body = body.child(row);
+        // For the pane: a browser pack's version and page are in the installed list.
+        self.mods_load();
+        let packs: Vec<(Pack, Option<gpui::ImageSource>)> = resource
+            .into_iter()
+            .map(|(pack, icon)| (pack, icon.map(gpui::ImageSource::from)))
+            .chain(shader.into_iter().map(|pack| (pack, None)))
+            .collect();
+        let at = glass_home_detail::picked_index(
+            self.manage_picked.as_ref(),
+            packs
+                .iter()
+                .map(|(pack, _)| glass_home_detail::pack_key(pack)),
+        );
+        let picked = glass_home_detail::pack_key(&packs[at].0);
+        let pane = self.pack_pane(&packs[at].0, packs[at].1.clone(), cx);
+        let mut list = div().flex().flex_col();
+        for (pack, icon) in packs {
+            let row = self.glass_pack_row(pack, icon, &picked, cx);
+            list = list.child(row);
         }
-        for pack in shader {
-            let row = self.glass_pack_row(pack, None, cx);
-            body = body.child(row);
-        }
-        Some(body)
+        Some(body.child(self.manage_split(list, pane)))
     }
 
     fn glass_pack_row(
         &mut self,
         pack: Pack,
         icon: Option<gpui::ImageSource>,
+        picked: &SharedString,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let kind = match pack.kind {
-            PackKind::Resource => "resource",
-            PackKind::Shader => "shader",
-        };
-        let key = SharedString::from(format!("pack-{kind}-{}", pack.file));
+        let key = glass_home_detail::pack_key(&pack);
+        let selected = &key == picked;
         let hovered = self.list_hover.as_ref() == Some(&key);
-        let confirm = (pack.kind, pack.file.clone());
-        let confirming = self.game_packs.confirm_remove.as_ref() == Some(&confirm);
         let running = self.game_running();
         let hover = self.list_hover_listener(key.clone(), cx);
-        // On or off is the toggle's to say, the kind is the tab's.
-        let mut note: Vec<String> = Vec::new();
-        if !pack.description.is_empty() {
-            note.push(pack.description.clone());
-        }
-        let remove = (!running && (hovered || confirming)).then(|| {
-            if confirming {
-                let gone = pack.clone();
-                danger_button(
-                    format!("{key}-trash").into(),
-                    tr("Click again to remove").into(),
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let gone = gone.clone();
-                    this.pack_action(move |home| {
-                        packs::remove(home, &gone)
-                            .map(|()| trf("{name} moved to the trash.", &[("name", &gone.title)]))
-                    });
-                    cx.notify();
-                }))
-            } else {
-                ui::icon_button(
-                    SharedString::from(format!("{key}-remove")),
-                    tr("Remove this pack"),
-                    "delete-02",
-                    36.,
-                    17.,
-                    radius::CONTROL,
-                    false,
-                    &t,
-                )
-                .tooltip(ui::tip(tr("Remove this pack")))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.game_packs.confirm_remove = Some(confirm.clone());
-                    cx.notify();
-                }))
-            }
-        });
+        let pick = key.clone();
+        let title = crate::a11y::control(
+            SharedString::from(format!("{key}-pick")),
+            crate::keyboard(
+                div()
+                    .id(SharedString::from(format!("{key}-pick")))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(radius::SMALL))
+                    .cursor_pointer()
+                    .child(picture(icon, "package-01"))
+                    // On or off is the toggle's to say, the kind is the tab's.
+                    .child(ui::list_text(pack.title.clone(), pack.description.clone()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.manage_pick(pick.clone());
+                        cx.notify();
+                    })),
+                &t,
+            ),
+            gpui::Role::Button,
+            pack.title.clone(),
+        );
         let toggle = ui::toggle(
             SharedString::from(format!("{key}-toggle")),
             pack.title.clone(),
@@ -227,11 +222,9 @@ impl Launcher {
                 cx.notify();
             }))
         };
-        ui::list_row_static(key, hovered || confirming, hover, &t)
+        ui::list_row_static(key, hovered || selected, hover, &t)
             .a11y_name(pack.title.clone())
-            .child(picture(icon, "package-01"))
-            .child(ui::list_text(pack.title.clone(), note.join(" · ")))
-            .children(remove.map(|r| div().relative().child(r)))
+            .child(title)
             .child(toggle.relative())
     }
 }

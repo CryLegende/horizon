@@ -1,6 +1,7 @@
 //! Play and the instance menu of the glass look, both in its sidebar (`frame.rs`), and the notices
 //! over Home.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use gpui::deferred;
 use horizon_theme::glass::{fill, ink, radius};
@@ -545,6 +546,8 @@ pub(super) fn play_notice(message: String, t: &Theme) -> Div {
                 .items_start()
                 .gap(px(10.))
                 .child(ui::icon("information-circle", 18., ui::danger()))
+                // Room for the Dismiss button laid over this corner.
+                .pr(px(28.))
                 .child(
                     ui::text(14., FontWeight::NORMAL, ink::FULL)
                         .flex_1()
@@ -567,6 +570,37 @@ pub(super) fn play_notice(message: String, t: &Theme) -> Div {
                 }),
             ),
         )
+}
+
+/// The × in a [`play_notice`]'s corner; `clear` drops the error it shows.
+pub(super) fn dismiss_notice(
+    id: &'static str,
+    t: &Theme,
+    cx: &mut Context<Launcher>,
+    clear: impl Fn(&mut Launcher) + 'static,
+) -> impl IntoElement {
+    let button = div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(px(radius::CONTROL))
+        .cursor_pointer()
+        .text_size(px(18.))
+        .text_color(white(ink::BODY))
+        .hover(|s| s.bg(white(0.1)).text_color(white(ink::FULL)))
+        .child("×")
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            clear(this);
+            cx.notify();
+        }));
+    div()
+        .absolute()
+        .top(px(10.))
+        .right(px(10.))
+        .child(crate::keyboard(button, t).a11y_name(tr("Dismiss")))
 }
 
 /// One of the two buttons at the hero title's right: 40 px glass with an 18 px icon and its

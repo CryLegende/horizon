@@ -1,4 +1,4 @@
-//! The launcher look's part of `settings.json`: the accent kept per theme, the effects and reduced
+//! The launcher look's part of `settings.json`: the accent kept per theme and reduced
 //! motion, each dropped alone when it isn't one, and an old light appearance moved to the Taiga
 //! theme.
 use super::{Appearance, Settings};
@@ -16,14 +16,6 @@ pub(super) fn tidy(fields: &mut Map<String, Value>) {
         }),
         Some(_) => {
             fields.remove("theme_accents");
-        }
-        None => {}
-    }
-    // Effects keep their flags that are true or false; one that isn't stays on.
-    match fields.get_mut("effects") {
-        Some(Value::Object(flags)) => flags.retain(|_, v| v.is_boolean()),
-        Some(_) => {
-            fields.remove("effects");
         }
         None => {}
     }
@@ -71,43 +63,5 @@ mod tests {
         assert_eq!(s.reduce_motion, Some(true));
         let saved = serde_json::to_string(&Settings::default()).unwrap();
         assert!(!saved.contains("theme_accents") && !saved.contains("reduce_motion"));
-    }
-
-    #[test]
-    fn effects_keep_their_good_flags_and_a_bad_effects_loses_nothing_else() {
-        let s =
-            Settings::parse(r#"{"effects": {"glow": false, "sheen": "no"}, "game_args": "--x"}"#);
-        assert_eq!(s.game_args, "--x");
-        assert!(!s.effects.glow && s.effects.gradients && s.effects.sheen);
-        let s = Settings::parse(r#"{"effects": 3, "game_args": "--x"}"#);
-        assert_eq!(
-            (s.game_args.as_str(), s.effects),
-            ("--x", crate::effects::Effects::default())
-        );
-        // Object form still reads its flags, on the direct path.
-        let s = Settings::parse(r#"{"effects": {"glow": false}}"#);
-        assert_eq!(
-            s.effects,
-            crate::effects::Effects {
-                glow: false,
-                ..crate::effects::Effects::ALL
-            }
-        );
-        // Array form is not positional flags: serde would read it as such on the direct
-        // path, so it goes through tidy's recovery instead -- dropped whole, the default
-        // look, everything else kept. However the key is spelled.
-        for text in [
-            r#"{"effects": [false, false, false], "game_args": "--x"}"#,
-            r#"{"effects": [true, false, true], "game_args": "--x"}"#,
-            r#"{"effects": [false], "game_args": "--x"}"#,
-            r#"{"eff\u0065cts": [false, false, false], "game_args": "--x"}"#,
-        ] {
-            let s = Settings::parse(text);
-            assert_eq!(
-                (s.game_args.as_str(), s.effects),
-                ("--x", crate::effects::Effects::default()),
-                "{text}"
-            );
-        }
     }
 }

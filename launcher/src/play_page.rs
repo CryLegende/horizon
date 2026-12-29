@@ -108,11 +108,14 @@ impl Launcher {
                 // A version deleted while the window was open leaves none selected: why, here too.
                 .children(self.prepare_notice(cx))
                 // A failed Steam launch can open Home before any version is installed.
-                .children(
-                    self.client_error
-                        .clone()
-                        .map(|message| crate::glass_home::play_notice(message, &t)),
-                )
+                .children(self.client_error.clone().map(|message| {
+                    crate::glass_home::play_notice(message, &t).child(glass_home::dismiss_notice(
+                        "dismiss-client-error",
+                        &t,
+                        cx,
+                        |this| this.client_error = None,
+                    ))
+                }))
                 .child(middle)
                 .children(memory);
         };
@@ -126,12 +129,30 @@ impl Launcher {
         fn any(el: impl IntoElement) -> AnyElement {
             el.into_any_element()
         }
-        let failed = self.client_error.clone();
+        // A build that failed already says why on its own card: once is enough. Only while
+        // that card is up, which is for the instance it built for.
+        let on_card = self.selected_instance().is_some_and(|i| {
+            self.native_for.as_deref() == Some(i.id.as_str())
+                && self.native_state_shown(i, cx).is_some()
+        });
+        let failed = self
+            .client_error
+            .clone()
+            .filter(|e| !on_card || self.native_error.as_ref() != Some(e));
         let notices = [
             self.prepare_notice(cx).map(any),
             self.held_notice(cx).map(any),
-            self.stable_failed_notice().map(any),
-            failed.map(|e| any(glass_home::play_notice(e, &t))),
+            self.stable_failed_notice(cx).map(any),
+            failed.map(|e| {
+                any(
+                    glass_home::play_notice(e, &t).child(glass_home::dismiss_notice(
+                        "dismiss-client-error",
+                        &t,
+                        cx,
+                        |this| this.client_error = None,
+                    )),
+                )
+            }),
             steps.map(any),
             self.glass_build_notice(cx).map(any),
             (self.crash.clone()).map(|crash| any(self.crash_notice(crash, cx))),
@@ -143,7 +164,7 @@ impl Launcher {
 
     /// Home's Stable Update failed, its one retry included: its offer is gone until the list is
     /// read again, so Home says why.
-    fn stable_failed_notice(&self) -> Option<Div> {
+    fn stable_failed_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (tag, e) = self.install_error.as_ref()?;
         let failed = self.stable_failed.as_ref()?;
         (failed.tag == *tag).then(|| {
@@ -151,6 +172,12 @@ impl Launcher {
                 format!("{} {e}", tr("Couldn't download Horizon.")),
                 &self.theme,
             )
+            .child(glass_home::dismiss_notice(
+                "dismiss-stable-error",
+                &self.theme,
+                cx,
+                |this| this.install_error = None,
+            ))
         })
     }
 
@@ -197,7 +224,18 @@ impl Launcher {
             ),
             None => None,
         };
-        Some(glass_home::play_notice(error, &t).children(action.map(|a| div().child(a))))
+        // A missing pinned version is how things stand, not an error to wave away.
+        let dismiss = (pin.is_none()).then(|| {
+            glass_home::dismiss_notice("dismiss-prepare-error", &t, cx, |this| {
+                this.prepare_error = None;
+                this.prepare_fix = None;
+            })
+        });
+        Some(
+            glass_home::play_notice(error, &t)
+                .children(action.map(|a| div().child(a)))
+                .children(dismiss),
+        )
     }
 
     /// The selected instance's graphics API notice (`backend::api_fallback`): the launcher switched

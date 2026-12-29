@@ -219,7 +219,6 @@ impl Launcher {
             all_notes: Default::default(),
             picker: glass_home::PickerState::default(),
             accent_strip: false,
-            look_sliders: Default::default(),
             hue_area: std::rc::Rc::new(std::cell::Cell::new(None)),
             hue_dragging: false,
             language_menu: false,
@@ -245,9 +244,6 @@ impl Launcher {
             location_real_target: horizon_launcher::data_location::linked_data_folder_target(),
             location_error: location_page::startup_error(),
             location_note: location_page::startup_note(),
-            args_input: line_edit::LineEdit::new(settings.game_args.clone(), 1024, 38),
-            args_focused: false,
-            args_focus: cx.focus_handle(),
             proxy_input: line_edit::LineEdit::new(
                 settings.proxy.clone().unwrap_or_default(),
                 256,
@@ -337,6 +333,8 @@ impl Launcher {
             home_tab: home_tabs::HomeTab::from_env(),
             mods_back_home: false,
             list_hover: None,
+            manage_picked: None,
+            manage_sticky: sticky::Sticky::default(),
             list_menu: None,
             instance_mods: Default::default(),
             mod_preview: Default::default(),
@@ -564,6 +562,7 @@ impl Launcher {
             // A bounce on the page left behind isn't carried to the new one.
             self.rubber = glide::Rubber::default();
             self.mods_sticky.reset();
+            self.manage_sticky.reset();
             if page == Page::Mods {
                 self.mods.reset_lists();
             }

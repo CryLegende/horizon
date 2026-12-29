@@ -535,7 +535,7 @@ impl Launcher {
                     .max_w(px(460.))
                     .text_center()
                     .line_height(px(21.))
-                    .child(tr("No server yet. Create one: it takes a few seconds, and with the defaults (accept Minecraft's terms, press Create) you get a friends-only survival world.")),
+                    .child(tr("No server yet.")),
             );
         if let Some(p) = self.servers.problem.clone() {
             card = card.child(glass_home_lists::danger_line(p.message).relative());
@@ -910,11 +910,7 @@ impl Launcher {
                 .relative()
                 .mb(px(10.))
                 .rounded(px(radius::PANEL))
-                .bg(gpui::linear_gradient(
-                    100.,
-                    gpui::linear_color_stop(gpui::rgb(0x0a0f17), 0.),
-                    gpui::linear_color_stop(gpui::rgb(0x10283a), 1.),
-                ))
+                .bg(gpui::rgb(0x0d1a26))
                 .child(
                     partner::characters(150.)
                         .absolute()

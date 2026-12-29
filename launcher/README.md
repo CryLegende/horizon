@@ -299,11 +299,11 @@ page `servers.json` (the list), `servers/<name>/` (the servers created there) an
   an update. The "Nightly builds" setting and its `nightly` key are gone (an old key is ignored);
   its "Nightly" instance stays and keeps following the Nightly. The `update_channel` and
   `beta_builds` keys older launchers wrote are ignored and dropped on the next save.
-- **Game arguments**: extra arguments added to the game's command line (for example
-  `--render-distance 16`), one line where quotes group a word with spaces. They are appended after the
-  launcher's own arguments, kept as `game_args` in `settings.json`, and apply the next time the
-  game starts. `horizon-launcher game-args "<line>"` sets them too, and `play --arg <ARG>` passes
-  one for a single run.
+- **Game arguments** (Instance settings → Launch): extra arguments added to that instance's game
+  command line (for example `--render-distance 16`), one line where quotes group a word with spaces.
+  They are appended after the launcher's own arguments and apply the next time the game starts.
+  An instance that has none of its own uses the shared `game_args` in `settings.json`, which
+  `horizon-launcher game-args "<line>"` sets; `play --arg <ARG>` passes one for a single run.
 - **Wasm compile budget** (game runtime, not a launcher preference):
   `wasm.compile_timeout_secs:120` in the client's `options.txt` (the resolved
   `--player-dir` when supplied, otherwise the selected instance) allows 120 seconds
@@ -465,7 +465,7 @@ and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code 
     horizon-launcher server [--dir <dir>] [--version <tag>] [--accept-eula]
     horizon-launcher notes [<tag>]                  patch notes as plain text
     horizon-launcher links                          the Discord, sponsor and website links
-    horizon-launcher game-args [<line>]             show or set the extra arguments the game starts with
+    horizon-launcher game-args [<line>]             show or set the shared extra game arguments
     horizon-launcher update [--check]               Horizon and the launcher
     horizon-launcher logs [--lines N] [--crash|--launcher]     the game's log, its newest crash report or the launcher log
     horizon-launcher account [list]                 the Microsoft accounts signed in (* = plays)

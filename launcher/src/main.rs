@@ -33,6 +33,7 @@ mod gamescope;
 mod github_mods_page;
 mod glass_account;
 mod glass_home;
+mod glass_home_detail;
 mod glass_home_lists;
 mod glass_home_mods;
 mod glass_home_packs;
@@ -440,7 +441,6 @@ struct Launcher {
     /// Settings' any-colour swatch shows the hue strip (the glass look).
     accent_strip: bool,
     /// Settings' Glass and Blur sliders (the glass look).
-    look_sliders: themes_page::LookSliders,
     /// Where the accent picker's hue strip is on screen (`themes_page.rs`), to map a click to a
     /// hue.
     hue_area: std::rc::Rc<std::cell::Cell<Option<Bounds<gpui::Pixels>>>>,
@@ -591,10 +591,6 @@ struct Launcher {
     client_run: Option<(String, Instant)>,
     /// The running game's instance variables, for its post-exit command.
     client_vars: horizon_launcher::launch::Vars,
-    /// Settings' Game arguments field: the line, whether it has focus, and its focus handle.
-    args_input: line_edit::LineEdit,
-    args_focused: bool,
-    args_focus: FocusHandle,
     /// Settings' Proxy field, the same way (`proxy`).
     proxy_input: line_edit::LineEdit,
     proxy_focused: bool,
@@ -631,6 +627,9 @@ struct Launcher {
     /// The list row under the pointer in Home's glass tabs (a world, a server): it shows its
     /// actions then.
     list_hover: Option<SharedString>,
+    /// The row the pane beside Mods, Resource packs and Shaders shows.
+    manage_picked: Option<SharedString>,
+    manage_sticky: sticky::Sticky,
     /// A Home list row's ⋯ menu, while open, and whether its Delete… was clicked once.
     list_menu: Option<(SharedString, bool)>,
     /// The selected instance's mods, for Home's Mods tab (`instance_mods.rs`).

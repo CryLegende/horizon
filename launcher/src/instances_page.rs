@@ -228,6 +228,11 @@ impl Launcher {
             .window
             .map(|(w, h)| (w.to_string(), h.to_string()))
             .unwrap_or_default();
+        let args = editing
+            .as_ref()
+            .map(|i| i.launch.game_args(&self.settings.game_args).to_string())
+            .unwrap_or_default();
+        self.servers.text(Field::GameArgs).set(args);
         self.servers.text(Field::JavaArgs).set(game.jvm_args);
         self.servers.text(Field::WindowWidth).set(width);
         self.servers.text(Field::WindowHeight).set(height);
@@ -335,6 +340,15 @@ impl Launcher {
         let group = Some(self.servers.value(Field::InstanceGroup).to_string());
         // A Java instance's arguments and window (the sheet's Launch): both sizes or neither.
         let jvm_args = self.servers.value(Field::JavaArgs).trim().to_string();
+        // Game arguments are kept only once edited, so an untouched instance keeps following
+        // the shared line.
+        let game_args = self.servers.value(Field::GameArgs).trim().to_string();
+        let game_args = edited_id
+            .as_deref()
+            .and_then(|id| self.instances.list.iter().find(|i| i.id == id))
+            .filter(|i| i.java.is_none())
+            .filter(|i| i.launch.game_args(&self.settings.game_args).trim() != game_args)
+            .map(|_| game_args);
         let window = match validate_window(
             self.servers.value(Field::WindowWidth),
             self.servers.value(Field::WindowHeight),
@@ -452,6 +466,9 @@ impl Launcher {
                 m.icon = icon;
                 if let Some(launch) = launch {
                     m.launch = launch;
+                }
+                if game_args.is_some() {
+                    m.launch.game_args = game_args;
                 }
                 if let Some(game) = m.java.as_mut().filter(|_| edited) {
                     game.jvm_args = jvm_args;
