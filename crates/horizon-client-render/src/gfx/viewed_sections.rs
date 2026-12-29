@@ -128,7 +128,7 @@ impl Mesh {
         let size = (solid.len() + translucent.len()) as u64;
         let limits = device.limits();
         if size > limits.max_buffer_size
-            || (pulled.is_some() && size > u64::from(limits.max_storage_buffer_binding_size))
+            || (pulled.is_some() && size > limits.max_storage_buffer_binding_size)
         {
             return None;
         }
