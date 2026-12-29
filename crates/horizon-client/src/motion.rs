@@ -4,6 +4,7 @@
 //! block-inside effects and audiovisual event consumers remain separate work.
 mod player_init;
 mod position_observer;
+use crate::collisions::EntityObstacle;
 use crate::{
     Result, assets::Assets, collisions::SceneCollisions, living_attributes::attribute_error,
     world::World,
@@ -1196,7 +1197,7 @@ enum BlockPass {
 
 pub struct MotionWorld<'p, 'w, 'r> {
     /// Entity boxes selected by the host for this player's collision queries.
-    pub entities: &'w [Aabb],
+    pub entities: &'w [EntityObstacle],
     pub player: &'p mut PlayerMotion,
     pub scene: &'w mut World,
     pub assets: &'r Assets,
@@ -3235,12 +3236,22 @@ impl crate::auto_jump::AutoJumpWorld for MotionWorld<'_, '_, '_> {
         // EntityGetter.getEntityCollisions queries with a small inflation, and
         // CollisionGetter.getCollisions returns these before block shapes.
         let query = bounds.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
-        let mut boxes: Vec<_> = self
-            .entities
-            .iter()
-            .copied()
-            .filter(|b| b.intersects(query))
-            .collect();
+        let mut boxes = Vec::new();
+        for obstacle in self.entities {
+            match obstacle {
+                EntityObstacle::Aligned(b) if b.intersects(query) => boxes.push(*b),
+                EntityObstacle::Compound(shape) if obstacle.bounds().intersects(query) => {
+                    boxes.extend(
+                        shape
+                            .parts()
+                            .iter()
+                            .filter(|b| b.intersects(query))
+                            .map(|b| b.bounds()),
+                    );
+                }
+                _ => {}
+            }
+        }
         let context = self.context();
         let mut scene = self.collisions();
         for hit in horizon_world::block_collision_scan::BlockCollisionScan::new(

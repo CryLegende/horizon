@@ -6,6 +6,7 @@
 //! date at the entity type's update interval (`tracking`); each client's
 //! `Tracker` is the set of entities it has been paired with.
 use super::tracking;
+use crate::collisions::CompoundCollider;
 use horizon_protocol::viewed_levels::MAX_ENTITIES;
 use horizon_protocol::{
     buf::pack_degrees,
@@ -121,6 +122,8 @@ pub struct EntityState {
     /// Horizon clients that negotiated both `horizon:general_entity` and
     /// `horizon:attachment_sync`.
     pub general: bool,
+    /// The local solid shape of a general entity, unchanged by movement.
+    pub collider: Option<Arc<CompoundCollider>>,
 }
 
 impl EntityState {
@@ -151,6 +154,7 @@ impl EntityState {
         self.hidden = None;
         self.tracking_range = None;
         self.general = false;
+        self.collider = None;
     }
 
     /// The entity `id` of type `kind` as a fresh state has it: at the origin,
@@ -446,6 +450,31 @@ struct ServerEntity {
     hidden: Option<u8>,
     /// A mod-declared general entity row (`EntityState::general`).
     general: bool,
+    collider: Option<Box<SentCollider>>,
+}
+
+/// Packed angles lose enough precision to put the ends of long parts in
+/// different blocks. Remember the last full-precision rotation so a settled
+/// body can stop sending updates and finish interpolating on the client.
+struct SentCollider {
+    shape: Arc<CompoundCollider>,
+    rotation: Option<[f32; 2]>,
+}
+
+/// Shared by pairing and the next change, including a reset. Nothing about
+/// the local boxes changes with a move packet.
+fn collider_packet(id: i32, shape: Option<&CompoundCollider>) -> Option<play::Clientbound> {
+    use horizon_protocol::general_entity::{self, Message};
+    let mut writer = mod_api::wire::Writer::new();
+    writer.put(shape.map_or(&[][..], CompoundCollider::boxes));
+    let payload = Message::Collider {
+        id,
+        data: writer.into_bytes(),
+    };
+    Some(play::Clientbound::CustomPayload(CustomPayload {
+        channel: general_entity::CHANNEL.into(),
+        data: general_entity::encode(&payload).ok()?,
+    }))
 }
 
 /// SectionPos.of(entity).
@@ -623,6 +652,12 @@ impl ServerEntity {
             watching: e.watching,
             hidden: e.hidden,
             general: e.general,
+            collider: e.collider.as_ref().map(|shape| {
+                Box::new(SentCollider {
+                    shape: shape.clone(),
+                    rotation: Some([e.yaw, e.pitch]),
+                })
+            }),
         }
     }
 
@@ -677,6 +712,9 @@ impl ServerEntity {
                     data,
                 },
             ));
+            if let Some(sent) = &self.collider {
+                packets.push(collider_packet(e.id, Some(&sent.shape))?);
+            }
             if !self.meta.is_empty() {
                 packets.push(play::Clientbound::SetEntityData(SetEntityData {
                     id: e.id,
@@ -797,6 +835,18 @@ impl ServerEntity {
                 .extend_from_slice(passengers);
         }
         self.send_leash(e, out);
+        if self.general
+            && self.collider.as_ref().map(|sent| &sent.shape) != e.collider.as_ref()
+            && let Some(packet) = collider_packet(e.id, e.collider.as_deref())
+        {
+            out.push(packet);
+            self.collider = e.collider.as_ref().map(|shape| {
+                Box::new(SentCollider {
+                    shape: shape.clone(),
+                    rotation: None,
+                })
+            });
+        }
         // SteppedInterpolationTracker.updateTracking: a tick more since the
         // last step, and a step where the entity bounced (Entity.syncPosition,
         // which only living entities' movement sets).
@@ -893,6 +943,9 @@ impl ServerEntity {
             };
             // ServerEntity.createMovePacket.
             let packet = if e.precise
+                || self.collider.as_ref().is_some_and(|sent| {
+                    self.base != e.position || sent.rotation != Some([e.yaw, e.pitch])
+                })
                 || self.teleport_delay > 400
                 || self.was_riding
                 || self.was_on_ground != e.on_ground
@@ -900,6 +953,9 @@ impl ServerEntity {
                 self.was_on_ground = e.on_ground;
                 self.teleport_delay = 0;
                 self.was_riding = false;
+                if let Some(sent) = &mut self.collider {
+                    sent.rotation = Some([e.yaw, e.pitch]);
+                }
                 Some(play::Clientbound::EntityPositionSync(sync))
             } else if send_position {
                 let delta = try_encode(self.base, &path)
@@ -2526,6 +2582,7 @@ mod tests {
             hidden: None,
             tracking_range: None,
             general: false,
+            collider: None,
         }
     }
 

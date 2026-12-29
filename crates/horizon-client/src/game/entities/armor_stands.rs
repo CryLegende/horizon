@@ -5,6 +5,7 @@
 use super::entity::Entity;
 use super::{Game, InteractTarget};
 use horizon_assets::resource_source::ResourceSource;
+use horizon_client::collisions::EntityObstacle;
 use horizon_client::{
     Result,
     cit::{Hand, Kind, Rule},
@@ -374,7 +375,7 @@ pub(super) fn worn_equipment_layers<'a>(
 /// `deathTime` ran out this pass, discarded once the pass ends.
 struct StandTickPass {
     obstacles: Option<horizon_client::entities::ObstacleGrid>,
-    nearby: Vec<Aabb>,
+    nearby: Vec<EntityObstacle>,
     obstacle_free: Option<bool>,
     dead: Vec<(u32, &'static str)>,
     expired: Vec<u32>,

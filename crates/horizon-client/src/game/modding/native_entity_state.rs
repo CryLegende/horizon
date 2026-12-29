@@ -576,6 +576,48 @@ impl Game<'_> {
             true
         })
     }
+    pub(super) fn entity_collider(&self, entity: EntityRef) -> Option<Vec<mod_api::ColliderBox>> {
+        let Target::General(id) = self.native_entity_target(entity)? else {
+            return None;
+        };
+        let row = self.general_row(id)?;
+        row.is_collidable().then(|| {
+            row.collider
+                .as_ref()
+                .map_or_else(Vec::new, |c| c.boxes().to_vec())
+        })
+    }
+
+    pub(super) fn entity_set_collider(
+        &mut self,
+        entity: EntityRef,
+        boxes: &[mod_api::ColliderBox],
+    ) -> bool {
+        let Some(Target::General(id)) = self.native_entity_target(entity) else {
+            return false;
+        };
+        let Some(row) = self
+            .resident_entities
+            .general
+            .rows
+            .iter_mut()
+            .find(|r| r.id == id && r.is_collidable())
+        else {
+            return false;
+        };
+        if boxes.is_empty() {
+            row.collider = None;
+            row.on_ground = false;
+        } else if row.collider.as_ref().is_none_or(|old| old.boxes() != boxes) {
+            let Some(shape) = horizon_client::collisions::CompoundCollider::new(boxes) else {
+                return false;
+            };
+            row.collider = Some(shape);
+            row.on_ground = false;
+        }
+        true
+    }
+
     /// Sets a declared general entity's bounding box dimensions (`width` and `height`, in blocks).
     pub(super) fn entity_set_dimensions(
         &mut self,

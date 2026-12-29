@@ -4,6 +4,7 @@
 //! damage, fire and the walk animation.
 use super::{Mob, MobEvent, MobWorld};
 use crate::block_contact::{FallBreak, FallCell};
+use crate::collisions::EntityObstacle;
 use crate::health::DamageLevel;
 use crate::{blocks::Fluid, collisions::SceneCollisions};
 use horizon_core::jmath::Floor;
@@ -831,7 +832,7 @@ impl Mob {
     /// the boxes of the mobs whose `canBeCollidedWith(this)` holds (a living
     /// shulker, a happy ghast held still), but not this mob's vehicle or a
     /// fellow passenger (`Entity.canCollideWith`).
-    fn entity_collisions(&self, w: &MobWorld, movement: Vec3) -> Vec<Aabb> {
+    fn entity_collisions(&self, w: &MobWorld, movement: Vec3) -> Vec<EntityObstacle> {
         let area = self.bounds().expand_towards(movement);
         if area.average_size() < 1.0e-7 {
             return Vec::new();
@@ -844,21 +845,26 @@ impl Mob {
                 && s.bounds.intersects(area)
                 && !self.passenger_of_same_vehicle(s.id, s.vehicle)
         };
-        let mut boxes: Vec<Aabb> = match w.others_solid {
+        let mut boxes: Vec<EntityObstacle> = match w.others_solid {
             Some(slots) => slots
                 .iter()
                 .map(|&i| &w.others[i as usize])
                 .filter(blocks)
-                .map(|s| s.bounds)
+                .map(|s| s.bounds.into())
                 .collect(),
-            None => w.others.iter().filter(blocks).map(|s| s.bounds).collect(),
+            None => w
+                .others
+                .iter()
+                .filter(blocks)
+                .map(|s| s.bounds.into())
+                .collect(),
         };
-        for &(id, vehicle, bounds) in w.solid_entities {
+        for &(id, vehicle, ref bounds) in w.solid_entities {
             if id != self.id
                 && bounds.intersects(area)
                 && !self.passenger_of_same_vehicle(id, vehicle)
             {
-                boxes.push(bounds);
+                boxes.push(bounds.clone());
             }
         }
         boxes
@@ -4329,7 +4335,7 @@ mod solid_entity_tests {
                 let kind = Arc::new(types.types["minecraft:pig"].clone());
                 let box_ahead =
                     Aabb::new(Vec3::new(1.375, 2.0, 0.375), Vec3::new(1.625, 2.375, 0.625));
-                let solid = [(42u32, None, box_ahead)];
+                let solid = [(42u32, None, box_ahead.into())];
                 let mut blocked_world = w.clone();
                 blocked_world.solid_entities = &solid;
 
@@ -4351,7 +4357,7 @@ mod solid_entity_tests {
                 // A collidable general entity riding this mob (directly or via an
                 // intermediate passenger, so its root vehicle is this mob's id)
                 // must not stop its own vehicle.
-                let nested_passenger = [(43u32, Some(3u32), box_ahead)];
+                let nested_passenger = [(43u32, Some(3u32), box_ahead.into())];
                 let mut carrier_world = w.clone();
                 carrier_world.solid_entities = &nested_passenger;
                 let mut carrier = Mob::new(3, kind, Vec3::new(0.5, 2.0, 0.5), 0.0);

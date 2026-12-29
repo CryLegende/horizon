@@ -199,6 +199,7 @@ impl StoredEffect {
     }
 }
 
+use crate::collisions::EntityObstacle;
 use crate::{
     blocks::BlockFacts,
     health::{DamageContainer, DamageLevel, Reduction},
@@ -4137,7 +4138,7 @@ pub struct MobWorld<'a> {
     pub others_solid: Option<&'a [u32]>,
     /// Extra non-mob solid entities (`Entity.canBeCollidedWith`), such as
     /// collidable mod-declared general entities, as `(id, mount, bounds)`.
-    pub solid_entities: &'a [(u32, Option<u32>, Aabb)],
+    pub solid_entities: &'a [(u32, Option<u32>, EntityObstacle)],
     /// The boats and minecarts that count for `maxEntityCramming`. None where the caller keeps
     /// none.
     pub vehicles: Option<&'a vehicle_boxes::VehicleBoxes>,

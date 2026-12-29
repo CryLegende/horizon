@@ -203,7 +203,14 @@ fn a_vehicles_box_query_matches_a_walk_over_every_mob() {
             .filter(|b| b.intersects(area))
             .collect();
         met += walked.len();
-        assert_eq!(game.boat_obstacles(u32::MAX, area), walked, "round {round}");
+        assert_eq!(
+            game.boat_obstacles(u32::MAX, area),
+            walked
+                .into_iter()
+                .map(EntityObstacle::from)
+                .collect::<Vec<_>>(),
+            "round {round}"
+        );
         if round % 100 == 99 {
             // The last comparisons ran against the grid: it stands, for the list as it is.
             let fresh = |(stamp, _): &(ListStamp, SeenGrid)| *stamp == game.mobs.stamp();

@@ -723,6 +723,11 @@ pub struct GeneralRow {
     pub render_bounds_override: Option<[[f64; 3]; 2]>,
     /// Optional per-instance crosshair-pickable override (`Entity.isPickable`); `None` uses the type's declared value.
     pub pickable_override: Option<bool>,
+    /// Session-local movement shape. Like render bounds, this is rebuilt by the
+    /// declaring mod on load. The row owns it across ordinary level ticks.
+    pub collider: Option<std::sync::Arc<horizon_client::collisions::CompoundCollider>>,
+    /// Downward contact on this compound's last collided move.
+    pub on_ground: bool,
     /// How far the row has fallen; stage 3's load and stage 4's tick own it.
     pub fall_distance: f64,
     /// The payload's schema version, as the record carried it and the writer
@@ -764,6 +769,15 @@ impl GeneralRow {
     /// the type's declared collidability (off by default).
     pub fn is_collidable(&self) -> bool {
         general_type_catalog().collidable(self.type_slot)
+    }
+
+    /// The movement shape at this tick's pose. Picking and rendering still use
+    /// their own dimensions.
+    pub fn obstacle(&self) -> horizon_client::collisions::EntityObstacle {
+        self.collider.as_ref().map_or_else(
+            || self.bounds().into(),
+            |shape| shape.at(self.position, self.rotation),
+        )
     }
 
     /// World-space render culling box at interpolated position `at`, widened by any per-instance override.
@@ -1306,6 +1320,8 @@ impl Game<'_> {
             dimensions_override: None,
             render_bounds_override: None,
             pickable_override: None,
+            collider: None,
+            on_ground: false,
             fall_distance: 0.0,
             payload_version: catalog.payload_version(slot),
             payload_bytes: Vec::new(),
@@ -1358,6 +1374,8 @@ impl Game<'_> {
             dimensions_override: None,
             render_bounds_override: None,
             pickable_override: None,
+            collider: None,
+            on_ground: false,
             fall_distance: 0.0,
             payload_version: record.envelope.payload_version,
             payload_bytes: record.envelope.payload_bytes,
@@ -1446,8 +1464,13 @@ impl Entity for GeneralRow {
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
-    /// A stage 2 row never joins a world, so only a push reaches it, and it
-    /// carries no physics of its own: the move is a plain displacement.
+    fn on_ground(&self) -> bool {
+        self.on_ground
+    }
+    fn set_on_ground(&mut self, on_ground: bool) {
+        self.on_ground = self.collider.is_some() && on_ground;
+    }
+    /// The move gate has already clipped this displacement against the world.
     fn move_entity(&mut self, gate: &mut MoveGate, movement: Vec3) {
         if gate.skipped() {
             return;
@@ -1587,6 +1610,8 @@ mod tests {
             dimensions_override: None,
             render_bounds_override: None,
             pickable_override: None,
+            collider: None,
+            on_ground: false,
             fall_distance: 0.0,
             payload_version: 1,
             payload_bytes: Vec::new(),

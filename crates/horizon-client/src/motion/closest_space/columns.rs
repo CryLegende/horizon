@@ -1,4 +1,5 @@
 //! The column and exit tests shared by live movement and replay.
+use crate::collisions::EntityObstacle;
 use horizon_core::geometry::{Aabb, Vec3};
 
 /// `LocalPlayer.moveTowardsClosestSpace`: test the four corners in order. A later corner can
@@ -9,7 +10,7 @@ pub(super) fn nudge(
     position: Vec3,
     width: f32,
     body: Aabb,
-    mod_boxes: &[Aabb],
+    mod_boxes: &[EntityObstacle],
     block_in: impl Fn(i32, i32, &Aabb) -> bool,
 ) -> [Option<f64>; 2] {
     let mut out = [None; 2];
@@ -70,9 +71,38 @@ mod tests {
             Vec3::new(3.5, 64.0, 5.5),
             0.6,
             Aabb::new(Vec3::new(3.2, 64.0, 5.2), Vec3::new(3.8, 65.8, 5.8)),
-            boxes,
+            &boxes
+                .iter()
+                .copied()
+                .map(EntityObstacle::from)
+                .collect::<Vec<_>>(),
             |x, z, _| blocks.contains(&(x, z)),
         )
+    }
+
+    #[test]
+    fn a_rotated_compound_leaves_its_middle_column_open_for_escape() {
+        use crate::collisions::CompoundCollider;
+        use mod_api::ColliderBox;
+
+        let arms = CompoundCollider::new(&[
+            ColliderBox::new([-1.0, 1.0, 0.0], [1.0, 2.0, 3.0]),
+            ColliderBox::new([1.0, 1.0, 0.0], [1.0, 2.0, 3.0]),
+        ])
+        .unwrap();
+        let at = Vec3::new(3.5, 64.0, 5.5);
+        let escape = |z| {
+            nudge(
+                at,
+                0.6,
+                Aabb::new(Vec3::new(3.2, 64.0, 5.2), Vec3::new(3.8, 65.8, 5.8)),
+                &[arms.at(Vec3::new(at.x, at.y, z), [90.0, 0.0])],
+                |_, z, _| z == 4,
+            )
+        };
+        assert_eq!(escape(5.5), [None, None]);
+        // The north arm now overlaps the player. Its only exit is into the gap to the south.
+        assert_eq!(escape(6.5), [None, Some(0.1)]);
     }
 
     #[test]
