@@ -237,7 +237,7 @@ impl Game<'_> {
     pub(super) fn effective_leaf_culling(&self) -> horizon_client::graphics::LeafCullingMode {
         self.settings
             .horizon
-            .leaf_culling_effective(self.pack.leaf_culling.blocked())
+            .leaf_culling_effective(self.pack.packs_override_leaves)
     }
     /// The packs the pack screen offers and the current selection
     /// (`PackSelectionScreen` makes its `PackSelectionModel` from them).

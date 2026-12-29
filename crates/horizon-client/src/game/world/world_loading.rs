@@ -2055,7 +2055,7 @@ pub(super) fn make_streaming(
     );
     streaming.leaf_culling = settings
         .horizon
-        .leaf_culling_effective(pack.leaf_culling.blocked());
+        .leaf_culling_effective(pack.packs_override_leaves);
     streaming.biome_zoom = BiomeZoom::new(obfuscate_seed(seed));
     (streaming.sky_light, streaming.nether_shading) = level_light(dim.id(), shape);
     // A server draws nothing: neither the integrated server nor the
