@@ -506,8 +506,7 @@ impl Game<'_> {
             self.close_storage_transaction(false);
         }
         // Listener writes must join the outer journal before it becomes irreversible.
-        let commit =
-            commit && (at != 0 || self.validate_menu_changes(seal.transaction(), |_| true));
+        let commit = commit && (at != 0 || self.validate_menu_changes(seal.transaction()));
         self.close_storage_transaction(commit);
         if commit && at == 0 {
             self.notice_entity_menu_commit();
@@ -533,7 +532,7 @@ impl Game<'_> {
         finish: impl FnOnce(&mut Self) -> Result<(), mod_api::BlockTransferError>,
     ) -> Result<(), mod_api::BlockTransferError> {
         let mut refusal = mod_api::BlockTransferError::Refused;
-        if !self.validate_menu_changes(seal.transaction(), |game| {
+        if !self.validate_menu_changes_then(seal.transaction(), |game| {
             if !game.owns_transfer_root(seal) {
                 refusal = mod_api::BlockTransferError::Busy;
                 return false;
