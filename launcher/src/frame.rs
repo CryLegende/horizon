@@ -4,6 +4,7 @@
 //! servers, data packs with the worlds. The lit row is the page's only title.
 use super::*;
 use crate::glass_ui::{self as ui, white, Tone};
+use glass_sheet::SheetTab;
 use gpui::deferred;
 use home_tabs::HomeTab;
 use horizon_launcher::browser::Kind as Find;
@@ -20,36 +21,39 @@ pub(crate) enum RowPhase {
 /// The room around the sidebar, and over every page.
 pub const MARGIN: f32 = 14.;
 /// The sidebar's width, and in a small window ([`Launcher::narrow`]).
-const SIDEBAR: f32 = 296.;
-const SIDEBAR_NARROW: f32 = 250.;
+const SIDEBAR: f32 = 264.;
+const SIDEBAR_NARROW: f32 = 220.;
 /// The sidebar's own padding.
 const PADDING: f32 = 16.;
 /// The height of one of a row's ways.
 const WAY: f32 = 32.;
 
 /// What drifting particles (Taiga's snow, Hypr Neon's streaks, leaves, petals) keep clear of in a
-/// window of `w` by `h`. Home has only its days' names on the sky, down its left: the rest is on
-/// plates. Every other page is text all over.
+/// window of `w` by `h`. All Home has is on plates; every other page is text all over.
 pub fn keep_clear(w: f32, h: f32, home: bool) -> rain::Keep {
-    const DAY_NAMES: f32 = 260.;
-    let text = if home {
-        MARGIN + SIDEBAR + DAY_NAMES
-    } else {
-        w
-    };
     let mut keep = rain::Keep::default();
-    keep.0[0] = [0., 0., text, h];
+    if !home {
+        keep.0[0] = [0., 0., w, h];
+    }
     keep
+}
+
+/// The middle of what the sidebar leaves of a window `w` wide.
+pub fn page_centre(w: f32, narrow: bool) -> f32 {
+    let sidebar = if narrow { SIDEBAR_NARROW } else { SIDEBAR };
+    (MARGIN + sidebar + w) / 2.
 }
 
 /// Where a press in the sidebar leads.
 #[derive(Clone, Copy, PartialEq)]
 enum To {
-    /// A tab of the instance; Overview is Resume.
+    /// A tab of the instance; Overview is Home.
     Tab(HomeTab),
     /// Browse, on a kind.
     Find(Find),
     Page(Page),
+    /// A section of the instance's settings.
+    Sheet(SheetTab),
 }
 
 /// The tab a kind of Browse belongs to.
@@ -81,8 +85,82 @@ pub(super) fn colour_of(i: &Instance) -> Option<u32> {
     }
 }
 
+/// The ways to look at a tab: what is there, what can be found. None for one with only itself.
+fn ways_of(tab: HomeTab) -> Vec<(&'static str, To)> {
+    let find = |kind| (tr("Browse"), To::Find(kind));
+    let installed = (tr("Installed"), To::Tab(tab));
+    match tab {
+        HomeTab::Mods => vec![
+            installed,
+            find(Find::Mod),
+            (tr("Modpacks"), To::Find(Find::Modpack)),
+        ],
+        HomeTab::Packs => vec![installed, find(Find::ResourcePack)],
+        HomeTab::Shaders => vec![installed, find(Find::Shader)],
+        HomeTab::Worlds => vec![
+            (tr("Worlds"), To::Tab(tab)),
+            (tr("Data packs"), To::Find(Find::DataPack)),
+        ],
+        HomeTab::Multiplayer => vec![
+            (tr("Join"), To::Tab(tab)),
+            (tr("Host"), To::Page(Page::Servers)),
+        ],
+        HomeTab::Overview | HomeTab::Screenshots | HomeTab::Console => Vec::new(),
+    }
+}
+
+/// A row of the sidebar, `lit` while what it leads to is shown.
+fn sidebar_row(id: String, name: &'static str, icon: &'static str, lit: bool) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(10.))
+        .h(px(38.))
+        .pl(px(4.))
+        .pr(px(8.))
+        .rounded_full()
+        .when(lit, |d| d.bg(ui::accent().opacity(0.16)))
+        .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(30.))
+                .rounded_full()
+                .bg(ui::accent().opacity(0.12))
+                .child(ui::icon(icon, 16., ui::accent_text())),
+        )
+        .child(
+            ui::text(14.5, FontWeight::SEMIBOLD, ink::FULL)
+                .flex_1()
+                .truncate()
+                .child(name),
+        )
+}
+
+/// The lines words of these widths take in `room`; a word wider than that breaks over more.
+fn title_lines(words: &[f32], space: f32, room: f32) -> usize {
+    let (mut lines, mut used) = (1, 0.);
+    for &word in words {
+        if used > 0. && used + space + word > room {
+            lines += 1;
+            used = 0.;
+        }
+        used += if used > 0. { space + word } else { word };
+        while used > room {
+            lines += 1;
+            used -= room;
+        }
+    }
+    lines
+}
+
 impl Launcher {
-    /// The sidebar, and `page` beside it.
+    /// The sidebar, and `page` beside it, or the instance's settings while they are open.
     pub(super) fn glass_frame(&mut self, page: Div, cx: &mut Context<Self>) -> Div {
         self.load_packs();
         let width = if self.narrow() {
@@ -100,7 +178,7 @@ impl Launcher {
             .children(icon)
             .child(self.sidebar_name(room - 90., cx).flex_1().min_w_0());
         let played = (self.selected_instance())
-            .map(instances_page::played_line)
+            .map(instances_page::time_played)
             .unwrap_or_default();
         let play = self.sidebar_play(cx);
         let rows = self.sidebar_rows(cx);
@@ -122,6 +200,10 @@ impl Launcher {
                 .child(crate::pad_nav::viewport_scope(rows))
                 .child(foot.pt(px(8.))),
         );
+        let page = match self.instance_sheet(cx) {
+            Some(sheet) => crate::pad_nav::viewport_scope(sheet).into_any_element(),
+            None => page.into_any_element(),
+        };
         div()
             .relative()
             .flex()
@@ -151,13 +233,27 @@ impl Launcher {
         self.window_width < 1180.
     }
 
-    /// The instance's name, at the largest size its longest word fits `room` in; it opens the menu
+    /// The instance's name, at the largest size it fits `room` in; it opens the menu
     /// of instances under it.
     fn sidebar_name(&mut self, room: f32, cx: &mut Context<Self>) -> Div {
         let name = (self.selected_instance())
             .map_or_else(|| tr("Horizon").to_string(), |i| i.name.clone());
-        let longest = name.split_whitespace().map(|w| w.chars().count()).max();
-        let size = (room / (longest.unwrap_or(1) as f32 * 0.58)).clamp(20., 34.);
+        let font = horizon_theme::glass::DISPLAY_FONT;
+        let room = room * 0.97;
+        let width = |text: &str| ui::text_width(cx, text, font, 1., FontWeight::BOLD).max(0.1);
+        // One line where that is large enough to read as the title, else two.
+        let whole = room / width(&name);
+        let size = if whole >= 20. {
+            whole.min(34.)
+        } else {
+            let words: Vec<f32> = name.split_whitespace().map(width).collect();
+            let fits = |size: f32| title_lines(&words, width(" "), room / size) <= 2;
+            (20..=34)
+                .rev()
+                .map(|s| s as f32)
+                .find(|s| fits(*s))
+                .unwrap_or(20.)
+        };
         let el = div()
             .id("sidebar-name")
             .flex()
@@ -186,7 +282,7 @@ impl Launcher {
         Some(self.play_group(&tag, ready, cx))
     }
 
-    /// Resume, then the instance's tabs, the open one with its ways under it.
+    /// Home, then the instance's tabs and its settings, the open one with its ways under it.
     fn sidebar_rows(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = if self.page == Page::Settings {
             self.behind
@@ -195,7 +291,9 @@ impl Launcher {
         };
         let tab = self.open_home_tab(cx);
         // The row what is drawn belongs to, and what of that row it is.
+        let sheet = self.sheet_open();
         let (open, now) = match shown {
+            _ if sheet => (None, To::Sheet(self.sheet_tab)),
             Page::Play => (Some(tab), To::Tab(tab)),
             Page::Mods => (Some(tab_of(self.mods.kind)), To::Find(self.mods.kind)),
             Page::Servers => (Some(HomeTab::Multiplayer), To::Page(shown)),
@@ -213,65 +311,41 @@ impl Launcher {
         for (tab, _) in self.home_tab_list(cx) {
             let (name, icon) = glass_home_tabs::tab_label(tab);
             let lit = open == Some(tab);
-            let row = div()
-                .id(SharedString::from(format!("sidebar-{tab:?}")))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.))
-                .h(px(38.))
-                .pl(px(4.))
-                .pr(px(8.))
-                .rounded_full()
-                .when(lit, |d| d.bg(ui::accent().opacity(0.16)))
-                .when(!lit, |d| d.hover(|s| s.bg(white(0.05))))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(30.))
-                        .rounded_full()
-                        .bg(ui::accent().opacity(0.12))
-                        .child(ui::icon(icon, 16., ui::accent_text())),
-                )
-                .child(
-                    ui::text(14.5, FontWeight::SEMIBOLD, ink::FULL)
-                        .flex_1()
-                        .truncate()
-                        .child(name),
-                );
-            rows = rows
-                .child(self.leads(row, To::Tab(tab), cx))
-                .children(lit.then(|| self.sidebar_ways(tab, now, cx)).flatten());
+            let row = sidebar_row(format!("sidebar-{tab:?}"), name, icon, lit);
+            rows = rows.child(self.leads(row, To::Tab(tab), cx));
+            let ways = ways_of(tab);
+            if lit && !ways.is_empty() {
+                rows = rows.child(self.sidebar_ways(format!("ways-{tab:?}"), ways, now, cx));
+            }
+        }
+        let Some(instance) = self.selected_instance().cloned() else {
+            return rows;
+        };
+        let row = sidebar_row(
+            "sidebar-instance-settings".into(),
+            tr("Instance settings"),
+            "pencil-edit-02",
+            sheet,
+        );
+        rows = rows.child(self.leads(row, To::Sheet(SheetTab::General), cx));
+        if sheet {
+            let ways = SheetTab::shown(&instance)
+                .map(|tab| (tr(tab.about().0), To::Sheet(tab)))
+                .collect();
+            rows = rows.child(self.sidebar_ways("ways-settings".into(), ways, now, cx));
         }
         rows
     }
 
-    /// The ways to look at an open tab (what is there, what can be found), dropped down under its
-    /// row and in line with it. None for a tab with only itself to show.
-    fn sidebar_ways(&self, tab: HomeTab, now: To, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let find = |kind| (tr("Browse"), To::Find(kind));
-        let installed = (tr("Installed"), To::Tab(tab));
-        let ways = match tab {
-            HomeTab::Mods => vec![
-                installed,
-                find(Find::Mod),
-                (tr("Modpacks"), To::Find(Find::Modpack)),
-            ],
-            HomeTab::Packs => vec![installed, find(Find::ResourcePack)],
-            HomeTab::Shaders => vec![installed, find(Find::Shader)],
-            HomeTab::Worlds => vec![
-                (tr("Worlds"), To::Tab(tab)),
-                (tr("Data packs"), To::Find(Find::DataPack)),
-            ],
-            HomeTab::Multiplayer => vec![
-                (tr("Join"), To::Tab(tab)),
-                (tr("Host"), To::Page(Page::Servers)),
-            ],
-            HomeTab::Overview | HomeTab::Screenshots | HomeTab::Console => return None,
-        };
+    /// The `ways` to look at an open row, dropped down under it and in line with it.
+    fn sidebar_ways(
+        &self,
+        key: String,
+        ways: Vec<(&'static str, To)>,
+        now: To,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let unsaved = self.sheet_changes();
         let high = ways.len() as f32 * (WAY + 2.) + 6.;
         let list = div()
             .flex()
@@ -280,6 +354,7 @@ impl Launcher {
             .pt(px(4.))
             .children(ways.into_iter().map(|(way, to)| {
                 let lit = to == now;
+                let unsaved = matches!(to, To::Sheet(tab) if unsaved.contains(&tab));
                 let el = div()
                     .id(SharedString::from(format!("way-{way}")))
                     .flex()
@@ -310,21 +385,30 @@ impl Launcher {
                         .flex_1()
                         .truncate()
                         .child(way),
-                    );
+                    )
+                    // A section with edits Save has not kept.
+                    .when(unsaved, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(ui::accent()),
+                        )
+                        .tooltip(ui::tip(tr("Not saved yet")))
+                    });
                 self.leads(el, to, cx)
             }));
-        Some(
-            div()
-                .flex_none()
-                .cut_straight()
-                .child(list)
-                .with_animation(
-                    SharedString::from(format!("ways-{tab:?}")),
-                    motion::eased(horizon_theme::QUICK),
-                    move |d, t| d.h(px(high * t)).opacity(t),
-                )
-                .into_any_element(),
-        )
+        div()
+            .flex_none()
+            .cut_straight()
+            .child(list)
+            .with_animation(
+                SharedString::from(key),
+                motion::eased(horizon_theme::QUICK),
+                move |d, t| d.h(px(high * t)).opacity(t),
+            )
+            .into_any_element()
     }
 
     /// `el`, leading to `to` when pressed.
@@ -332,8 +416,22 @@ impl Launcher {
         let el = el
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let To::Sheet(tab) = to {
+                    if this.sheet_open() {
+                        this.sheet_tab = tab;
+                    } else if let Some(instance) = this.selected_instance().cloned() {
+                        this.open_instance_sheet(instance, tab);
+                    }
+                    cx.notify();
+                    return;
+                }
+                if !this.leave_sheet() {
+                    cx.notify();
+                    return;
+                }
                 this.content_scroll = Scrollbar::default();
                 match to {
+                    To::Sheet(_) => {}
                     To::Tab(tab) => {
                         this.home_tab = tab;
                         this.go(Page::Play);
@@ -583,7 +681,9 @@ impl Launcher {
             menu = menu.child(
                 ui::menu_row("account-wardrobe", "sparkles", tr("Wardrobe"), false, &t).on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.go(Page::Wardrobe);
+                        if this.leave_sheet() {
+                            this.go(Page::Wardrobe);
+                        }
                         cx.notify();
                     }),
                 ),

@@ -6,7 +6,7 @@ use home_tabs::HomeTab;
 use horizon_launcher::packs::Kind as PackKind;
 
 impl Launcher {
-    /// The open tab's content; Resume has its own.
+    /// The open tab's content; Home itself has its own.
     pub(super) fn home_tab_body(
         &mut self,
         open: HomeTab,
@@ -38,9 +38,9 @@ impl Launcher {
 /// A tab's name and icon.
 pub(super) fn tab_label(tab: HomeTab) -> (&'static str, &'static str) {
     match tab {
-        HomeTab::Overview => (tr("Resume"), "clock"),
+        HomeTab::Overview => (tr("Home"), "clock"),
         HomeTab::Mods => (tr("Mods"), "puzzle"),
-        HomeTab::Packs => (tr("Resource Packs"), "image-01"),
+        HomeTab::Packs => (tr("Resource Packs"), "package-01"),
         HomeTab::Shaders => (tr("Shaders"), "flash"),
         HomeTab::Worlds => (tr("Worlds"), "earth"),
         HomeTab::Multiplayer => (tr("Servers"), "user-multiple-02"),

@@ -628,7 +628,13 @@ impl Launcher {
                         if let Some(release) = download {
                             this.install_for_instance(release);
                         }
-                        if matches!(instance.kind, InstanceKind::Default | InstanceKind::Own) {
+                        if edited && this.theme.glass {
+                            // Its settings are a page of their own there: they stay open.
+                            if !typed_meanwhile {
+                                this.open_instance_sheet(instance, this.sheet_tab);
+                            }
+                        } else if matches!(instance.kind, InstanceKind::Default | InstanceKind::Own)
+                        {
                             this.go(Page::Play);
                         }
                     }
@@ -1223,6 +1229,17 @@ pub(super) fn played_line(instance: &Instance) -> String {
                 ("time", &instances::play_time(instance.played)),
                 ("when", &worlds_page::ago(when)),
             ],
+        ),
+        None => tr("Not played yet").into(),
+    }
+}
+
+/// "3 h 05 min played", or "Not played yet": the sidebar has room for no more.
+pub(super) fn time_played(instance: &Instance) -> String {
+    match instance.last_played {
+        Some(_) => trf(
+            "{time} played",
+            &[("time", &instances::play_time(instance.played))],
         ),
         None => tr("Not played yet").into(),
     }

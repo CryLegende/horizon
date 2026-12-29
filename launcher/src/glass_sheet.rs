@@ -1,8 +1,7 @@
-//! Instance settings as a dialog centred over the page, drawn as Settings is (the glass look):
-//! its icon, "Instance settings", the instance's name and version at the top; Settings' list of
-//! sections on the left (General, Installation, Launch, Hooks, Storage) and the open one on the
-//! right, under its name and what it is for, its rows in groups; Save and Cancel and the
-//! instance's folder along the foot. The page behind is frosted and dimmed, as under Settings.
+//! Instance settings, in place of the page beside the glass look's sidebar (`frame.rs`), which lists
+//! its sections (General, Installation, Launch, Hooks, Storage) under their row: the open one under
+//! its name and what it is for, its rows in groups; Save and Cancel and the instance's folder along
+//! the foot.
 use super::*;
 use crate::glass_instance::section;
 use crate::glass_ui::{self as ui, white};
@@ -33,14 +32,14 @@ impl SheetTab {
 
     /// The sections `instance` has something to set in: the Launch section is for a Java instance
     /// (Horizon's own edition runs without Java).
-    fn shown(instance: &Instance) -> impl Iterator<Item = SheetTab> + '_ {
+    pub(super) fn shown(instance: &Instance) -> impl Iterator<Item = SheetTab> + '_ {
         SheetTab::ALL
             .into_iter()
             .filter(|t| *t != SheetTab::Launch || instance.java.is_some())
     }
 
     /// Its name, icon and the line under its name.
-    fn about(self) -> (&'static str, &'static str, &'static str) {
+    pub(super) fn about(self) -> (&'static str, &'static str, &'static str) {
         match self {
             SheetTab::General => (
                 "General",
@@ -78,9 +77,6 @@ impl SheetTab {
             .find(|t| t.about().0.eq_ignore_ascii_case(&name))
     }
 }
-
-/// The section list's width.
-const CATS: f32 = 200.;
 
 /// A group of rows (the mockup's `grp`): its name over a faint rounded box.
 fn group(title: Option<SharedString>, rows: Div) -> Div {
@@ -250,100 +246,7 @@ impl Launcher {
         let tab = SheetTab::shown(&editing)
             .find(|t| *t == self.sheet_tab)
             .unwrap_or_default();
-        let version = self.sheet_version(&editing);
-
-        let what = match kind {
-            NewKind::Horizon => tr("Horizon"),
-            NewKind::Vanilla => tr("Vanilla"),
-            NewKind::Modded => tr("Modded"),
-        };
-        // The head: the instance itself, large, with what it plays under its name.
-        let head = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(16.))
-            .h(px(96.))
-            .child(self.glass_instance_icon(&editing, 48.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(26.))
-                            .line_height(px(32.))
-                            .text_color(white(ink::FULL))
-                            .truncate()
-                            .child(editing.name.clone()),
-                    )
-                    .child(
-                        ui::text(13., FontWeight::NORMAL, ink::QUIET)
-                            .child(format!("{what} · {version}")),
-                    ),
-            )
-            .child(
-                ui::icon_button(
-                    "sheet-close",
-                    tr("Close"),
-                    "cancel-01",
-                    36.,
-                    18.,
-                    radius::CONTROL,
-                    false,
-                    &t,
-                )
-                .tooltip(ui::tip(tr("Close")))
-                .when(!busy, |b| {
-                    b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.close_instance_dialog();
-                        cx.notify();
-                    }))
-                }),
-            );
-
-        // The sections, as Settings lists its own.
         let changes = self.sheet_changes();
-        let cats = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(CATS))
-            .gap(px(4.))
-            .children(SheetTab::shown(&editing).map(|each| {
-                let (label, icon, _) = each.about();
-                // A section with edits Save has not kept carries a dot in the accent.
-                let unsaved = changes.contains(&each);
-                crate::glass_settings::nav_item(
-                    format!("sheet-cat-{label}"),
-                    icon,
-                    tr(label).to_string(),
-                    None,
-                    each == tab,
-                    &t,
-                )
-                .when(unsaved, |d| {
-                    d.child(
-                        div()
-                            .ml_auto()
-                            .flex_none()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(ui::color(ui::look().accent)),
-                    )
-                    .tooltip(ui::tip(tr("Not saved yet")))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.sheet_tab = each;
-                    cx.notify();
-                }))
-            }));
-
         let (label, _, about) = tab.about();
         let mut pane = div()
             .id("sheet-body")
@@ -352,25 +255,17 @@ impl Launcher {
             .flex_1()
             .min_w_0()
             .gap(px(16.))
-            .pt(px(18.))
-            .px(px(20.))
+            .pt(px(28.))
+            .px(px(32.))
             .pb(px(20.))
             .overflow_y_scroll()
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .font_family(horizon_theme::glass::DISPLAY_FONT)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(19.))
-                            .line_height(px(23.))
-                            .text_color(white(ink::FULL))
-                            .child(tr(label).to_string()),
-                    )
-                    .child(ui::text(13., FontWeight::NORMAL, ink::NOTE).child(tr(about))),
+                    .gap(px(6.))
+                    .child(ui::title(32., 1.15).child(tr(label)))
+                    .child(ui::text(15., FontWeight::NORMAL, ink::STRONG).child(tr(about))),
             );
         let not_selected = || {
             ui::empty().child(tr(
@@ -444,40 +339,35 @@ impl Launcher {
         // keeps everything the dialog holds, whichever section shows, and waits for a change.
         let changed = !changes.is_empty();
         let home = editing.home.clone();
-        let cancel = ui::quiet("instance-cancel", tr("Cancel"), 44., &t);
         let save = button("instance-save", "Save", Kind::Primary, &t)
             .h(px(44.))
             .px(px(24.));
-        let buttons = if busy {
-            div()
-                .flex()
-                .gap(px(8.))
-                .opacity(0.5)
-                .child(cancel)
-                .child(save)
-        } else {
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(cancel.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.instances.close_dialog();
-                    cx.notify();
-                })))
-                .child(if changed {
-                    save.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.save_instance(cx);
+        let cancel = ui::quiet("instance-cancel", tr("Cancel"), 44., &t);
+        let buttons = div().flex().gap(px(8.));
+        let buttons = match (busy, changed) {
+            (true, _) => buttons.opacity(0.5).child(cancel).child(save),
+            (false, false) => buttons.child(save.opacity(0.35).cursor_default()),
+            (false, true) => buttons
+                // The fields go back to what is saved.
+                .child(
+                    cancel.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.open_instance_sheet(editing.clone(), tab);
                         cx.notify();
-                    }))
-                } else {
-                    save.opacity(0.35).cursor_default()
-                })
+                    })),
+                )
+                .child(save.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.save_instance(cx);
+                    cx.notify();
+                }))),
         };
         let foot = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
+            .px(px(32.))
             .pt(px(16.))
+            .pb(px(24.))
             // Why Save failed takes the folder's place.
             .child(match error {
                 Some(e) => ui::text(13., FontWeight::NORMAL, ink::FULL)
@@ -502,30 +392,13 @@ impl Launcher {
             )
             .child(buttons.flex_none());
 
-        // Full window, as Settings is: a centred column over the frosted scene, the sections
-        // on the left.
         let sheet = div()
-            .id("instance-sheet")
-            .occlude()
             .relative()
             .flex()
             .flex_col()
-            .w_full()
-            .max_w(px(1120.))
-            .h_full()
-            .px(px(32.))
-            .pb(px(24.))
-            .child(head)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(16.))
-                    .child(cats)
-                    // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
-                    .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_w_0()),
-            )
+            .size_full()
+            // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
+            .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_h_0())
             .child(foot)
             .with_animation(
                 ElementId::named_usize("sheet-in", 0),
@@ -534,28 +407,27 @@ impl Launcher {
             );
         Some(
             div()
-                .id("instance-sheet-layer")
-                .absolute()
-                .top_0()
-                .left_0()
+                .id("instance-sheet")
+                .relative()
                 .size_full()
-                .flex()
-                .justify_center()
-                .occlude()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .bg(self.theme.page)
-                .child(ui::scrim_backdrop())
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .bg(ui::scrim().opacity(if ui::light() { 0.3 } else { 0.55 })),
-                )
-                .child(sheet)
+                .p(px(frame::MARGIN))
+                .child(crate::glass::plate(radius::MODAL).size_full().child(sheet))
                 .children(discarding.then(|| self.discard_prompt(cx))),
         )
+    }
+
+    /// Whether the settings of an instance are open in place of the page.
+    pub(super) fn sheet_open(&self) -> bool {
+        self.theme.glass && (self.instances.dialog.as_ref()).is_some_and(|d| d.editing.is_some())
+    }
+
+    /// Closes the instance's settings to show something else. False while they stay: they hold
+    /// edits, which are asked about, or are saving.
+    pub(super) fn leave_sheet(&mut self) -> bool {
+        if self.sheet_open() {
+            self.close_instance_dialog();
+        }
+        !self.sheet_open()
     }
 
     /// Over the sheet closed with edits not saved: keep editing, or drop them.

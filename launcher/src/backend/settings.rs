@@ -203,6 +203,9 @@ pub struct Settings {
     /// A hosted server's port is opened on the router by itself while it runs (`router_port`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub router_port: bool,
+    /// The day (`2026-12-29`) from which Home's What's new shows again, once the player hid it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news_hidden_until: Option<String>,
 }
 
 /// Writes `bytes` to `path`, owner-only on Unix (`0600`): `settings.json` can hold a proxy's

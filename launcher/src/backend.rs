@@ -786,6 +786,47 @@ pub fn release_catalog() -> Result<ReleaseCatalog, String> {
     })
 }
 
+/// The newest releases of the game and the launcher as GitHub shows them, newest first, for the
+/// notes and dates the signed list leaves out. Only shown: nothing is installed from these.
+pub fn recent_notes() -> Result<Vec<Release>, String> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
+    let list = get(&url)?.into_json().map_err(|e| e.to_string())?;
+    Ok(recent_notes_in(&list))
+}
+
+fn recent_notes_in(list: &serde_json::Value) -> Vec<Release> {
+    let text = |r: &serde_json::Value, key: &str| r[key].as_str().unwrap_or_default().to_owned();
+    let mut notes: Vec<_> = (list.as_array().into_iter().flatten())
+        .map(|r| {
+            (
+                text(r, "published_at"),
+                text(r, "tag_name"),
+                text(r, "body"),
+            )
+        })
+        .filter(|(_, tag, _)| {
+            let nightly = tag == "nightly" || tag.starts_with("nightly-");
+            nightly || is_game_tag(tag) || launcher_version(tag).is_some()
+        })
+        .collect();
+    // GitHub orders them by their commits' dates.
+    notes.sort_by(|a, b| b.0.cmp(&a.0));
+    (notes.into_iter())
+        .map(|(published, tag, body)| Release {
+            name: String::new(),
+            body,
+            date: published.get(..10).unwrap_or_default().to_owned(),
+            time: published.get(11..16).unwrap_or_default().to_owned(),
+            asset: None,
+            withdrawn: false,
+            prerelease: false,
+            nightly: tag.starts_with("nightly").then(|| tag.clone()),
+            minecraft: None,
+            tag,
+        })
+        .collect()
+}
+
 /// The game's builds as the bases list them now, never only the record.
 pub fn releases_from_network() -> Result<Vec<Release>, String> {
     let (snapshot, source) = release_list_with(true)?;
@@ -5700,6 +5741,27 @@ mod java_tests;
 mod tests {
     use super::*;
     use crate::test_lock::poison_lock;
+
+    #[test]
+    fn release_notes_are_the_games_and_launchers_newest_first() {
+        let list = serde_json::json!([
+            {"tag_name": "launcher@0.2.150", "published_at": "2026-12-28T19:16:12Z", "body": "a"},
+            {"tag_name": "sdk-a397cae", "published_at": "2026-12-29T01:00:00Z", "body": "b"},
+            {"tag_name": "nightly", "published_at": "2026-12-29T04:01:43Z", "body": null},
+        ]);
+        let notes = recent_notes_in(&list);
+        let told: Vec<_> = (notes.iter())
+            .map(|r| (r.tag.as_str(), r.date.as_str(), r.body.as_str()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("nightly", "2026-12-29", ""),
+                ("launcher@0.2.150", "2026-12-28", "a")
+            ]
+        );
+        assert!(recent_notes_in(&serde_json::json!({"message": "Not Found"})).is_empty());
+    }
 
     #[test]
     fn disk_use_does_not_recurse_through_links() {

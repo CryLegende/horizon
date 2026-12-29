@@ -69,6 +69,7 @@ impl Render for Launcher {
         } else {
             self.page
         };
+        let open_sky = self.on_open_sky(cx);
         let content = match shown {
             Page::Play => self.play_page(cx),
             Page::Versions => self.versions_page(cx),
@@ -84,7 +85,10 @@ impl Render for Launcher {
             .w_full()
             // Let the page shrink inside the padded flex row so long notices can wrap.
             .min_w_0()
-            .child(content)
+            // Home fills the window's height.
+            .flex()
+            .flex_col()
+            .child(content.flex_none().min_w_0().when(open_sky, |d| d.flex_1()))
             // Marks frames that actually paint content (including non-glass themes) so retired
             // atlas images are only freed after a real paint, not a cached-layer replay (#23953).
             .child(glass::content_paint_ack())
@@ -123,13 +127,11 @@ impl Render for Launcher {
         });
         // What is behind the launcher, handed to its views only when it changed: reading them
         // on every frame would make each sky frame draw the launcher again too.
-        let keep = frame::keep_clear(
-            size.width.into(),
-            size.height.into(),
-            self.page == Page::Play,
-        );
+        let keep = frame::keep_clear(size.width.into(), size.height.into(), open_sky);
+        let sun = frame::page_centre(size.width.into(), self.narrow());
         let pushed = Pushed {
             keep,
+            sun,
             performance,
             tint,
             blur,
@@ -147,6 +149,7 @@ impl Render for Launcher {
             self.scene.update(cx, |scene, cx| {
                 scene.set_performance(performance, cx);
                 scene.set_look(tint, blur, cx);
+                scene.set_sun(f64::from(sun), cx);
             });
             self.rain
                 .update(cx, |rain, cx| rain.set(rains, accent, keep, cx));
@@ -174,14 +177,19 @@ impl Render for Launcher {
                             .flex()
                             .w_full()
                             .min_w_0()
-                            .px(px(theme::PAGE_GUTTER))
+                            .when(open_sky, |d| d.min_h_full())
+                            .px(px(if open_sky {
+                                frame::MARGIN
+                            } else {
+                                theme::PAGE_GUTTER
+                            }))
                             // Level with the glass look's sidebar.
                             .pt(px(match self.page {
                                 _ if t.glass => frame::MARGIN,
                                 Page::Play => 0.,
                                 _ => 28.,
                             }))
-                            .pb(px(48.))
+                            .pb(px(if open_sky { frame::MARGIN } else { 48. }))
                             .child(content),
                     ),
                 &t,
@@ -356,6 +364,8 @@ impl Render for Launcher {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Pushed {
     keep: rain::Keep,
+    /// Where the scene's sun stands: over the middle of the page.
+    sun: f32,
     performance: bool,
     tint: Option<u32>,
     blur: f32,

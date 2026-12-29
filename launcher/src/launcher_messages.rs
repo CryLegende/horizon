@@ -115,6 +115,7 @@ impl Launcher {
                         self.stable_install = Some(next);
                     }
                 }
+                Msg::ReleaseNotes(notes) => self.release_notes = notes,
                 Msg::Links(links) => {
                     // The official server may have moved: its list entry and its count follow.
                     self.multiplayer.stale();

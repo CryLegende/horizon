@@ -189,9 +189,9 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         if let Some(d) = &self.instances.dialog {
-            // Editing an instance is the sheet down the right side; a new one is this dialog.
+            // Editing an instance is a page beside the sidebar (`frame.rs`); a new one is this.
             if d.editing.is_some() {
-                return self.instance_sheet(cx);
+                return None;
             }
             self.instances.leaving = None;
             let p = motion::toward("instance-dialog", true, motion::PAGE);

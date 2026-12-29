@@ -66,27 +66,46 @@ fn archive(name: &str) -> Option<(NaiveDate, u32)> {
     ))
 }
 
-/// Adds the joins of one log, written on `day`. A log cut short gives what it has.
+/// Adds the joins of one log last written on `day`: a line from before a midnight it was open over
+/// is of the day before. A log cut short gives what it has.
 fn read(log: impl Read, day: NaiveDate, found: &mut Vec<Joined>) {
     let mut log = BufReader::new(log.take(LONGEST));
     let mut line = Vec::new();
+    let mut joins = Vec::new();
+    let (mut hour, mut midnights) = (0, 0);
     while matches!(log.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-        if let Some((time, ip)) = join(&String::from_utf8_lossy(&line)) {
-            let at = Local.from_local_datetime(&NaiveDateTime::new(day, time));
-            if let Some(at) = at.earliest() {
-                found.push(Joined { ip, at: at.into() });
+        let text = String::from_utf8_lossy(&line);
+        if let Some(now) = time_of(&text).and_then(|(time, _)| time.get(..2)?.parse::<u32>().ok()) {
+            // Threads write a moment out of order, so going back into the last hour is no midnight.
+            if now + 1 < hour {
+                midnights += 1;
             }
+            hour = now;
+        }
+        if let Some((time, ip)) = join(&text) {
+            joins.push((midnights, time, ip));
         }
         line.clear();
     }
+    for (before, time, ip) in joins {
+        let day = day - chrono::Days::new(midnights - before);
+        let at = Local.from_local_datetime(&NaiveDateTime::new(day, time));
+        if let Some(at) = at.earliest() {
+            found.push(Joined { ip, at: at.into() });
+        }
+    }
+}
+
+/// A line's time, `17:02:43`, and what follows it. NeoForge writes the date before the time.
+fn time_of(line: &str) -> Option<(&str, &str)> {
+    let (time, rest) = line.strip_prefix('[')?.split_once("] ")?;
+    Some((time.rsplit(' ').next()?.get(..8)?, rest))
 }
 
 /// A join's time and address: `[17:02:43] [Server Connector #1/INFO]: Connecting to host, port`.
-/// NeoForge writes the date before the time and the class after the thread. What a player says in
-/// chat comes from another thread.
+/// NeoForge writes the class after the thread. What a player says in chat comes from another thread.
 fn join(line: &str) -> Option<(NaiveTime, String)> {
-    let (time, rest) = line.strip_prefix('[')?.split_once("] ")?;
-    let time = time.rsplit(' ').next()?.get(..8)?;
+    let (time, rest) = time_of(line)?;
     let time = NaiveTime::parse_from_str(time, "%H:%M:%S").ok()?;
     let rest = rest.strip_prefix("[Server Connector #")?;
     let (_, to) = rest.split_once("]: Connecting to ")?;
@@ -147,6 +166,21 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_join_before_midnight_is_of_the_day_before_the_logs_last() {
+        let mut found = Vec::new();
+        read(
+            "[22:30:00] [Server Connector #1/INFO]: Connecting to early.example.net, 25565\n\
+             [23:59:59] [Render thread/INFO]: Saving\n\
+             [00:10:00] [Server Connector #2/INFO]: Connecting to late.example.net, 25565\n"
+                .as_bytes(),
+            NaiveDate::from_ymd_opt(2026, 10, 4).unwrap(),
+            &mut found,
+        );
+        assert_eq!(found[0].at, at("2026-10-03", "22:30:00"));
+        assert_eq!(found[1].at, at("2026-10-04", "00:10:00"));
     }
 
     #[test]

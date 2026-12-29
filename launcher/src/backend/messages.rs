@@ -43,6 +43,8 @@ pub enum Msg {
     /// Home's Stable update moved on to this build, `nightly` having moved on since the offer.
     StableRetry(Release),
     Links(Links),
+    /// The newest releases with their notes, for Home's What's new.
+    ReleaseNotes(Vec<Release>),
     Progress(String, f32),
     Installed(String, Result<(), String>),
     /// A version's files are gone (or could not be deleted).

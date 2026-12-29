@@ -339,6 +339,8 @@ struct Launcher {
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,
+    /// The newest releases with their notes (`backend::recent_notes`); empty until read.
+    release_notes: Vec<Release>,
     /// "Horizon's update list is N days old", when the releases list is (`dist::stale_notice`).
     stale_list: Option<String>,
     installed: Vec<String>,

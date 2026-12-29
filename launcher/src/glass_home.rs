@@ -82,8 +82,10 @@ impl Launcher {
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.instance_menu = false;
-                        this.home_tab = home_tabs::HomeTab::Overview;
-                        this.select_instance(&picked);
+                        if this.leave_sheet() {
+                            this.home_tab = home_tabs::HomeTab::Overview;
+                            this.select_instance(&picked);
+                        }
                         cx.notify();
                     })),
                 &t,
@@ -93,7 +95,9 @@ impl Launcher {
             ui::menu_row("instance-new", "plus-sign", tr("New instance"), false, &t).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.instance_menu = false;
-                    this.open_instance_dialog(None);
+                    if this.leave_sheet() {
+                        this.open_instance_dialog(None);
+                    }
                     cx.notify();
                 }),
             ),
@@ -101,7 +105,7 @@ impl Launcher {
         Some(deferred(div().absolute().top(px(8.)).left_0().child(menu)))
     }
 
-    /// Play and its ⋯ menu (`PlayGroup`): Stop while the game runs, Update when the launcher's
+    /// Play, with Stop beside it while something can be stopped (`PlayGroup`): Stop while the game runs, Update when the launcher's
     /// version has a newer one, the progress while preparing, updating or starting.
     pub(super) fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -242,7 +246,7 @@ impl Launcher {
         } else {
             on_accent
         };
-        // The instance's menu: its own square beside Play, flat like it.
+        // Stop, while there is something to: its own square beside Play, flat like it.
         let side = |id: &'static str| {
             div()
                 .id(id)
@@ -257,16 +261,6 @@ impl Launcher {
                 // Only a highlight under the pointer: no button at rest.
                 .hover(|s| s.bg(white(fill::ROW_HOVER)))
         };
-        // ⋯ opens the instance's settings: its name, icon, version, folder and the rest.
-        let more = side("play-more")
-            .child(ui::icon("more-horizontal", 20., white(ink::FULL)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                if let Some(i) = this.selected_instance().cloned() {
-                    this.open_instance_sheet(i, glass_sheet::SheetTab::General);
-                }
-                cx.notify();
-            }));
         // A build under way, a start's pre-launch command (for this instance, or for a starting
         // game with no Home view of its own), or a running game with no Home view of its own (a
         // ported/registry modpack) can be stopped here.
@@ -280,7 +274,7 @@ impl Launcher {
             waiting_for_update || building || stop_pre_launch,
         );
         let stop_prepare = prepare_stop == Some(PrepareStop::Inline);
-        let more = if building || stop_pre_launch || stop_other || stop_prepare {
+        let stop = (building || stop_pre_launch || stop_other || stop_prepare).then(|| {
             side("play-cancel")
                 .child(ui::icon("stop", 18., white(ink::FULL)))
                 .tooltip(ui::tip(if building {
@@ -306,15 +300,13 @@ impl Launcher {
                     }
                     cx.notify();
                 }))
-        } else {
-            more
-        };
+        });
         let base = div()
             .relative()
             .flex()
             .items_center()
             .flex_1()
-            .min_w(px(150.))
+            .min_w(px(120.))
             .h(px(PLAY))
             .cut_straight()
             .rounded(px(PLAY_RADIUS));
@@ -462,6 +454,8 @@ impl Launcher {
                         cx.notify();
                     })),
                     (None, PlayPress::Play) => {
+                        // The way straight into a world or a server is on Home.
+                        let main = main.tooltip(ui::tip(tr("Opens the game's title screen")));
                         main.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             if this.native_state_pending(cx) {
                                 return;
@@ -503,9 +497,9 @@ impl Launcher {
             .when(primary, |d| {
                 d.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.82))
             });
-        // Play and its menu are each pressed on their own, so each takes the focus; the group,
-        // which presses nothing, doesn't.
-        let more = keyboard(more, &t);
+        // Play and Stop are each pressed on their own, so each takes the focus; the group, which
+        // presses nothing, doesn't.
+        let stop = stop.map(|stop| keyboard(stop, &t));
         let wrap = div()
             .relative()
             .flex()
@@ -513,7 +507,7 @@ impl Launcher {
             .gap(px(8.))
             .w_full()
             .child(group)
-            .child(more);
+            .children(stop);
         // Don't attach the preparation's Stop to an unrelated download's
         // progress, or replace a build's own Stop.
         if prepare_stop == Some(PrepareStop::Separate) {

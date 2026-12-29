@@ -169,6 +169,7 @@ impl Launcher {
             stable_generation: 0,
             bar: (0., 0.),
             releases: Load::Loading,
+            release_notes: Vec::new(),
             stale_list: None,
             installed,
             installed_minecraft,
@@ -417,6 +418,7 @@ impl Launcher {
             this.fetch_startup_releases();
             this.mods_auto_update();
             this.fetch_links();
+            this.fetch_release_notes();
             this.watch_shop(cx);
             if home::getting_ready_preview() {
                 this.preparing = true;
@@ -813,6 +815,16 @@ impl Launcher {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Links(backend::links()));
+        });
+    }
+
+    /// Reads what is new for Home, which shows no news when this fails.
+    fn fetch_release_notes(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(notes) = backend::recent_notes() {
+                let _ = tx.send(Msg::ReleaseNotes(notes));
+            }
         });
     }
 }

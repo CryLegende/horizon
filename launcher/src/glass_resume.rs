@@ -1,5 +1,6 @@
-//! Home in the glass look: Resume, the worlds and servers played last as cards by day, or the open
-//! tab of the instance.
+//! Home in the glass look, over the open sky: one bar along the foot with the world or server played
+//! last, the ones played before it over that, and what's new in the corner. Any other tab of the
+//! instance is one plate.
 use super::*;
 use crate::glass_ui::{self as ui, white};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Weekday};
@@ -12,10 +13,18 @@ use multiplayer_page::Reach;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// How many worlds and servers there are to resume: the rest are in their own lists.
-const RECENT: usize = 24;
-/// A card's picture.
-const PICTURE: f32 = 92.;
+/// The places over the bar, and in a small window ([`Launcher::narrow`]).
+const CHIPS: usize = 4;
+const CHIPS_NARROW: usize = 3;
+const CHIP: f32 = 44.;
+const BAR: f32 = 108.;
+const BAR_RADIUS: f32 = 28.;
+const NEWS: f32 = 290.;
+/// How old news may be, and how long the player hides it for.
+const NEWS_DAYS: i64 = 14;
+const HIDDEN_DAYS: u64 = 7;
+/// What the game calls a server the player gave no name.
+const UNNAMED: &str = "Minecraft Server";
 
 /// A world the player left off in, or a server they were in.
 enum Left {
@@ -28,14 +37,33 @@ struct Entry {
     left: Left,
 }
 
-fn day_of(at: SystemTime) -> NaiveDate {
-    DateTime::<Local>::from(at).date_naive()
+impl Entry {
+    /// What it is called: a server without a name of its own by its address.
+    fn name(&self) -> &str {
+        match &self.left {
+            Left::World(w) => &w.name,
+            Left::Server(s, _) if unnamed(s) => &s.ip,
+            Left::Server(s, _) => &s.name,
+        }
+    }
+
+    fn key(&self) -> String {
+        match &self.left {
+            Left::World(w) => format!("world-{}", w.folder),
+            Left::Server(s, _) => format!("server-{}", s.ip),
+        }
+    }
 }
 
-fn day_name(day: NaiveDate) -> String {
+fn unnamed(server: &Server) -> bool {
+    server.name.trim().is_empty() || server.name == UNNAMED
+}
+
+/// A day in a line of text: "today", "yesterday", "Friday" within the week, then "Oct 31".
+fn day_word(day: NaiveDate) -> String {
     match (Local::now().date_naive() - day).num_days() {
-        0 => tr("Today").into(),
-        1 => tr("Yesterday").into(),
+        ..=0 => tr("today").into(),
+        1 => tr("yesterday").into(),
         2..=6 => tr(match day.weekday() {
             Weekday::Mon => "Monday",
             Weekday::Tue => "Tuesday",
@@ -57,70 +85,140 @@ fn is_local(ip: &str) -> bool {
         || ip.contains("::1")
 }
 
+/// One update in What's new.
+#[derive(Debug, PartialEq)]
+struct News {
+    title: String,
+    day: NaiveDate,
+    line: String,
+}
+
+/// The newest of `releases` that has something to tell a player, unless that is old by `today`:
+/// the first line written for players, else the first thing new in it.
+fn news_of(
+    releases: &[&Release],
+    today: NaiveDate,
+    title: impl Fn(&Release) -> String,
+) -> Option<News> {
+    releases.iter().filter(|r| !r.withdrawn).find_map(|r| {
+        let day = NaiveDate::parse_from_str(&r.date, "%Y-%m-%d").ok()?;
+        if (today - day).num_days() > NEWS_DAYS {
+            return None;
+        }
+        let sections = glass_home_tabs::patch_sections(&r.body);
+        let line = ["For players", "New"].into_iter().find_map(|wanted| {
+            let (_, lines) =
+                (sections.iter()).find(|(name, _)| name.eq_ignore_ascii_case(wanted))?;
+            lines.iter().find(|line| !is_commit_title(line))
+        })?;
+        Some(News {
+            title: title(r),
+            day,
+            line: line.clone(),
+        })
+    })
+}
+
+/// "test(launcher): share the setup": a commit's own title, for developers.
+fn is_commit_title(line: &str) -> bool {
+    line.split_once(": ")
+        .is_some_and(|(kind, _)| kind.ends_with(')') && kind.contains('(') && !kind.contains(' '))
+}
+
 impl Launcher {
-    /// Home: `notices`, then the open tab.
-    pub(super) fn glass_home(&mut self, notices: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
-        let body = match self.open_home_tab(cx) {
-            HomeTab::Overview => self.resume(cx),
-            tab => {
-                let body = self.home_tab_body(tab, cx);
-                crate::glass::plate(radius::PANEL)
-                    .p(px(16.))
-                    .min_h(px(320.))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .children(body),
-                    )
-            }
+    /// Whether Home itself is drawn, not a tab of the instance or its settings.
+    pub(super) fn on_open_sky(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = if self.page == Page::Settings {
+            self.behind
+        } else {
+            self.page
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .children(notices)
-            .child(body)
+        self.theme.glass
+            && shown == Page::Play
+            && !self.sheet_open()
+            && self.open_home_tab(cx) == HomeTab::Overview
     }
 
-    fn resume(&mut self, cx: &mut Context<Self>) -> Div {
-        if let Some(home) = self.selected_instance().map(|i| i.home.clone()) {
-            self.load_worlds(home.clone(), cx);
-            self.load_servers(home, cx);
+    /// Home: `notices`, then the open tab.
+    pub(super) fn glass_home(&mut self, notices: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
+        let tab = self.open_home_tab(cx);
+        let page = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(16.))
+            .children(notices);
+        if tab == HomeTab::Overview {
+            return page.child(self.open_sky(cx));
+        }
+        let body = self.home_tab_body(tab, cx);
+        page.child(
+            crate::glass::plate(radius::PANEL)
+                .p(px(16.))
+                .min_h(px(320.))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .children(body),
+                ),
+        )
+    }
+
+    /// The bar and the places over it along the foot, what's new in the corner. What is between
+    /// them stays empty: the sunset is there.
+    fn open_sky(&mut self, cx: &mut Context<Self>) -> Div {
+        let narrow = self.narrow();
+        let chips = if narrow { CHIPS_NARROW } else { CHIPS };
+        // Both lists are read in the background: until then nothing is said to be missing.
+        let read = self.worlds_count(cx).is_some() & self.servers_count(cx).is_some();
+        if read {
             self.ping_servers(cx);
         }
-        let entries = self.left_off();
-        if entries.is_empty() {
-            // A new instance, before anything was played.
-            return div().child(ui::text(16., FontWeight::NORMAL, ink::STRONG).child(tr(
-                "The worlds you play and the servers you join appear here.",
-            )));
-        }
-        let days = entries.chunk_by(|a, b| day_of(a.at) == day_of(b.at));
-        let mut first = true;
+        let mut entries = if read {
+            self.left_off(chips + 1)
+        } else {
+            Vec::new()
+        };
+        let before = entries.split_off(entries.len().min(1));
+        let bar = match entries.first() {
+            Some(entry) => Some(self.last_place(entry, cx)),
+            None => read.then(|| self.nothing_played(cx)),
+        };
+        let news = self.news();
+        let news = match news.first() {
+            Some(first) if narrow => Some(self.news_link(first, cx)),
+            Some(_) => Some(self.news_panel(news, cx)),
+            None => None,
+        };
+        let before = (!before.is_empty()).then(|| {
+            div()
+                .flex()
+                .gap(px(10.))
+                .children(before.iter().map(|entry| self.recent_chip(entry, cx)))
+        });
         div()
             .flex()
             .flex_col()
+            .flex_1()
+            .justify_between()
             .gap(px(28.))
-            .children(days.map(|day| {
-                let mut cards = div().flex().flex_wrap().gap(px(14.));
-                for entry in day {
-                    cards = cards.child(self.resume_card(entry, std::mem::take(&mut first), cx));
-                }
+            .child(div().flex().justify_end().children(news))
+            .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(ui::title(28., 1.2).child(day_name(day_of(day[0].at))))
-                    .child(cards)
-            }))
+                    .children(before)
+                    .children(bar),
+            )
     }
 
-    /// The worlds and the servers played last, the newest first. A server no longer listed, or
+    /// The `most` worlds and servers played last, the newest first. A server no longer listed, or
     /// joined by its address, goes by that.
-    fn left_off(&self) -> Vec<Entry> {
+    fn left_off(&self, most: usize) -> Vec<Entry> {
         let mut entries: Vec<Entry> = (self.worlds.list.iter().cloned())
             .map(|w| Entry {
                 at: w.last_played,
@@ -161,101 +259,269 @@ impl Launcher {
             });
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.at));
-        entries.truncate(RECENT);
+        entries.truncate(most);
+        // Worlds may share a name; their folders differ.
+        let names: Vec<String> = entries.iter().map(|e| e.name().to_string()).collect();
+        for entry in &mut entries {
+            if let Left::World(w) = &mut entry.left {
+                if names.iter().filter(|name| **name == w.name).count() > 1 {
+                    w.name = w.folder.clone();
+                }
+            }
+        }
         entries
     }
 
-    /// An entry's card: a press goes back into the world, or joins the server again. The `first`,
-    /// what was played last, has its button filled.
-    fn resume_card(&self, entry: &Entry, first: bool, cx: &mut Context<Self>) -> Div {
-        let reach = match &entry.left {
+    fn reach_of(&self, entry: &Entry) -> Option<Reach> {
+        match &entry.left {
             Left::World(_) => None,
-            Left::Server(s, _) => self.multiplayer.reach.get(&s.ip),
-        };
-        let (name, kind, state) = match &entry.left {
-            Left::World(w) => (&w.name, tr("Singleplayer"), Some(tr(w.mode).to_string())),
-            Left::Server(s, _) => (
-                &s.name,
-                tr("Multiplayer"),
-                match reach {
-                    Some(Reach::Online { players, max }) => Some(format!("{players} / {max}")),
-                    Some(Reach::Offline) => Some(tr("Offline").into()),
-                    _ => None,
-                },
-            ),
-        };
-        // "Singleplayer · Survival", "Multiplayer · 42 / 200".
-        let line = match state {
-            Some(state) => format!("{kind} · {state}"),
-            None => kind.into(),
-        };
-        let clock = DateTime::<Local>::from(entry.at)
-            .format("%H:%M")
-            .to_string();
-        let (key, start) = match &entry.left {
-            Left::World(w) => (
-                format!("resume-world-{}", w.folder),
-                (self.can_start_selected() && self.worlds.busy.is_none())
-                    .then(|| ("--world", w.folder.clone())),
-            ),
-            Left::Server(s, _) => (
-                format!("resume-server-{}", s.ip),
-                (self.can_join_selected() && reach != Some(&Reach::Offline))
-                    .then(|| ("--server", s.ip.clone())),
-            ),
-        };
-        let button = start.is_some().then(|| {
-            let (ground, label) = if first {
-                (ui::accent(), ui::color(self.look.on_accent))
-            } else {
-                (ui::accent().opacity(0.14), ui::accent_text())
-            };
-            div()
-                .flex()
-                .items_center()
-                .h(px(36.))
-                .px(px(17.))
-                .rounded_full()
-                .bg(ground)
-                .child(
-                    ui::text(14., FontWeight::SEMIBOLD, ink::FULL)
-                        .text_color(label)
-                        .child(tr("Resume")),
-                )
-        });
-        let card = div()
-            .id(SharedString::from(key))
+            Left::Server(s, _) => self.multiplayer.reach.get(&s.ip).copied(),
+        }
+    }
+
+    /// What starts the game straight in `entry`; None while that can't be done.
+    fn way_back(&self, entry: &Entry) -> Option<(&'static str, String)> {
+        match &entry.left {
+            Left::World(w) => (self.can_start_selected() && self.worlds.busy.is_none())
+                .then(|| ("--world", w.folder.clone())),
+            Left::Server(s, _) => (self.can_join_selected()
+                && self.reach_of(entry) != Some(Reach::Offline))
+            .then(|| ("--server", s.ip.clone())),
+        }
+    }
+
+    /// The bar's plate, what is on it beside each other.
+    fn bar(&self) -> (Div, Div) {
+        let inner = div()
             .relative()
             .flex()
-            .flex_col()
-            .justify_between()
-            .w(px(286.))
-            .h(px(196.))
-            .p(px(16.))
-            .rounded(px(24.))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .child(self.resume_picture(&entry.left))
-                    .children(button),
-            )
-            .child(
-                div()
-                    .child(ui::title(21., 1.25).truncate().child(name.clone()))
-                    .child(
-                        ui::tabular(ui::text(14., FontWeight::NORMAL, ink::STRONG))
-                            .flex()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(div().min_w_0().truncate().child(line))
-                            .child(div().flex_none().text_color(white(ink::BODY)).child(clock)),
-                    ),
-            );
-        let card = match start {
+            .items_center()
+            .gap(px(20.))
+            .size_full()
+            .px(px(24.));
+        (
+            crate::glass::plate(BAR_RADIUS)
+                .flex_none()
+                .w_full()
+                .h(px(BAR)),
+            inner,
+        )
+    }
+
+    /// The place played last: its picture and name, what tells it from others of that name, when
+    /// it was, and the way back in.
+    fn last_place(&self, entry: &Entry, cx: &mut Context<Self>) -> Div {
+        let name = entry.name().to_string();
+        let (what, label) = match &entry.left {
+            Left::World(w) => (
+                Some(match &w.version {
+                    Some(version) => format!("{} · {version}", tr(w.mode)),
+                    None => tr(w.mode).to_string(),
+                }),
+                tr("Continue world"),
+            ),
+            Left::Server(s, _) => ((s.ip != name).then(|| s.ip.clone()), tr("Join server")),
+        };
+        let local = DateTime::<Local>::from(entry.at);
+        let day = day_word(local.date_naive());
+        let clock = local.format("%H:%M").to_string();
+        // The hour says something of today and yesterday; of a Friday it doesn't.
+        let near = (Local::now().date_naive() - local.date_naive()).num_days() < 2;
+        let args = [("when", day.as_str()), ("time", clock.as_str())];
+        let when = match (&entry.left, near) {
+            (Left::World(_), true) => trf("Played {when} at {time}", &args),
+            (Left::World(_), false) => trf("Played {when}", &args[..1]),
+            (Left::Server(..), true) => trf("Joined {when} at {time}", &args),
+            (Left::Server(..), false) => trf("Joined {when}", &args[..1]),
+        };
+        let line: Vec<String> = (what.into_iter())
+            .chain([when])
+            .chain(self.playing(entry))
+            .collect();
+        let button = self.sky_button("last-place", label, Some("arrow-right-01"));
+        let button = match self.way_back(entry) {
             Some((flag, of)) => keyboard(
-                card.cursor_pointer()
+                button
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.16)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.quick_play(flag, of.clone());
+                        cx.notify();
+                    })),
+                &self.theme,
+            ),
+            None => button.opacity(0.45).cursor_default(),
+        };
+        let (plate, inner) = self.bar();
+        plate.child(
+            inner
+                .child(self.place_picture(entry, 60., 16.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            ui::text(14., FontWeight::NORMAL, ink::STRONG).child(tr("Last played")),
+                        )
+                        .child(
+                            ui::title(if self.narrow() { 26. } else { 30. }, 1.2)
+                                .id("last-place-name")
+                                .max_w_full()
+                                .truncate()
+                                .tooltip(ui::tip(name.clone()))
+                                .child(name),
+                        )
+                        .child(
+                            ui::tabular(ui::text(15., FontWeight::NORMAL, ink::STRONG))
+                                .mt(px(2.))
+                                .truncate()
+                                .child(line.join(" · ")),
+                        ),
+                )
+                .child(button),
+        )
+    }
+
+    /// Who is on a server now: nothing for an empty one, or before it answered.
+    fn playing(&self, entry: &Entry) -> Option<String> {
+        match self.reach_of(entry)? {
+            Reach::Online { players, .. } => (players > 0).then(|| {
+                let players = crate::widgets::thousands(players);
+                trf("{players} playing", &[("players", &players)])
+            }),
+            Reach::Offline => Some(tr("Offline").to_string()),
+            _ => None,
+        }
+    }
+
+    /// Before anything was played: how to get somewhere.
+    fn nothing_played(&self, cx: &mut Context<Self>) -> Div {
+        let world = self
+            .sky_button("first-world", tr("Create world"), None)
+            .tooltip(ui::tip(tr("Opens the game's title screen")));
+        let world = if self.can_start_selected() {
+            keyboard(
+                world
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.16)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.play();
+                        cx.notify();
+                    })),
+                &self.theme,
+            )
+        } else {
+            world.opacity(0.45).cursor_default()
+        };
+        let server = keyboard(
+            self.sky_button("first-server", tr("Add server"), None)
+                .cursor_pointer()
+                .hover(|s| s.bg(white(0.16)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.home_tab = HomeTab::Multiplayer;
+                    this.multiplayer.adding = true;
+                    cx.notify();
+                })),
+            &self.theme,
+        );
+        let (plate, inner) = self.bar();
+        plate.child(
+            inner
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            ui::title(if self.narrow() { 24. } else { 28. }, 1.2)
+                                .child(tr("Nothing played yet")),
+                        )
+                        .child(
+                            ui::text(15., FontWeight::NORMAL, ink::STRONG)
+                                .mt(px(2.))
+                                .line_clamp(2)
+                                .child(tr(
+                                    "Make a world in the game, or add a server you play on.",
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(10.))
+                        .child(world)
+                        .child(server),
+                ),
+        )
+    }
+
+    /// A button on the bar, quiet: Play in the sidebar is the one that stands out.
+    fn sky_button(
+        &self,
+        id: &'static str,
+        label: &str,
+        icon: Option<&'static str>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(46.))
+            .pl(px(22.))
+            .pr(px(if icon.is_some() { 14. } else { 22. }))
+            .rounded_full()
+            .bg(white(0.08))
+            .border_1()
+            .border_color(white(0.18))
+            .child(
+                ui::text(16., FontWeight::SEMIBOLD, ink::FULL)
+                    .whitespace_nowrap()
+                    .child(label.to_string()),
+            )
+            .children(icon.map(|icon| ui::icon(icon, 20., white(ink::FULL))))
+    }
+
+    /// A place played before the last one: a press goes straight back in.
+    fn recent_chip(&self, entry: &Entry, cx: &mut Context<Self>) -> Div {
+        let name = entry.name().to_string();
+        let mode = match &entry.left {
+            Left::World(w) => Some(tr(w.mode).to_string()),
+            Left::Server(..) => None,
+        };
+        let day = day_word(DateTime::<Local>::from(entry.at).date_naive());
+        let about: Vec<String> = [name.clone()]
+            .into_iter()
+            .chain(mode)
+            .chain([day])
+            .chain(self.playing(entry))
+            .collect();
+        let chip = div()
+            .id(SharedString::from(format!("recent-{}", entry.key())))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .size_full()
+            .pl(px(6.))
+            .pr(px(18.))
+            .rounded(px(CHIP / 2.))
+            .tooltip(ui::tip(about.join(" · ")))
+            .child(self.place_picture(entry, 32., 16.))
+            .child(
+                ui::text(15., FontWeight::SEMIBOLD, ink::FULL)
+                    .min_w_0()
+                    .truncate()
+                    .child(name),
+            );
+        let chip = match self.way_back(entry) {
+            Some((flag, of)) => keyboard(
+                chip.cursor_pointer()
                     .hover(|s| s.bg(white(0.07)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.quick_play(flag, of.clone());
@@ -263,37 +529,227 @@ impl Launcher {
                     })),
                 &self.theme,
             ),
-            None => card,
+            None => chip,
         };
-        crate::glass::plate(24.).child(card)
+        crate::glass::plate(CHIP / 2.)
+            .min_w_0()
+            .h(px(CHIP))
+            .child(chip)
     }
 
-    /// The world's or the server's picture, or an icon where it has none.
-    fn resume_picture(&self, left: &Left) -> Div {
-        let (picture, icon) = match left {
-            Left::World(w) => (self.worlds.icons.get(&w.path), "earth"),
-            Left::Server(_, icon) => (icon.as_ref(), "user-multiple-02"),
-        };
-        let round = px(radius::CONTROL);
+    /// The world's or the server's picture, or its name's first letter where it has none.
+    fn place_picture(&self, entry: &Entry, size: f32, round: f32) -> Div {
         let frame = div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(PICTURE))
-            .rounded(round);
+            .size(px(size))
+            .rounded(px(round));
+        let picture = match &entry.left {
+            Left::World(w) => self.worlds.icons.get(&w.path),
+            Left::Server(_, icon) => icon.as_ref(),
+        };
         match picture {
             Some(picture) => frame.child(
                 img(picture.clone())
                     .size_full()
-                    .rounded(round)
+                    .rounded(px(round))
                     .object_fit(ObjectFit::Cover),
             ),
-            None => frame.bg(ui::accent().opacity(0.18)).child(ui::icon(
-                icon,
-                PICTURE * 0.46,
-                ui::accent_text(),
-            )),
+            None => {
+                let letter = entry.name().chars().find(|c| c.is_alphanumeric());
+                let letter: String = letter.unwrap_or('?').to_uppercase().collect();
+                frame
+                    .bg(ui::accent().opacity(0.27))
+                    .child(ui::title(size * 0.5, 1.).child(letter))
+            }
         }
+    }
+
+    /// What's new in the game and in the launcher; nothing while the player hid it.
+    fn news(&self) -> Vec<News> {
+        let today = Local::now().date_naive();
+        // Both days are written `2026-12-29`, which sorts by date.
+        if (self.settings.news_hidden_until.as_ref()).is_some_and(|day| *day > today.to_string()) {
+            return Vec::new();
+        }
+        let (launcher, game): (Vec<_>, Vec<_>) =
+            (self.release_notes.iter()).partition(|r| backend::launcher_version(&r.tag).is_some());
+        let game = news_of(&game, today, |r| match r.nightly {
+            Some(_) => tr("Nightly").to_string(),
+            None => format!("Horizon {}", r.tag.trim_start_matches('v')),
+        });
+        let launcher = news_of(&launcher, today, |r| {
+            let version = backend::launcher_version(&r.tag).unwrap_or(&r.tag);
+            trf("Launcher {version}", &[("version", version)])
+        });
+        game.into_iter().chain(launcher).collect()
+    }
+
+    /// What's new, in the corner.
+    fn news_panel(&self, news: Vec<News>, cx: &mut Context<Self>) -> AnyElement {
+        let hide = ui::icon_button(
+            "news-hide",
+            tr("Hide for a week"),
+            "cancel-01",
+            28.,
+            14.,
+            radius::SMALL,
+            false,
+            &self.theme,
+        )
+        .tooltip(ui::tip(tr("Hide for a week")))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            let until = Local::now().date_naive() + chrono::Days::new(HIDDEN_DAYS);
+            this.settings.news_hidden_until = Some(until.to_string());
+            this.save_settings();
+            cx.notify();
+        }));
+        let all = ui::link("news-all", tr("All release notes"), &self.theme)
+            .text_size(px(14.))
+            .text_color(ui::accent_text())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.go(Page::Versions);
+                cx.notify();
+            }));
+        crate::glass::plate(24.)
+            .flex_none()
+            .w(px(NEWS))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(14.))
+                    .px(px(20.))
+                    .pt(px(14.))
+                    .pb(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(ui::title(18., 1.3).child(tr("What's new")))
+                            .child(hide.mr(px(-8.))),
+                    )
+                    .children(news.into_iter().map(|one| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.))
+                                    .child(
+                                        ui::text(15., FontWeight::SEMIBOLD, ink::FULL)
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(one.title),
+                                    )
+                                    .child(
+                                        ui::text(14., FontWeight::NORMAL, ink::BODY)
+                                            .flex_none()
+                                            .child(day_word(one.day)),
+                                    ),
+                            )
+                            .child(
+                                ui::text(14., FontWeight::NORMAL, ink::STRONG)
+                                    .line_clamp(2)
+                                    .child(one.line),
+                            )
+                    }))
+                    .child(all),
+            )
+            .into_any_element()
+    }
+
+    /// What's new in a small window: its newest entry's name, leading to the release notes.
+    fn news_link(&self, first: &News, cx: &mut Context<Self>) -> AnyElement {
+        let link = div()
+            .id("news-link")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(16.))
+            .rounded(px(20.))
+            .cursor_pointer()
+            .hover(|s| s.bg(white(0.07)))
+            .child(
+                ui::text(14., FontWeight::SEMIBOLD, ink::FULL)
+                    .whitespace_nowrap()
+                    .child(trf(
+                        "What's new in {version}",
+                        &[("version", first.title.as_str())],
+                    )),
+            )
+            .child(ui::icon("arrow-right-01", 15., white(ink::BODY)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.go(Page::Versions);
+                cx.notify();
+            }));
+        crate::glass::plate(20.)
+            .flex_none()
+            .child(keyboard(link, &self.theme))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(date: &str, body: &str) -> Release {
+        Release {
+            tag: format!("launcher@{date}"),
+            name: String::new(),
+            body: body.into(),
+            date: date.into(),
+            time: String::new(),
+            asset: None,
+            withdrawn: false,
+            prerelease: false,
+            nightly: None,
+            minecraft: None,
+        }
+    }
+
+    #[test]
+    fn news_is_the_newest_release_with_a_line_for_players() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+        let line = |releases: &[&Release]| {
+            news_of(releases, today, |r| r.tag.clone()).map(|n| (n.day.to_string(), n.line))
+        };
+        let said = |day: &str, line: &str| Some((day.to_string(), line.to_string()));
+        let fixes = release("2026-12-29", "### Fixed\n- Bound what JSON nests (#1)");
+        let new = release(
+            "2026-12-28",
+            "### New\n- test(launcher): share the setup (#2)\n- Add instances to Steam (#3)",
+        );
+        let players = release(
+            "2026-12-28",
+            "### New\n- Export an index (#4)\n\n### For players\n- Mods load faster",
+        );
+        assert_eq!(
+            line(&[&fixes, &new]),
+            said("2026-12-28", "Add instances to Steam")
+        );
+        assert_eq!(
+            line(&[&players, &new]),
+            said("2026-12-28", "Mods load faster")
+        );
+        assert_eq!(line(&[&fixes]), None);
+        assert_eq!(
+            line(&[&release("2026-12-01", "### New\n- Something old")]),
+            None
+        );
     }
 }
