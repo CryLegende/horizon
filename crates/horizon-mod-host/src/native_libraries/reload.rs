@@ -2,7 +2,7 @@
 //! SDK-generated slot/value pairs, never code addresses supplied on the socket.
 use super::*;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{
     Mutex,
     atomic::{AtomicPtr, Ordering},
@@ -11,6 +11,7 @@ use std::sync::{
 type Cell = &'static AtomicPtr<()>;
 type Replacement = (&'static str, &'static [&'static str], (Cell, *mut ()));
 type Plan = unsafe fn() -> Vec<Replacement>;
+type Helpers = BTreeMap<String, BTreeSet<String>>;
 
 fn plan(library: &'static libloading::Library) -> Result<Vec<Replacement>, String> {
     // SAFETY: only the patch image from the checked build exports this Rust ABI.
@@ -31,21 +32,28 @@ struct Request {
     // (an incomplete or incompatible request) must never mean "clear".
     #[serde(deserialize_with = "Option::deserialize")]
     patch: Option<Library>,
+    #[serde(default)]
+    helpers: Helpers,
 }
 
 struct Session {
     active: Vec<Cell>,
     names: HashSet<String>,
     mods: HashSet<String>,
+    // Helpers introduced after startup that still exist in the project. Only
+    // a successful swap advances this list for the next launcher invocation.
+    helpers: Helpers,
 }
 
 impl Session {
     fn apply(&mut self, folder: &Path, startup: &str, line: &str) -> Result<Value, String> {
         if line == "info" {
-            return Ok(json!({"ok": true, "folder": folder, "startup": startup}));
+            return Ok(json!({
+                "ok": true, "folder": folder, "startup": startup, "helpers": self.helpers,
+            }));
         }
         let request: Request = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        if request.startup != startup {
+        if request.startup != startup || request.helpers.keys().any(|id| !self.mods.contains(id)) {
             return Err("different native build, restart to apply".into());
         }
         let rows = if let Some(row) = request.patch {
@@ -69,6 +77,7 @@ impl Session {
         };
         let targets = self.publish(&rows)?;
         mod_api::__private::replace_patched(&targets);
+        self.helpers = request.helpers;
         Ok(json!({"ok": true, "patched": targets.len()}))
     }
 
@@ -130,6 +139,7 @@ pub(super) fn register(
             active,
             names: HashSet::new(),
             mods,
+            helpers: Helpers::new(),
         }))
     })();
     horizon_client::entry::register_mixin_reload(Box::new(move |request| {
@@ -156,6 +166,7 @@ mod tests {
             active: Vec::new(),
             names: HashSet::new(),
             mods: HashSet::from(["one".into(), "two".into()]),
+            helpers: Helpers::new(),
         };
         let a = new_cell();
         let b = new_cell();

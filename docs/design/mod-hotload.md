@@ -24,12 +24,18 @@ describe the earlier source-build design.
   then links only the patch against those libraries. Each candidate gets a
   new file beside the executable. An explicit empty set clears the last
   replacement. A missing or malformed patch field fails the request.
+  The host remembers helper files introduced by successful reloads while
+  they remain on disk. Removing their mixin rows can then restore the
+  original functions without changing the startup record.
 * The host validates the filename, hash and build identity before asking the
   library for its plan. SDK-generated functions type-check each replacement
   and return its actual slot and address. The socket carries no addresses.
   The game thread (the server thread in a local world) checks the entire plan,
   then publishes the new pointers, clears omitted slots and recomputes the
-  mixin contribution to hook dispatch. No hook factories run again.
+  mixin contribution to hook dispatch. No hook factories run again. An
+  integrated server sends the control reply when its task completes and
+  skips queued requests whose caller disconnected. Open scenes refresh
+  which block entities can tick on their next draw.
 * Publication is serialized between ticks. The existing acquire read in each
   function remains unchanged. Each release store changes one slot, so workers
   may observe different generations during publication. A library is pinned

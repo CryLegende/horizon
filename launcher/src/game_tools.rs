@@ -165,7 +165,9 @@ pub fn mixin_request(path: &Path, request: &str) -> Result<Value, String> {
     fn exchange<S: std::io::Read + Write>(mut stream: S, line: &str) -> Result<Value, String> {
         writeln!(stream, "{line}").map_err(|e| e.to_string())?;
         let mut reply = String::new();
-        BufReader::new(stream.take(64 * 1024))
+        // The session also returns the helper paths from earlier reloads.
+        // Match the control socket's 16 MiB request limit.
+        BufReader::new(stream.take(16 * 1024 * 1024))
             .read_line(&mut reply)
             .map_err(|e| e.to_string())?;
         let value: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;

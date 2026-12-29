@@ -153,13 +153,19 @@ with = "Count"
         assert "identity" in control(endpoint, "reload-mixins " + json.dumps(request))["error"]
         assert "updated helper" in query()
 
-        # Remove just the overwrite, then the final target, then reinstall
-        # the whole set. No mod library or startup record should be rewritten.
+        # Remove just the overwrite, then add it back with a new helper.
+        # Clearing the entire set must also restore this observable target,
+        # even with the newly introduced helper still on disk.
         manifest.write_text(original.rsplit("[[native.mixin]]", 1)[0])
         vanilla = reload()
         assert "50.0" in vanilla and "updated helper" not in vanilla, vanilla
+        alternate = helper.with_name("alternate.rs")
+        alternate.write_text(helper.read_text().replace("updated helper", "alternate helper"))
+        manifest.write_text(original.replace("mixins/overwrite.rs", "mixins/alternate.rs"))
+        assert "alternate helper" in reload()
         manifest.write_text(original.split("[[native.mixin]]", 1)[0])
-        assert "50.0" in reload()
+        cleared = reload()
+        assert "50.0" in cleared and "alternate helper" not in cleared, cleared
         manifest.write_text(original)
         helper.write_text(helper.read_text().replace("updated helper", "third helper"))
         assert "third helper" in reload()

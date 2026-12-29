@@ -58,9 +58,10 @@ horizon-launcher native-build ./mods --reload-mixins "$PWD/control/game.sock" --
 
 The launcher builds the replacement functions against the running mod libraries.
 The next successful swap replaces the whole set. Deleting the last row for a
-function restores its original body. A failed build or refused swap leaves the
-previous copies running. The next launch uses the original build, so make a
-normal build to keep the changes.
+function restores its original body. You can leave the helper file in place,
+including one added by an earlier successful reload. A failed build or refused
+swap leaves the previous copies running. The next launch uses the original
+build, so make a normal build to keep the changes.
 
 Changes to the mod's own Rust crate (including a helper it also imports), hooks,
 registrations, dependencies, resources or other manifest fields need a rebuild

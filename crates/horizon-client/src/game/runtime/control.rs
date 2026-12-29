@@ -868,14 +868,22 @@ impl Game<'_> {
                     .ok_or("missing reload request")?
                     .1
                     .to_owned();
-                let result = if let Some(server) = &self.integrated {
-                    server
-                        .call(move |_| crate::entry::reload_mixins(&request))
-                        .ok_or(super::integrated::NO_ANSWER)?
-                } else {
-                    crate::entry::reload_mixins(&request)
-                };
-                return Ok(Some(result));
+                if let Some(server) = &self.integrated {
+                    // A timed-out Server::call would still publish the patch later.
+                    // Let the task own the reply and drop disconnected requests.
+                    let reply = reply.clone();
+                    let cancelled = Arc::clone(cancelled);
+                    if !server.post(move |_| {
+                        if !cancelled.load(Ordering::Relaxed) {
+                            let result = crate::entry::reload_mixins(&request);
+                            let _ = reply.send(result.to_string());
+                        }
+                    }) {
+                        return Err("the integrated server stopped".into());
+                    }
+                    return Ok(None);
+                }
+                return Ok(Some(crate::entry::reload_mixins(&request)));
             }
             "observe" => return self.observe(&words[1..]).map(Some),
             "viewport" => return self.resize_viewport(&words[1..], event_loop).map(Some),

@@ -113,11 +113,7 @@ impl Inputs {
         }
         // A removed row may leave its old file behind. Conversely a new row
         // cannot reclassify an existing ordinary file: it was hashed at startup.
-        for name in self
-            .helpers
-            .iter()
-            .chain(bundle.native().mixin.iter().map(|m| &m.helper))
-        {
+        for name in &self.helpers {
             if name.starts_with("src/") && name.ends_with(".rs") && !self.shared.contains(name) {
                 files.remove(name);
             }
@@ -147,6 +143,8 @@ pub(super) fn record(about: &mut Value, mods: &[Bundle], libraries: &[PathBuf]) 
 struct Running {
     folder: PathBuf,
     startup: String,
+    #[serde(default)]
+    helpers: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -187,8 +185,8 @@ pub fn reload_mixins(
     CANCEL.store(false, Ordering::Relaxed);
     logged(String::clone, &progress, |lease| {
         let lease = lease.map_err(str::to_owned)?;
-        let running: Running = serde_json::from_value(send("info")?).map_err(|_| restart())?;
-        let build = checked_record(&running)?;
+        let mut running: Running = serde_json::from_value(send("info")?).map_err(|_| restart())?;
+        let mut build = checked_record(&running)?;
         let target = match build.target.as_str() {
             "client" => Target::Client,
             "server" => Target::Server,
@@ -232,14 +230,24 @@ pub fn reload_mixins(
             .map_err(|e| format!("{} {e}", restart()))?;
         let adjusted = renames::sources(&projects, &package.api, &root().join("renamed-mods"))?;
         for bundle in &adjusted.bundles {
-            let inputs = build
-                .reload_inputs
-                .get(&bundle.manifest.id)
-                .ok_or_else(restart)?;
-            if inputs.digest(bundle, package::checked_files(bundle)?)? != inputs.digest {
+            let id = &bundle.manifest.id;
+            let inputs = build.reload_inputs.get_mut(id).ok_or_else(restart)?;
+            let files = package::checked_files(bundle)?;
+            // A later edit can remove a row while keeping its helper file. Carry
+            // those names between invocations without changing the startup record.
+            let added = running.helpers.entry(id.clone()).or_default();
+            added.retain(|path| files.contains_key(path));
+            for mixin in &bundle.native().mixin {
+                if !inputs.helpers.contains(&mixin.helper) {
+                    added.insert(mixin.helper.clone());
+                }
+            }
+            inputs.helpers.extend(added.iter().cloned());
+            if inputs.digest(bundle, files)? != inputs.digest {
                 return Err(restart());
             }
         }
+        running.helpers.retain(|_, names| !names.is_empty());
         let projects = adjusted
             .bundles
             .iter()
@@ -267,7 +275,12 @@ pub fn reload_mixins(
         )?;
         let file = patch.as_ref().map(|row| running.folder.join(&row.file));
         let result = if approval::granted(&backend::Settings::load(), &authorization.grant) {
-            send(&json!({"startup": running.startup, "patch": patch}).to_string())
+            send(
+                &json!({
+                    "startup": running.startup, "patch": patch, "helpers": running.helpers,
+                })
+                .to_string(),
+            )
         } else {
             Err(Failed::NoConsent.into())
         };
