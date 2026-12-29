@@ -2347,14 +2347,16 @@ impl Game<'_> {
         // in the same block and already on the ground included.
         let moved = force || cell(from) != cell(at) || (on_ground && !was_on_ground);
         let enchantments = self.stations().enchantments.clone();
-        let worn = current
-            .into_iter()
-            .zip(horizon_items::equipment::SLOT_NAMES);
+        let worn = || {
+            current
+                .into_iter()
+                .zip(horizon_items::equipment::SLOT_NAMES)
+        };
         // LivingEntity.baseTick calls tickEffects even when the equipment
         // and block are unchanged. Only the location component needs a move.
-        let tick = worn_effects(&enchantments, worn.clone(), TICK);
+        let tick = worn_effects(&enchantments, worn(), TICK);
         let location = if moved || changed.iter().any(|c| *c) {
-            let slots = worn
+            let slots = worn()
                 .enumerate()
                 .filter(|(i, _)| moved || changed[*i])
                 .filter(|(_, (stack, _))| moved || !stack.is_some_and(|s| self.stack_broken(s)))
