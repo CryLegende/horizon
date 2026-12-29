@@ -2891,6 +2891,40 @@ fn configure(
     if ended {
         return Err("configuration payload epoch ended".into());
     }
+    // ServerConfigurationPacketListenerImpl.startNextTask: each mod's task
+    // owns this connection until it finishes. As for the built-in optional
+    // tasks, a client cannot acknowledge JoinWorldTask ahead of it. Share one
+    // keep-alive interval across all replies, also on memory connections.
+    let mut wait = automatic.min(KEEP_ALIVE_EVERY);
+    for (id, start) in payload_transport.local.configuration_tasks() {
+        let task = c.start_task(id, start)?;
+        while task.pending()? {
+            let (id, payload) = recv_bounded(c, &mut wait).map_err(|error| {
+                if error.is_timed_out() {
+                    c.disconnect(translatable("disconnect.timeout", &[]));
+                }
+                error.to_string()
+            })?;
+            match receive_configuration(
+                c,
+                id,
+                &payload,
+                &payload_transport,
+                &mut payload_negotiation,
+            )? {
+                Some(cfg::Serverbound::ClientInformation(i)) => info = i,
+                Some(cfg::Serverbound::CookieResponse(_)) => {
+                    return refuse_cookie_in_configuration(c, shared, user);
+                }
+                Some(
+                    cfg::Serverbound::SelectKnownPacks(_)
+                    | cfg::Serverbound::AcceptCodeOfConduct(_)
+                    | cfg::Serverbound::FinishConfiguration(_),
+                ) => return Err(UNEXPECTED_TASK.into()),
+                _ => {}
+            }
+        }
+    }
     send(c, cfg::Clientbound::FinishConfiguration(Empty))?;
     loop {
         let (id, payload) = recv_within(c, &mut automatic)?;
@@ -2967,22 +3001,29 @@ fn recv_acknowledgment(c: &mut Connection, left: &mut Duration) -> Result<(i32, 
 /// however slowly the frame's bytes come. The integrated server's own player, over memory, has no
 /// limit.
 fn recv_within(c: &mut ConfigIo<'_>, left: &mut Duration) -> Result<(i32, Vec<u8>), String> {
-    let e = |e: horizon_protocol::Error| e.to_string();
     if c.is_memory() {
-        return c.recv().map_err(e);
+        c.recv()
+    } else {
+        recv_bounded(c, left)
     }
-    // Ended as a read timeout, so the flood report counts it as a configuration timeout.
+    .map_err(|e| e.to_string())
+}
+
+/// Charge just the time spent waiting for packets, never the mod's own
+/// handler. Receiving another packet does not renew the budget.
+fn recv_bounded(
+    c: &mut ConfigIo<'_>,
+    left: &mut Duration,
+) -> horizon_protocol::Result<(i32, Vec<u8>)> {
     if left.is_zero() {
-        return Err(e(horizon_protocol::Error::timed_out()));
+        return Err(horizon_protocol::Error::timed_out());
     }
     let start = Instant::now();
-    c.reader
-        .set_deadline(Some(start + *left), READ_TIMEOUT)
-        .map_err(e)?;
+    c.reader.set_deadline(Some(start + *left), READ_TIMEOUT)?;
     let packet = c.recv();
     *left = left.saturating_sub(start.elapsed());
-    let cleared = c.reader.set_deadline(None, READ_TIMEOUT).map_err(e);
-    let packet = packet.map_err(e)?;
+    let cleared = c.reader.set_deadline(None, READ_TIMEOUT);
+    let packet = packet?;
     cleared?;
     Ok(packet)
 }
@@ -5275,12 +5316,20 @@ mod tests {
     }
 
     fn owner_connection(motd: &str) -> (crate::lan::Lan, Connection) {
+        owner_connection_with_timeout(motd, CONFIGURATION_LIMIT)
+    }
+
+    fn owner_connection_with_timeout(
+        motd: &str,
+        automatic: Duration,
+    ) -> (crate::lan::Lan, Connection) {
         let config = crate::lan::NetConfig {
             announce: false,
             listen: false,
             ..crate::lan::NetConfig::lan(0, motd.into(), 8)
         };
         let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
+        lan.shared.configuration_limits.lock().unwrap().automatic = automatic;
         let mut c = Connection::local(lan.connect_local().unwrap());
         c.reader
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -5617,6 +5666,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Even a local client that never answers a mod cannot leave a world
+    /// opening forever. Vanilla peers get no application packet on a task id.
+    #[test]
+    fn an_unfinished_configuration_task_disconnects_a_silent_client() {
+        use mod_api::{HandlerThread, Hooks, ModEntry, PayloadId, Registrar};
+        struct Wait;
+        #[mod_api::__subscriptions]
+        impl Hooks for Wait {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.payload_handlers()
+                    .registrar("1")
+                    .executes_on(HandlerThread::Network)
+                    .configuration_task(PayloadId("wait:answer".into()), |_| Ok(()));
+            }
+        }
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new("wait", Box::new(Wait))].into(),
+            || {
+                mod_platform::__private::part_tests::install_parts_fixture(
+                    mod_api::__private::mods(),
+                )
+                .unwrap();
+                let (_lan, mut c) =
+                    owner_connection_with_timeout("Silent", Duration::from_millis(200));
+                loop {
+                    let (id, payload) = c.recv().unwrap();
+                    match cfg::Clientbound::decode(id, &payload).unwrap() {
+                        cfg::Clientbound::SelectKnownPacks(p) => {
+                            c.send(&cfg::Serverbound::SelectKnownPacks(p).encode())
+                                .unwrap();
+                        }
+                        cfg::Clientbound::CustomPayload(p) => assert_ne!(p.channel, "wait:answer"),
+                        cfg::Clientbound::FinishConfiguration(_) => {
+                            panic!("unfinished task admitted")
+                        }
+                        cfg::Clientbound::Disconnect(d) => {
+                            let lang =
+                                [("disconnect.timeout".to_owned(), "Expired".to_owned())].into();
+                            assert_eq!(horizon_protocol::text::plain(&d.reason, &lang), "Expired");
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            },
+        );
     }
 
     #[test]

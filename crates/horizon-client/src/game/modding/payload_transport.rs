@@ -424,6 +424,12 @@ impl IPayloadContext for MainContext<'_, '_> {
     fn disconnect(&mut self, reason: Text) {
         self.disconnect = Some(reason);
     }
+    fn finish_configuration_task(&mut self, id: &PayloadId) -> bool {
+        self.disconnect.is_none()
+            && self
+                .endpoint
+                .finish_configuration_task(self.receiver.owner(), id)
+    }
     fn enqueue_work(
         &mut self,
         work: Arc<dyn PayloadWork>,
@@ -451,6 +457,9 @@ mod raw_fault_tests;
 #[cfg(test)]
 #[path = "payload_transport/sender_tests.rs"]
 mod sender_tests;
+#[cfg(test)]
+#[path = "payload_transport/task_tests.rs"]
+mod task_tests;
 #[cfg(test)]
 #[path = "payload_transport/tests.rs"]
 mod tests;
