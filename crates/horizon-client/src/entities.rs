@@ -2361,6 +2361,8 @@ pub struct ArmorStand {
     /// `ArmorStand.disabledSlots`: bit `filterFlag` locks a slot, bit
     /// `filterFlag + 8` takes from it and bit `filterFlag + 16` puts into it.
     pub disabled_slots: i32,
+    /// The stand's own random, allocated only when a pack effect first needs it.
+    pub enchantment_random: Option<EntityRandom>,
     /// Server-only `LivingEntity.lastPos` for location-based enchantments.
     pub enchantment_block: Option<BlockPos>,
     /// `Entity.fallDistance`, also used by `LivingEntity.checkFallDamage`'s landing callback.
@@ -2865,6 +2867,7 @@ impl ArmorStand {
             pose: Self::DEFAULT_POSE,
             vehicle: None,
             disabled_slots: 0,
+            enchantment_random: None,
             enchantment_block: None,
             enchantment_fall_distance: 0.0,
             stuck: Vec3::ZERO,

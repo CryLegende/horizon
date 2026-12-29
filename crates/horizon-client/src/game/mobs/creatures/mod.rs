@@ -6207,8 +6207,25 @@ impl Game<'_> {
                 .in_source(SoundSource::Hostile);
             self.play_bound_sound(sound, breeze, None);
         }
+        // A hit-block function can select, alter or remove its own projectile.
+        // Expose the flight pass only when a pack needs a live projectile.
+        let expose = arrow_events.iter().any(|(_, event)| {
+            let horizon_client::arrows::ArrowEvent::HitBlock { weapon, .. } = event else {
+                return false;
+            };
+            self.has_world_hit_effects(weapon)
+        });
+        if expose {
+            self.creatures.projectiles.restore(
+                projectiles.take_owned_pass(),
+                horizon_client::join_seq::RestoreOrder::SpawnsFirst,
+            );
+        }
         for (at, event) in arrow_events {
             self.arrow_event(at, event);
+        }
+        if expose {
+            projectiles = self.creatures.projectiles.lift();
         }
         // `Entity.applyEffectsFromBlocks` sweeps the original cohort by join identity:
         // settlement can remove rows or append hook spawns. Contacts need the lent
@@ -6876,6 +6893,8 @@ impl Game<'_> {
             // `AbstractArrow.hitBlockEnchantmentEffects`: the weapon's
             // datapack hit-block effects where the arrow stuck.
             ArrowEvent::HitBlock {
+                id,
+                movement,
                 pos,
                 location,
                 weapon,
@@ -6883,9 +6902,13 @@ impl Game<'_> {
                 owner,
                 guest,
             } => {
-                self.hit_block_enchantment_effects(
-                    &weapon, pos, location, projectile, owner, guest,
-                );
+                let hit = super::enchant_world::BlockHit {
+                    target: super::commands::Target::Projectile(id),
+                    kind: projectile,
+                    movement,
+                    cause: (owner == Some(Who::Player)).then_some(guest),
+                };
+                self.hit_block_enchantment_effects(&weapon, pos, location, hit);
             }
             ArrowEvent::SplashEvent => {
                 self.projectile_event("minecraft:splash", None, [at.x, at.y, at.z]);

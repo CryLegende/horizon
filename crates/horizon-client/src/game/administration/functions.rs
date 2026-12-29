@@ -1284,18 +1284,43 @@ impl Game<'_> {
             silent: true,
             ..self.player_source()
         };
+        self.run_gamemaster_function(&function, source);
+    }
+
+    /// `RunFunction.apply` executes a single loaded function with the server
+    /// as the source, the affected entity as @s, and the effect's origin.
+    pub(super) fn run_enchantment_function(&mut self, id: &str, target: Target, pos: [f64; 3]) {
+        self.ensure_datapacks();
+        let Some(function) = self.fns.store.functions.get(id).cloned() else {
+            log::warn!("Horizon: unknown enchantment function {id}");
+            return;
+        };
+        let source = Source {
+            entity: Some(target),
+            pos,
+            rot: self.target_rotation(target),
+            ..self.server_source()
+        };
+        if self.exec.functions.is_empty() {
+            self.exec.commands = 0;
+        }
+        self.run_gamemaster_function(&function, source);
+    }
+
+    fn run_gamemaster_function(&mut self, function: &Function, source: Source) {
         // The existing runner applies this level to nested function calls too.
         let permission = self
             .fns
             .permission
             .replace(horizon_client::command::vanilla::GAMEMASTERS);
         let callback = self.exec.callback.take();
-        let result = self.run_function(&function, None, source);
+        let result = self.run_function(function, None, source);
         self.exec.callback = callback;
         self.fns.permission = permission;
         if let Err(error) = result {
             log::warn!(
-                "Horizon: failed to run advancement reward function {id}: {}",
+                "Horizon: failed to run function {}: {}",
+                function.id,
                 error.message.plain()
             );
         }
@@ -2533,8 +2558,10 @@ mod tests {
                 game.load_world(request).unwrap();
                 let ids = game.ui.registries.ids("minecraft:worldgen/feature");
                 assert!(ids.iter().any(|id| id == "minecraft:oak"), "{ids:?}");
-                for registry in ["minecraft:worldgen/feature", "minecraft:worldgen/placed_feature"]
-                {
+                for registry in [
+                    "minecraft:worldgen/feature",
+                    "minecraft:worldgen/placed_feature",
+                ] {
                     let ids = game.ui.registries.ids(registry);
                     assert_eq!(ids.iter().any(|id| id == "x:layer"), packed, "{registry}");
                     assert!(!ids.iter().any(|id| id == "x:bad"), "{registry}");
@@ -3441,7 +3468,12 @@ mod tests {
             );
             assert!(game.items().item_tags["test:sample"].contains("minecraft:stone"));
             assert!(game.stations().recipe_index.contains("test:sample"));
-            assert!(game.ui.registries.recipes.contains(&"test:sample".to_owned()));
+            assert!(
+                game.ui
+                    .registries
+                    .recipes
+                    .contains(&"test:sample".to_owned())
+            );
             // Changes on disk must not make the first tick reload any table.
             std::fs::write(&function, "scoreboard objectives add changed dummy\n").unwrap();
             std::fs::write(
@@ -3489,8 +3521,19 @@ mod tests {
                     .tags
                     .contains(&"test:feature_marker".to_owned())
             );
-            assert!(!game.ui.registries.recipes.contains(&"test:sample".to_owned()));
-            assert!(game.ui.registries.recipes.contains(&"test:reloaded".to_owned()));
+            assert!(
+                !game
+                    .ui
+                    .registries
+                    .recipes
+                    .contains(&"test:sample".to_owned())
+            );
+            assert!(
+                game.ui
+                    .registries
+                    .recipes
+                    .contains(&"test:reloaded".to_owned())
+            );
             (game.world_tables, game.health_resources, _) = game
                 .stage_world_tables(&stack, false, &game.options.resources.clone())
                 .unwrap();
@@ -4694,7 +4737,10 @@ mod required_tag_tests {
         assert!(region.share_from(&server));
         let files = Arc::clone(&region.files);
         assert!(Arc::ptr_eq(&files, &server.files));
-        assert_eq!(region.store.functions["test:fn"].lines[0], datapack::FunctionLine::Command("say old".into()));
+        assert_eq!(
+            region.store.functions["test:fn"].lines[0],
+            datapack::FunctionLine::Command("say old".into())
+        );
 
         region
             .predicate_tags
@@ -4709,9 +4755,15 @@ mod required_tag_tests {
 
         server.replace_store(store_with("say new", b"new"));
         assert!(region.share_from(&server));
-        assert_eq!(region.store.functions["test:fn"].lines[0], datapack::FunctionLine::Command("say new".into()));
+        assert_eq!(
+            region.store.functions["test:fn"].lines[0],
+            datapack::FunctionLine::Command("say new".into())
+        );
         assert!(Arc::ptr_eq(&region.files, &server.files));
-        assert_eq!(region.files["tags/test:item/changed"], vec![b"new".to_vec()]);
+        assert_eq!(
+            region.files["tags/test:item/changed"],
+            vec![b"new".to_vec()]
+        );
         assert!(region.predicate_tags.lock().unwrap().is_empty());
     }
 

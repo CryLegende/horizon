@@ -1622,14 +1622,27 @@ impl Game<'_> {
                         // stack's datapack hit-block effects at the struck
                         // block, as on the generic trident path.
                         if let Some(at) = hit_at {
-                            self.hit_block_enchantment_effects(
-                                &t.stack,
-                                block,
-                                at,
-                                "minecraft:trident",
-                                owner.map(|_| Who::Player),
-                                owner.and_then(|c| c.guest),
-                            );
+                            let hit = super::enchant_world::BlockHit {
+                                target: Target::Trident(id),
+                                kind: "minecraft:trident",
+                                movement: t.velocity,
+                                cause: owner.map(|c| c.guest),
+                            };
+                            if self.has_world_hit_effects(&t.stack) {
+                                let stack = t.stack.clone();
+                                self.tridents.insert(i.min(self.tridents.len()), t);
+                                self.hit_block_enchantment_effects(&stack, block, at, hit);
+                                if self.persist.removals.contains(&hit.target) {
+                                    continue;
+                                }
+                                let Some(index) = self.tridents.iter().position(|t| t.id == id)
+                                else {
+                                    continue;
+                                };
+                                t = self.tridents.remove(index);
+                            } else {
+                                self.hit_block_enchantment_effects(&t.stack, block, at, hit);
+                            }
                         }
                         // 0.05 back along signum(movement), stopped, stuck, shaking.
                         t.position = stop;

@@ -3,7 +3,7 @@
 //! made from, then of an arrow's weapon, run on it
 //! (`EnchantmentHelper.onProjectileSpawned`). One path for every spawn site:
 //! bows, crossbows, thrown items, dispensers, mobs and the mod host.
-use super::{Game, enchant_effects::look_impulse};
+use super::{Game, commands::Target, enchant_effects::look_impulse, enchant_world::world_effect};
 use horizon_client::{
     enchant::{EffectContext, level_value},
     items::ItemStack,
@@ -23,6 +23,7 @@ enum SpawnedEffect {
     Ignite,
     Impulse,
     Sound,
+    World,
     /// `ApplyMobEffect` and `ApplyExhaustion` act on a living entity or a
     /// player only: on a projectile they do nothing and draw nothing.
     Inert,
@@ -37,6 +38,7 @@ fn spawned_effect(effect: &Value) -> Option<SpawnedEffect> {
         "ignite" => SpawnedEffect::Ignite,
         "apply_impulse" => SpawnedEffect::Impulse,
         "play_sound" => SpawnedEffect::Sound,
+        _ if world_effect(effect) => SpawnedEffect::World,
         "apply_mob_effect" | "apply_exhaustion" => SpawnedEffect::Inert,
         _ => return None,
     })
@@ -208,7 +210,7 @@ impl Game<'_> {
                     )
                 });
                 if matches {
-                    self.apply_spawned_effect(id, &conditional["effect"], *level);
+                    self.apply_spawned_effect(id, &conditional["effect"], *level, origin);
                 }
             }
         }
@@ -216,14 +218,25 @@ impl Game<'_> {
 
     /// `EnchantmentEntityEffect.apply` on the new projectile `id`, at its
     /// position.
-    fn apply_spawned_effect(&mut self, id: u32, effect: &Value, level: u32) {
+    fn apply_spawned_effect(&mut self, id: u32, effect: &Value, level: u32, origin: [f64; 3]) {
         let Some(kind) = spawned_effect(effect) else {
             return;
         };
         if let SpawnedEffect::AllOf = kind {
             for e in effect["effects"].as_array().into_iter().flatten() {
-                self.apply_spawned_effect(id, e, level);
+                self.apply_spawned_effect(id, e, level, origin);
             }
+            return;
+        }
+        if let SpawnedEffect::World = kind {
+            let target = if self.spawned_projectile(id).is_some() {
+                Target::Projectile(id)
+            } else if self.rockets.iter().any(|r| r.id == id) {
+                Target::Rocket(id)
+            } else {
+                return;
+            };
+            self.apply_world_effect(effect, target, origin, None);
             return;
         }
         let sound = if let Some(index) = self.creatures.projectiles.iter().position(|p| p.id == id)
@@ -258,7 +271,7 @@ impl Game<'_> {
                         pitch,
                     ))
                 }
-                SpawnedEffect::AllOf | SpawnedEffect::Inert => None,
+                SpawnedEffect::AllOf | SpawnedEffect::World | SpawnedEffect::Inert => None,
             }))
         } else if let Some(index) = self.rockets.iter().position(|r| r.id == id) {
             // A firework rocket is a `Projectile` too: the same effects, on its
@@ -291,7 +304,7 @@ impl Game<'_> {
                         pitch,
                     ))
                 }
-                SpawnedEffect::AllOf | SpawnedEffect::Inert => None,
+                SpawnedEffect::AllOf | SpawnedEffect::World | SpawnedEffect::Inert => None,
             }))
         } else {
             return;

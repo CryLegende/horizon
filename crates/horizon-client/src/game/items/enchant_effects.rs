@@ -6,8 +6,12 @@
 //! the armor attribute effects (respiration, depth strider, ...), Soul
 //! Speed's `location_changed` and `tick` effects and the
 //! `minecraft:location_changed` disk effect (frost walker).
-use super::Game;
 use super::durability::Wearer;
+use super::{
+    Game,
+    commands::Target,
+    enchant_world::{BlockHit, LOCATION, TICK, affects_world, worn_effects},
+};
 use horizon_client::{
     enchant::{EffectContext, Enchantments, level_value},
     items::{ItemStack, Items},
@@ -1156,9 +1160,7 @@ impl Game<'_> {
         weapon: &ItemStack,
         pos: BlockPos,
         location: Vec3,
-        projectile: &str,
-        owner: Option<Who>,
-        guest: Option<u32>,
+        hit: BlockHit,
     ) {
         // The hit location clamped into its block
         // (`BlockPos.clampLocationWithin`), computed before requirements
@@ -1174,7 +1176,7 @@ impl Game<'_> {
         // Vanilla's block-hit context supplies the projectile as `this`
         // and no attacker or direct-attacker at all.
         let ctx = EffectContext {
-            this: Some(projectile),
+            this: Some(hit.kind),
             items: Some(world_items!(self)),
             origin: Some(at),
             ..Default::default()
@@ -1189,6 +1191,13 @@ impl Game<'_> {
                 .into_iter()
                 .flatten()
             {
+                if affects_world(&effect["effect"])
+                    && !super::projectile_spawned_validation::requirements_supported(
+                        &effect["requirements"],
+                    )
+                {
+                    continue;
+                }
                 let ok = effect.get("requirements").is_none_or(|r| {
                     world_stations!(self).enchantments.condition(
                         r,
@@ -1202,36 +1211,27 @@ impl Game<'_> {
                 }
             }
         }
-        // `SummonEntityEffect` names the summoning player as the bolt's
-        // cause, as Channeling's strike does.
-        let cause = (owner == Some(Who::Player)).then_some(guest);
         for (effect, level) in &run {
-            self.apply_hit_block_effect(effect, *level, at, cause);
+            self.apply_hit_block_effect(effect, *level, at, hit);
         }
     }
     /// One `minecraft:hit_block` effect at the block its projectile hit:
     /// `AllOf`, `PlaySoundEffect` and `SummonEntityEffect` of a lightning
-    /// bolt (a data pack's own strike). The other effect kinds act on an
-    /// affected entity, which a block hit has none of.
-    fn apply_hit_block_effect(
-        &mut self,
-        effect: &Value,
-        level: u32,
-        at: [f64; 3],
-        cause: Option<Option<u32>>,
-    ) {
+    /// bolt (a data pack's own strike), or a world effect with the
+    /// projectile as its actor at the clamped hit location.
+    fn apply_hit_block_effect(&mut self, effect: &Value, level: u32, at: [f64; 3], hit: BlockHit) {
         match effect["type"]
             .as_str()
             .map(|t| t.trim_start_matches("minecraft:"))
         {
             Some("all_of") => {
                 for e in effect["effects"].as_array().into_iter().flatten() {
-                    self.apply_hit_block_effect(e, level, at, cause);
+                    self.apply_hit_block_effect(e, level, at, hit);
                 }
             }
             Some("summon_entity") if effect["entity"] == "minecraft:lightning_bolt" => {
                 self.spawn_bolt(at, false);
-                if let Some(cause) = cause
+                if let Some(cause) = hit.cause
                     && let Some(bolt) = self.bolts.last_mut()
                 {
                     bolt.cause = Some(cause);
@@ -1263,11 +1263,14 @@ impl Game<'_> {
                 };
                 self.audio.play(sound, Some(at), volume, pitch);
             }
-            _ => {}
+            _ => self.apply_world_effect(effect, hit.target, at, Some(hit.movement)),
         }
     }
 
-    pub(in crate::game) fn hit_place(&self, origin: Option<[f64; 3]>) -> horizon_world::loot::LootPlace {
+    pub(in crate::game) fn hit_place(
+        &self,
+        origin: Option<[f64; 3]>,
+    ) -> horizon_world::loot::LootPlace {
         horizon_world::loot::LootPlace {
             origin,
             level: Some(horizon_world::loot::LootLevel {
@@ -2343,26 +2346,45 @@ impl Game<'_> {
         // A spectator exit since the last run owes every worn piece a run,
         // in the same block and already on the ground included.
         let moved = force || cell(from) != cell(at) || (on_ground && !was_on_ground);
-        if !moved && !changed.iter().any(|c| *c) {
-            return;
-        }
-        let riding = self.riding.is_some();
+        let enchantments = self.stations().enchantments.clone();
         let worn = current
-            .iter()
-            .zip(horizon_items::equipment::SLOT_NAMES)
-            .enumerate()
-            .filter(|(i, _)| moved || changed[*i])
-            .filter(|(_, (stack, _))| moved || !stack.is_some_and(|stack| self.stack_broken(stack)))
-            .map(|(_, (stack, slot))| (*stack, slot));
-        let disks = location_disks(&self.stations().enchantments, worn, on_ground, riding);
-        for (effect, level) in disks {
-            self.replace_disk(&effect, level, at, Who::Player);
-        }
+            .into_iter()
+            .zip(horizon_items::equipment::SLOT_NAMES);
+        // LivingEntity.baseTick calls tickEffects even when the equipment
+        // and block are unchanged. Only the location component needs a move.
+        let tick = worn_effects(&enchantments, worn.clone(), TICK);
+        let location = if moved || changed.iter().any(|c| *c) {
+            let slots = worn
+                .enumerate()
+                .filter(|(i, _)| moved || changed[*i])
+                .filter(|(_, (stack, _))| moved || !stack.is_some_and(|s| self.stack_broken(s)))
+                .map(|(_, pair)| pair);
+            worn_effects(&enchantments, slots, LOCATION)
+        } else {
+            Vec::new()
+        };
+        self.apply_worn_effects(tick, Target::Player);
+        self.apply_worn_effects(location, Target::Player);
     }
     /// `LivingEntity.onChangedBlock`, landing and `collectEquipmentChanges`
     /// for an armor stand: run location effects before travel (including a
     /// piston push), on landing, and for newly equipped items.
     pub(super) fn armor_stand_location_effects(&mut self, index: usize, landed: bool) {
+        if !landed && !self.armor_stands[index].equipment.is_empty() {
+            let stand = &self.armor_stands[index];
+            let id = stand.id;
+            let enchantments = self.stations().enchantments.clone();
+            let slots = stand
+                .equipment
+                .iter()
+                .map(Option::as_ref)
+                .zip(horizon_items::equipment::SLOT_NAMES);
+            let tick = worn_effects(&enchantments, slots, TICK);
+            self.apply_worn_effects(tick, Target::Stand(id));
+            if self.armor_stands.get(index).is_none_or(|a| a.id != id) {
+                return;
+            }
+        }
         // Nothing to tell: read without a `&mut`, which the list would count as a touch.
         {
             let stand = &self.armor_stands[index];
@@ -2377,7 +2399,7 @@ impl Game<'_> {
         let block = BlockPos::containing(stand.position);
         let moved = !landed && stand.enchantment_block.replace(block) != Some(block);
         // `collectEquipmentChanges` walks every `EquipmentSlot`, body and
-        // saddle included; only the six slots below wear enchantments.
+        // saddle included.
         let changed: [bool; 8] =
             std::array::from_fn(|i| stand.equipment[i] != stand.enchantment_equipment[i]);
         if !moved && !landed && !changed.iter().any(|c| *c) {
@@ -2407,28 +2429,22 @@ impl Game<'_> {
                 );
             }
         }
-        let stand = &self.armor_stands[index];
-        let at = [stand.position.x, stand.position.y, stand.position.z];
-        let who = Who::Mob(stand.id);
+        let Some(stand) = self.armor_stands.get(index).filter(|a| a.id == id) else {
+            return;
+        };
         let equipment = stand
             .equipment
             .iter()
-            .zip(horizon_client::entities::ArmorStand::SLOTS)
+            .zip(horizon_items::equipment::SLOT_NAMES)
             .enumerate()
             .filter(|(i, _)| moved || landed || changed[*i])
             .filter(|(_, (stack, _))| {
                 moved || landed || !stack.as_ref().is_some_and(|stack| self.stack_broken(stack))
             })
             .map(|(_, (stack, slot))| (stack.as_ref(), slot));
-        let disks = location_disks(
-            &self.stations().enchantments,
-            equipment,
-            stand.on_ground,
-            stand.vehicle.is_some(),
-        );
-        for (effect, level) in disks {
-            self.replace_disk(&effect, level, at, who);
-        }
+        let enchantments = self.stations().enchantments.clone();
+        let effects = worn_effects(&enchantments, equipment, LOCATION);
+        self.apply_worn_effects(effects, Target::Stand(id));
     }
     /// `ItemStack.isBroken`: damageable and worn to its last point, which
     /// `collectEquipmentChanges` runs no location effects for.
@@ -2627,45 +2643,6 @@ pub(in crate::game) fn stack_is_broken(stack: &ItemStack, item_max_damage: u32) 
         && stack.damage >= max_damage
 }
 
-/// `EnchantmentHelper.runLocationChangedEffects`: the replace-disk effects of
-/// active equipment slots, with the wearer's ground/passenger requirements.
-pub(super) fn location_disks<'a>(
-    enchantments: &Enchantments,
-    equipment: impl IntoIterator<Item = (Option<&'a ItemStack>, &'static str)>,
-    on_ground: bool,
-    riding: bool,
-) -> Vec<(Value, u32)> {
-    let mut disks = Vec::new();
-    for (stack, slot) in equipment {
-        let Some(stack) = stack else { continue };
-        for (id, level) in stack.all_enchantments().iter() {
-            let Some(def) = enchantments.get(id) else {
-                continue;
-            };
-            // `EquipmentSlot.isArmor`: the humanoid pieces and an animal's body.
-            let armor = matches!(slot, "head" | "chest" | "legs" | "feet" | "body");
-            let hand = matches!(slot, "mainhand" | "offhand");
-            if !def.slots.iter().any(|s| {
-                s == slot || s == "any" || (s == "armor" && armor) || (s == "hand" && hand)
-            }) {
-                continue;
-            }
-            for effect in def.effects["minecraft:location_changed"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                if effect["effect"]["type"] == "minecraft:replace_disk"
-                    && location_requirements(&effect["requirements"], on_ground, riding)
-                {
-                    disks.push((effect["effect"].clone(), *level));
-                }
-            }
-        }
-    }
-    disks
-}
-
 /// Soul Speed's `attribute` effects at `level` (attribute, id, amount, operation),
 /// the id taking the boots slot like `EnchantmentAttributeEffect.idForSlot`.
 pub(super) fn soul_speed_modifiers(
@@ -2703,7 +2680,7 @@ fn cell_offset(v: &Value) -> [i32; 3] {
 }
 /// The loot-condition subset a `location_changed` effect requires of the
 /// wearer: standing on the ground and not riding (frost walker).
-fn location_requirements(req: &Value, on_ground: bool, riding: bool) -> bool {
+pub(super) fn location_requirements(req: &Value, on_ground: bool, riding: bool) -> bool {
     match req["type"].as_str().unwrap_or("") {
         "" if req.is_null() => true,
         "minecraft:all_of" => req["terms"]
@@ -2999,11 +2976,10 @@ mod tests {
             .unwrap();
         let mut held = ItemStack::new("minecraft:iron_boots", 1);
         held.set_crafting_enchantments(vec![("test:hand_frost".into(), 2)]);
-        let disks = super::location_disks(
+        let disks = super::worn_effects(
             &enchantments,
             [(Some(&held), "mainhand"), (None, "offhand")],
-            true,
-            false,
+            super::LOCATION,
         );
         assert_eq!(disks.len(), 1, "the held stack's disk");
         assert_eq!(disks[0].1, 2);

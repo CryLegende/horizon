@@ -1543,6 +1543,10 @@ impl Game<'_> {
         // (arismoko/horizon#916).
         self.tick_saved_invulnerable_time(self.armor_stands[i].id);
         self.armor_stand_location_effects(i, false);
+        // An enchantment function can discard this stand or another earlier in the list.
+        if self.armor_stands.get(i).is_none_or(|a| a.id != id) {
+            return Ok(());
+        }
         // The living counters, in vanilla's order (`LivingEntity.baseTick`
         // over `Entity.baseTick`): air, then hurt time, then death.
         // (PortalCooldown counts down in the portal pass, which owns it.)
@@ -1841,6 +1845,9 @@ impl Game<'_> {
         loud |= landed;
         if landed {
             self.armor_stand_location_effects(i, true);
+            if self.armor_stands.get(i).is_none_or(|a| a.id != id) {
+                return Ok(());
+            }
         }
         self.armor_stand_turtle_eggs(i, landed)?;
         if landed {
