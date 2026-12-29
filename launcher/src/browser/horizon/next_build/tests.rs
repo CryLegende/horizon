@@ -126,7 +126,7 @@ fn an_unpacked_mod_must_fit_before_its_instance_can_follow_the_new_build() {
         .extract(&project)
         .unwrap();
     crate::browser::java::set_enabled(&home, "coords_hud", true).unwrap();
-    let check = || check_from(&home, true, || Err("offline".into())).unwrap();
+    let check = || check_from(&home, true, true, || Err("offline".into())).unwrap();
     on_build(dir.path(), OLD, || {
         let mods = check();
         assert_eq!(mods.total, 1);
