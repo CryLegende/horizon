@@ -204,7 +204,12 @@ fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
         ]}}]}),
         |game| {
             assert!(game.run_command("gamemode survival"));
-            assert!(game.run_command("gamerule projectiles_can_break_blocks true"));
+            // The default already allows the hit. Setting it again fails with commands.gamerule.not_set.
+            assert!(
+                game.ui
+                    .rules
+                    .bool_at(horizon_client::gamerules::vanilla::PROJECTILES_CAN_BREAK_BLOCKS)
+            );
             assert!(game.run_command("setblock 5 64 5 stone"));
             let mut arrow = Projectile::new(
                 ProjectileKind::Arrow {
