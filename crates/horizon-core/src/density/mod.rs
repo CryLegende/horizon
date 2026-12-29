@@ -45,6 +45,7 @@ mod power;
 mod shape;
 pub use power::{PowerSampler, compile_constant_exponent};
 pub use shape::{SamplerShape, SplineChild, SplineNode};
+mod domain_warp;
 mod slice;
 pub use slice::{SliceAxes, SliceSampler};
 mod spline;
