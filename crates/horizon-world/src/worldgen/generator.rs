@@ -318,6 +318,26 @@ impl ProtoChunk {
                 + self.entities.capacity() * std::mem::size_of::<horizon_core::nbt::Compound>(),
         ]
     }
+    /// A copy of a chunk fresh from [`GeneratorWorker::generate_proto`] for another decoration
+    /// region of its level, without its structure starts: a start remembers what placing it did,
+    /// so each region takes its own ([`GeneratorWorker::renew_structure_starts`]).
+    pub fn copy_without_starts(&self) -> Self {
+        Self {
+            terrain: self.terrain.copy(),
+            biomes: self.biomes.clone(),
+            baked_biomes: self.baked_biomes.clone(),
+            biomes_replaced: self.biomes_replaced,
+            data: self.data.clone(),
+            decorated: self.decorated,
+            block_entities: self.block_entities.clone(),
+            structure_starts: Vec::new(),
+            own_starts: Starts::default(),
+            across_references: Vec::new(),
+            entities: self.entities.clone(),
+            saved_root: self.saved_root.clone(),
+            full: self.full,
+        }
+    }
     pub fn position(&self) -> ChunkPos {
         self.terrain.position()
     }
@@ -2611,6 +2631,8 @@ trait SeededPipeline: Send + Sync {
         worker: &mut WorkerState,
         region: &mut [ProtoChunk; 9],
     ) -> Result<DecorateStats, GeneratorError>;
+    /// Whether a mod's code makes some of the terrain.
+    fn has_mod_terrain(&self) -> bool;
     fn data(&self) -> &Arc<GeneratorData>;
     /// What the shared caches hold, for `horizon-ctl memory`.
     fn cache_census(&self) -> CacheCensus {
@@ -2755,19 +2777,37 @@ where
     ) -> Result<DecorateStats, GeneratorError> {
         // A chunk a declining generator owns that asks for no features places no biome features:
         // its structure pieces alone, or nothing.
-        let owned_without_features = self.mod_terrain.as_ref().and_then(|terrain| {
-            terrain
-                .owned_without_features(region[4].position())
-                .then_some(terrain.stages_at(region[4].position()).structures)
-        });
-        let decoration = match owned_without_features {
-            Some(true) => &self.decoration_pieces,
-            Some(false) => &None,
+        let center = region[4].position();
+        let stages = self
+            .mod_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.decoration_stages(&worker.alias, center));
+        let decoration = match stages.filter(|s| !s.features) {
+            Some(s) if s.structures => &self.decoration_pieces,
+            Some(_) => &None,
             None => &self.decoration,
         };
         match decoration {
             Some(decoration) => {
-                let mut random = self.region_random_at(region[4].position());
+                // The center's stages already selected the pass. A neighbouring chunk may
+                // keep different stages, even if the generator declined the center.
+                let mut clip = super::generator_decoration::DecorationClip::default();
+                if let Some(terrain) = &self.mod_terrain {
+                    for (slot, chunk) in region.iter().enumerate() {
+                        if slot != 4
+                            && let Some(stages) =
+                                terrain.decoration_stages(&worker.alias, chunk.position())
+                        {
+                            clip.restrict(slot, stages);
+                        }
+                    }
+                }
+                // An aliased edge can supply extra references for a structures-only pass.
+                let structures = self
+                    .structures
+                    .as_ref()
+                    .filter(|_| stages.is_none_or(|s| s.structures));
+                let mut random = self.region_random_at(center);
                 decoration.decorate(
                     &self.data,
                     self.seed,
@@ -2776,8 +2816,9 @@ where
                     self.generation(),
                     worker,
                     region,
+                    clip,
                     &mut random,
-                    self.structures.as_ref(),
+                    structures,
                 )
             }
             // A mod's level that asks for neither structures nor features has nothing to place.
@@ -2793,6 +2834,9 @@ where
             }
             None => Err(resource("decoration resources were not loaded")),
         }
+    }
+    fn has_mod_terrain(&self) -> bool {
+        self.mod_terrain.is_some()
     }
     fn data(&self) -> &Arc<GeneratorData> {
         &self.data
@@ -4372,6 +4416,16 @@ impl GeneratorWorker {
     pub fn set_alias(&mut self, alias: LevelAlias) {
         self.state.alias = alias;
     }
+    /// Whether a chunk's terrain is the same however often it is generated, so that a copy
+    /// ([`ProtoChunk::copy_without_starts`]) can stand for generating it again: not vouched for
+    /// when a mod's code makes some of it.
+    pub fn repeats_terrain(&self) -> bool {
+        !self.pipeline.has_mod_terrain()
+    }
+    /// Gives `chunk` the structure starts reaching it, as [`Self::generate_proto`] would now.
+    pub fn renew_structure_starts(&mut self, chunk: &mut ProtoChunk) {
+        chunk.structure_starts = self.structure_references(chunk.position());
+    }
     /// The structure starts whose pieces reach chunk `pos`, as its proto chunk keeps them (of
     /// stored chunks only, with an alias): a chunk beside an aliased edge asks at its aliases for
     /// the starts across it.
@@ -4423,6 +4477,7 @@ mod sibling_tests;
 mod tests {
     use super::super::biome_chunk::BiomeRegion;
     use super::super::biome_chunks::CACHE_LIMIT;
+    use super::super::live::LiveFeatures;
     use super::*;
     use std::collections::HashMap;
     #[test]
@@ -6846,6 +6901,36 @@ mod tests {
         _dir: TempDirGuard,
     }
 
+    impl SyntheticReuseFixture {
+        fn overworld(&self) -> Result<OverworldGenerator, GeneratorError> {
+            OverworldGenerator::for_world(
+                Arc::clone(&self.data),
+                12345,
+                "minecraft:normal",
+                "minecraft:overworld",
+                false,
+            )
+        }
+
+        pub(super) fn set_features(
+            &mut self,
+            name: &str,
+            steps: Value,
+        ) -> (BiomeId, &mut data::FeatureResources) {
+            let id = self.data.biome_id(name).unwrap();
+            let data = Arc::get_mut(&mut self.data).unwrap();
+            let json = &mut data.biome_json[id.0 as usize];
+            let mut biome: Value = serde_json::from_str(json).unwrap();
+            biome["features"] = steps;
+            *json = biome.to_string();
+            (id, data.feature_resources.as_mut().unwrap())
+        }
+
+        fn live_features(&self) -> LiveFeatures {
+            LiveFeatures::new(&self.data).unwrap().unwrap()
+        }
+    }
+
     pub(super) fn build_synthetic_reuse_data() -> SyntheticReuseFixture {
         use horizon_core::geometry::{Axis, VoxelShape};
         use horizon_core::nbt::{JavaString, Limits, NamedTag, Tag, write_named};
@@ -7843,14 +7928,7 @@ mod tests {
     #[test]
     fn worker_reuse_matches_fresh_workers_for_proto_and_decorated_chunks() {
         let fixture = build_synthetic_reuse_data();
-        let generator = OverworldGenerator::for_world(
-            Arc::clone(&fixture.data),
-            12345,
-            "minecraft:normal",
-            "minecraft:overworld",
-            false,
-        )
-        .unwrap();
+        let generator = fixture.overworld().unwrap();
 
         // 3 disjoint 3×3 neighborhoods (27 proto chunks, 3 decorated regions)
         // covering all 4 biomes: uniform plains (1, 1), uniform snowy_taiga
@@ -7956,13 +8034,7 @@ mod tests {
         // How many of the snowy taiga's dry far columns have snow, and how many there are.
         let snow = |steps: serde_json::Value| {
             let mut fixture = build_synthetic_reuse_data();
-            let taiga = fixture.data.biome_id("minecraft:snowy_taiga").unwrap();
-            let data = Arc::get_mut(&mut fixture.data).unwrap();
-            let json = &mut data.biome_json[taiga.0 as usize];
-            let mut biome: serde_json::Value = serde_json::from_str(json).unwrap();
-            biome["features"] = steps;
-            *json = biome.to_string();
-            let resources = data.feature_resources.as_mut().unwrap();
+            let (taiga, resources) = fixture.set_features("minecraft:snowy_taiga", steps);
             resources.placed.insert(
                 "pack:frost".into(),
                 r#"{"feature": {"type": "freeze_top_layer"}, "placement": []}"#.into(),
@@ -7970,14 +8042,7 @@ mod tests {
             resources
                 .feature_tags
                 .insert("pack:cold".into(), r#"{"values": ["pack:frost"]}"#.into());
-            let generator = OverworldGenerator::for_world(
-                Arc::clone(&fixture.data),
-                12345,
-                "minecraft:normal",
-                "minecraft:overworld",
-                false,
-            )
-            .unwrap();
+            let generator = fixture.overworld().unwrap();
             let mut worker = generator.worker();
             let mut samples: Vec<_> = worker
                 .lod_grid(0, 0, 16, 32, true)
@@ -8002,13 +8067,8 @@ mod tests {
     #[test]
     fn a_packs_feature_tag_is_not_a_placed_feature_tag() {
         let mut fixture = build_synthetic_reuse_data();
-        let plains = fixture.data.biome_id("minecraft:plains").unwrap();
-        let data = Arc::get_mut(&mut fixture.data).unwrap();
-        let json = &mut data.biome_json[plains.0 as usize];
-        let mut biome: serde_json::Value = serde_json::from_str(json).unwrap();
-        biome["features"] = serde_json::json!(["#pack:frosts"]);
-        *json = biome.to_string();
-        let resources = data.feature_resources.as_mut().unwrap();
+        let (plains, resources) =
+            fixture.set_features("minecraft:plains", serde_json::json!(["#pack:frosts"]));
         resources.features.insert(
             "pack:frost".into(),
             r#"{"type":"minecraft:freeze_top_layer"}"#.into(),
@@ -8025,9 +8085,7 @@ mod tests {
             ));
         }
 
-        let live = super::super::live::LiveFeatures::new(&fixture.data)
-            .unwrap()
-            .unwrap();
+        let live = fixture.live_features();
         let (feature, placed) = (
             "minecraft:worldgen/feature",
             "minecraft:worldgen/placed_feature",
@@ -8051,15 +8109,10 @@ mod tests {
         drop(live);
 
         assert!(!fixture.data.freezes_top(plains));
-        let error = OverworldGenerator::for_world(
-            Arc::clone(&fixture.data),
-            12345,
-            "minecraft:normal",
-            "minecraft:overworld",
-            false,
-        )
-        .err()
-        .expect("the biome step names no placed feature tag");
+        let error = fixture
+            .overworld()
+            .err()
+            .expect("the biome step names no placed feature tag");
         assert!(
             error
                 .to_string()
@@ -8071,13 +8124,10 @@ mod tests {
     #[test]
     fn pack_feature_tags_merge_into_bone_meal_and_configured_tags() {
         let mut fixture = build_synthetic_reuse_data();
-        let plains = fixture.data.biome_id("minecraft:plains").unwrap();
-        let data = Arc::get_mut(&mut fixture.data).unwrap();
-        let json = &mut data.biome_json[plains.0 as usize];
-        let mut biome: serde_json::Value = serde_json::from_str(json).unwrap();
-        biome["features"] = serde_json::json!([["pack:base_flower", "pack:extra_flower"]]);
-        *json = biome.to_string();
-        let resources = data.feature_resources.as_mut().unwrap();
+        let (plains, resources) = fixture.set_features(
+            "minecraft:plains",
+            serde_json::json!([["pack:base_flower", "pack:extra_flower"]]),
+        );
         let flower = r#"{"type":"minecraft:no_op"}"#;
         resources
             .features
@@ -8103,9 +8153,7 @@ mod tests {
             r#"{"replace":false,"values":["pack:extra_flower"]}"#.into(),
         ));
 
-        let live = super::super::live::LiveFeatures::new(&fixture.data)
-            .unwrap()
-            .unwrap();
+        let live = fixture.live_features();
         assert_eq!(
             live.bone_meal_features(plains),
             &["pack:base_flower", "pack:extra_flower"]
@@ -8131,9 +8179,7 @@ mod tests {
                 "file/override".into(),
                 r#"{"replace":true,"values":["pack:extra_flower"]}"#.into(),
             ));
-        let replaced = super::super::live::LiveFeatures::new(&fixture.data)
-            .unwrap()
-            .unwrap();
+        let replaced = fixture.live_features();
         assert_eq!(replaced.bone_meal_features(plains), &["pack:extra_flower"]);
         drop(replaced);
 
@@ -8167,9 +8213,7 @@ mod tests {
             .tags("feature_tags")
             .map(|(id, pack, json)| (id.to_owned(), pack.to_owned(), json.to_owned()))
             .collect();
-        let filtered = super::super::live::LiveFeatures::new(&fixture.data)
-            .unwrap()
-            .unwrap();
+        let filtered = fixture.live_features();
         assert_eq!(filtered.bone_meal_features(plains), &["pack:extra_flower"]);
         drop(filtered);
         let data = Arc::get_mut(&mut fixture.data).unwrap();
@@ -8178,8 +8222,7 @@ mod tests {
 
         // A file the codec rejects changes no entries, but its tag exists, empty, for the tags
         // that name it.
-        let data = Arc::get_mut(&mut fixture.data).unwrap();
-        let layers = &mut data.feature_resources.as_mut().unwrap().feature_tag_layers;
+        let layers = &mut resources.feature_tag_layers;
         for (tag, json) in [
             ("demo:bad", r#"{"values":[false]}"#),
             (
@@ -8193,23 +8236,14 @@ mod tests {
         ] {
             layers.push((tag.into(), "file/rejected".into(), json.into()));
         }
-        let rejected = super::super::live::LiveFeatures::new(&fixture.data)
-            .unwrap()
-            .unwrap();
+        let rejected = fixture.live_features();
         assert_eq!(rejected.bone_meal_features(plains), &["pack:extra_flower"]);
     }
 
     #[test]
     fn decoration_error_preserves_caller_chunks_and_standin_pool() {
         let fixture = build_synthetic_reuse_data();
-        let generator = OverworldGenerator::for_world(
-            Arc::clone(&fixture.data),
-            12345,
-            "minecraft:normal",
-            "minecraft:overworld",
-            false,
-        )
-        .unwrap();
+        let generator = fixture.overworld().unwrap();
 
         // Populate the worker's recycled stand-in pool with 9 stand-ins from (1, 1).
         let mut worker = generator.worker();

@@ -179,6 +179,7 @@ impl Launcher {
         self.install_error = None;
         self.removing.push(tag.to_string());
         self.installed.retain(|t| t != tag);
+        self.disk.invalidate();
         self.settings.keep_installed_selection(&self.installed);
         let (tag, tx) = (tag.to_string(), self.tx.clone());
         std::thread::spawn(move || {
@@ -429,6 +430,7 @@ impl Launcher {
             return true;
         };
         self.installed = installed;
+        self.disk.invalidate();
         if self.settings_save_error.is_none() {
             self.use_saved_selection(&Settings::load());
         }
@@ -447,6 +449,7 @@ impl Launcher {
         match backend::installed_again(&release.tag) {
             Some(installed) => {
                 self.installed = installed;
+                self.disk.invalidate();
                 self.settings.keep_installed_selection(&self.installed);
                 backend::forget_prepared();
             }
@@ -811,7 +814,11 @@ impl Launcher {
             self.instances
                 .list
                 .iter()
-                .find(|i| Some(&i.id) == instance_id.as_ref())
+                .find(|i| {
+                    instance_id
+                        .as_deref()
+                        .is_some_and(|id| i.matches_home_id(id))
+                })
                 .map(|i| i.work.clone())
         });
         if let Some(why) = work.as_deref().and_then(|w| self.pack_folder_busy(w)) {
@@ -842,7 +849,11 @@ impl Launcher {
             .instances
             .list
             .iter()
-            .find(|i| Some(&i.id) == instance_id.as_ref())
+            .find(|i| {
+                instance_id
+                    .as_deref()
+                    .is_some_and(|id| i.matches_home_id(id))
+            })
             .filter(|_| self.starting_pack.is_none());
         let auto = selected.map(|i| mods_page::AutoTarget {
             instance: i.clone(),

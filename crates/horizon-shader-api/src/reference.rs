@@ -180,6 +180,13 @@ a pixel. Rebuild points from `scene_depth` with `vec4<f32>(ndc.xy - frame.jitter
 stay unjittered. Under a pack the renderer resolves (no `[[post]]`, gamma light) the key changes nothing: the player's
 TAA jitters the world already.
 
+## `[frame] option`
+
+`option = \"<id>\"` names an option that switches the whole pack: while its value is 0 (a bool off) the pack doesn't
+run, and the picture is the game's own, HDR lighting included, as with no pack picked. The pick and the options stay.
+A strength slider wants it: a pass that hands its input back at 0 still draws in a pack's frame, without Horizon's HDR
+light.
+
 ## `[frame] antialiasing`
 
 `antialiasing = \"engine\"`, only beside `[[post]]` (the check refuses it otherwise): the player's TAA resolves the
@@ -817,6 +824,13 @@ pub fn markdown() -> String {
             out += "Both are at the world's render size. Use the pass's UV and the texture's dimensions when the pass runs\n\
                     at a different size. The engine captures them only when a stage reads them. `scene_color` and\n\
                     `scene_depth` still contain the scene after translucency.\n\n";
+            out += &format!(
+                "With `sprite = true` in `[shadow]`, raster and compute post passes can also read `horizon_shadow_sprite` (binding {},\n\
+                 `texture_2d<f32>`). While `frame.has_shadow` is 1, it holds the nearest translucent terrain sprite sample\n\
+                 before vertex tint, colour conversion and fluid alpha encoding, or transparent black where none passed.\n\
+                 Use the same texel as `shadow_color`. The additional map costs 8 bytes per shadow texel.\n\n",
+                crate::stages::POST_SHADOW_SPRITE_BINDING,
+            );
             out += &ray_tracing();
             out += &kept();
             out += &blocks();

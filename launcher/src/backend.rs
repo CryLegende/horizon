@@ -1504,6 +1504,19 @@ pub(crate) fn remove(tag: &str) -> Result<(), String> {
     Ok(())
 }
 
+// A worker can finish changing files under an installed tag after the window gets
+// the install or reuse result. Each window observes these completions on its next drain.
+static VERSION_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Latest completion of a background write to an installed version in this launcher.
+pub fn version_writes() -> u64 {
+    VERSION_WRITES.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn version_files_changed() {
+    VERSION_WRITES.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
 /// The bytes each installed version takes on disk, and what they take together: a file several
 /// versions share by hard link (`copy_resources`) counts in each of them and once in the total.
 /// A clone counts in both: filesystems do not say what clones share, so there the total is more
@@ -1956,10 +1969,18 @@ const SHARED_RESOURCES: [&str; 2] = ["assets", "data"];
 /// from before `REPLACES_SHARED_FILES` writes into them, which would change every version that
 /// has the file.
 fn replaces_shared_files(dir: &Path) -> bool {
-    fs::read_to_string(dir.join(PREPARER_CRATE).join("src/lib.rs")).is_ok_and(|lib| {
-        lib.lines()
-            .any(|line| line == "pub const REPLACES_SHARED_FILES: bool = true;")
-    })
+    preparer_says(dir, "pub const REPLACES_SHARED_FILES: bool = true;")
+}
+
+/// Whether the game in version folder `dir` can use another version's data file
+/// (`prepared_files::adopt`). One that can't would have to write its own at its first start.
+fn adopts_data_file(dir: &Path) -> bool {
+    preparer_says(dir, "pub const ADOPTS_DATA_FILE: bool = true;")
+}
+
+fn preparer_says(dir: &Path, declaration: &str) -> bool {
+    fs::read_to_string(dir.join(PREPARER_CRATE).join("src/lib.rs"))
+        .is_ok_and(|lib| lib.lines().any(|line| line == declaration))
 }
 
 /// Puts the prepared resources at `from` into the new folder `to`, leaving out `skip`. With
@@ -2099,7 +2120,7 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
             held: Some(held),
         };
         let _ = fs::remove_dir_all(&partial);
-        // Without the data file: it names its own root, so the copy could not use it.
+        // Without the data file: it names its own root, so the copy has to adopt it (below).
         let data_file = from.join(prepared_files::FILE_NAME);
         // Either version may prepare again later, with its own preparer.
         let link = replaces_shared_files(&source) && replaces_shared_files(&target);
@@ -2110,6 +2131,14 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
             // The copy too: a preparation may have been writing the donor's meanwhile.
             if has_cut_off_report(&partial) {
                 return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            // Before the rename: Play may add to the new version's files as soon as they are
+            // there (`complete_assets_in`). Without one, `write_data_file` writes it.
+            if link && adopts_data_file(&target) {
+                let place = prepare::clone_link_or_copy;
+                if let Err(e) = prepared_files::adopt(&partial, &to, &from, readers(), place) {
+                    eprintln!("{tag}: the data file of {other} was not shared: {e}");
+                }
             }
             let _ = fs::remove_dir_all(&to);
             fs::rename(&partial, &to).map(|_| true)
@@ -2191,7 +2220,9 @@ fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool
 pub(crate) fn reuse_prepared_for(tag: &str) {
     let about = crate::native_mods::about(tag);
     let tag = about.as_ref().map_or(tag, |about| about.base.as_str());
-    reuse_prepared(&versions_dir(), tag);
+    if reuse_prepared(&versions_dir(), tag).is_some() {
+        version_files_changed();
+    }
     complete_reports_for(tag);
     complete_assets(tag);
     forget_prepared();
@@ -2227,8 +2258,15 @@ fn write_data_file(resources: &Path) -> std::io::Result<()> {
     if !prepared_at(resources) || resources.join(prepared_files::FILE_NAME).exists() {
         return Ok(());
     }
-    let readers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    prepared_files::write_with_readers(resources, readers)
+    let written = prepared_files::write_with_readers(resources, readers());
+    // Even on failure a scan could have counted the now-removed temporary file.
+    version_files_changed();
+    written
+}
+
+/// How many threads read a version's prepared files, for its data file.
+fn readers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
 }
 
 /// Runs the game once without a window (`--warm-cache`) so the snapshots it keeps in the game
@@ -2406,12 +2444,13 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
         }
     }
     let mut complete = true;
+    let mut changed = false;
     // Looked at again, now that no preparation can be writing them.
     for name in wanting() {
         let Some(from) = sources.iter().map(|s| s.join(name)).find(|p| parses(p)) else {
             complete = false;
             if damaged(&to.join(name)) {
-                remove_damaged_report(&to, &reports(&target), name);
+                changed |= remove_damaged_report(&to, &reports(&target), name);
             }
             continue;
         };
@@ -2424,7 +2463,9 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
             }
             fs::rename(&partial, to.join(name))
         });
-        if copied.is_err() {
+        if copied.is_ok() {
+            changed = true;
+        } else {
             let _ = fs::remove_file(&partial);
             if damaged(&to.join(name)) {
                 let _ = fs::write(to.join(REPORT_DAMAGED), "");
@@ -2432,24 +2473,28 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
             complete = false;
         }
     }
+    if changed {
+        version_files_changed();
+    }
     complete
 }
 
 /// Removes the damaged report `name`, so the preparer writes it again: preparers before #26499
 /// keep any file that is there.
-fn remove_damaged_report(resources: &Path, scratch: &Path, name: &str) {
+fn remove_damaged_report(resources: &Path, scratch: &Path, name: &str) -> bool {
     // The marker first: without it the version would still count as prepared.
     if fs::write(resources.join(REPORT_DAMAGED), "").is_err() {
-        return;
+        return false;
     }
-    let _ = fs::remove_file(resources.join(name));
+    let mut changed = fs::remove_file(resources.join(name)).is_ok();
     if damaged(&scratch.join(name)) {
-        let _ = fs::remove_file(scratch.join(name));
+        changed |= fs::remove_file(scratch.join(name)).is_ok();
     }
     // Vanilla's generator skips what its cache says this Minecraft version already wrote.
     if let Some(out) = scratch.parent() {
-        let _ = fs::remove_dir_all(out.join(".cache"));
+        changed |= fs::remove_dir_all(out.join(".cache")).is_ok();
     }
+    changed
 }
 
 /// What a prepared version may lack that the launcher adds without preparing again, each copied
@@ -2574,6 +2619,7 @@ fn complete_assets_in(
                 log(format!("{}: not removed: {e}", data_file.display()));
             }
         }
+        version_files_changed();
     }
 }
 
@@ -9747,7 +9793,11 @@ pub fn {f}("
         write("v1", &format!("{root}/worldgen/biomes.json"), b"{}");
         write("v1", &format!("{root}/{sound}"), &texture);
         write("v1", &format!("{root}/{tag_file}"), b"[1]");
+        let big = "assets/minecraft/textures/a.png";
+        write("v1", &format!("{root}/{big}"), &texture);
+        write_data_file(&versions.join("v1").join(root)).unwrap();
         assert_eq!(reuse_prepared(versions, "v2"), Some("v1".into()));
+        assert!(prepared_files::usable(&versions.join("v2").join(root)));
         let at = |tag: &str, name: &str| versions.join(tag).join(root).join(name);
         for name in [sound, tag_file, "worldgen/biomes.json", RESOURCES_MANIFEST] {
             assert_eq!(
@@ -9762,13 +9812,15 @@ pub fn {f}("
         let tags = ["v1".to_string(), "v2".to_string()];
         let (each, total) = disk_use_of(versions, &tags);
         let size = texture.len() as u64;
-        assert!(each.iter().all(|(_, bytes)| *bytes >= size), "{each:?}");
+        // The sound, the texture and the data file's copy of the texture.
+        assert!(each.iter().all(|(_, bytes)| *bytes >= 3 * size), "{each:?}");
         if cfg!(windows) {
-            assert!(total < 2 * size, "{total} for {each:?}");
+            assert!(total < 4 * size, "{total} for {each:?}");
         }
 
         // A version whose preparer writes into the files gets its own copies.
         assert!(reuse_prepared(versions, "old").is_some());
+        assert!(!at("old", prepared_files::FILE_NAME).exists());
         fs::write(at("old", sound), b"written in place").unwrap();
         for tag in ["v1", "v2"] {
             assert_eq!(fs::read(at(tag, sound)).unwrap(), texture, "{tag}");
@@ -9780,6 +9832,7 @@ pub fn {f}("
         fs::remove_dir_all(versions.join("v1")).unwrap();
         assert_eq!(fs::read(at("v2", sound)).unwrap(), texture);
         assert_eq!(fs::read(at("v2", tag_file)).unwrap(), b"[1]");
+        assert!(prepared_files::usable(&versions.join("v2").join(root)));
     }
 
     #[test]
