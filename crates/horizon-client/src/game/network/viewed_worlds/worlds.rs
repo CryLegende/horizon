@@ -18,10 +18,7 @@ use horizon_protocol::{
     chunk::BlockEntityInfo,
     packets::play::{self, Clientbound as C, ClockState},
 };
-use horizon_world::{
-    dimension_type::{CardinalLight, DimensionFacts},
-    registry::BlockStateId,
-};
+use horizon_world::{dimension_type::DimensionFacts, registry::BlockStateId};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -36,6 +33,8 @@ pub(in crate::game) struct ViewedWorld {
     pub(in crate::game) level: String,
     /// Its key as a mod's `LevelRef` names it.
     pub(super) key: mod_api::DimensionKey,
+    /// Its dimension has the Nether's cardinal light: its sections are shaded so.
+    pub(in crate::game) nether_shading: bool,
     /// The synced type, its visual attributes and the horizon of the level.
     pub(super) facts: Option<Arc<DimensionFacts>>,
     pub(super) environment: Option<crate::game::remote::LevelEnvironment>,
@@ -74,6 +73,7 @@ impl ViewedWorld {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             key: mod_api::__private::dimension_key(&level),
             level,
+            nether_shading: false,
             facts: None,
             environment: None,
             flat: false,
@@ -92,10 +92,6 @@ impl ViewedWorld {
                 .unwrap_or(horizon_core::LevelKey::OVERWORLD);
             DimensionFacts::of_builtin_level(key)
         })
-    }
-
-    pub(super) fn nether_shading(&self) -> bool {
-        self.facts().cardinal_light == CardinalLight::Nether
     }
 
     /// A wrapped packet of the level, as `ClientPacketListener` handles it with that level

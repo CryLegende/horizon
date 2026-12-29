@@ -383,7 +383,7 @@ impl Game<'_> {
                         &state,
                         frame_item_pose(origin, facing, rotation, invisible),
                         packed,
-                        diffuse_lights(level.nether_shading()),
+                        diffuse_lights(level.nether_shading),
                         out,
                     );
                 }
@@ -418,7 +418,7 @@ impl Game<'_> {
                         &state,
                         pose,
                         packed,
-                        diffuse_lights(level.nether_shading()),
+                        diffuse_lights(level.nether_shading),
                         out,
                     );
                 }
@@ -475,7 +475,7 @@ impl Game<'_> {
                     let p = position(c.previous).lerp(position(c.position), partial.into())
                         - view.camera;
                     let yaw = rot_lerp(partial, c.previous_yaw, c.yaw);
-                    self.cart_drawer(partial, world, level.nether_shading())(
+                    self.cart_drawer(partial, world, level.nether_shading)(
                         c,
                         model,
                         [r.u0, r.v0, r.u1, r.v1],

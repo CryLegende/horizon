@@ -28,7 +28,7 @@ impl ViewedWorlds {
         let levels = self.worlds.values_mut().map(|(_, viewed)| ViewedLevel {
             id: viewed.id,
             wanted: wanted.contains(&viewed.key),
-            nether_shading: viewed.nether_shading(),
+            nether_shading: viewed.nether_shading,
             world: &mut viewed.world,
         });
         meshing.frame(&source, levels, now);

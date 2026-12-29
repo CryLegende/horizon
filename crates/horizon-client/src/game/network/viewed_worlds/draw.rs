@@ -226,7 +226,7 @@ impl Game<'_> {
             skybox: skybox && visible,
             end_sky: end && visible,
             dark_disc: skybox && at.y < horizon && fog_type != FogType::Water,
-            nether_lighting: level.nether_shading(),
+            nether_lighting: level.nether_shading,
             game_time: world.game_time,
             partial,
             entities: self.viewed_entity_geometry(level, view, partial, far),

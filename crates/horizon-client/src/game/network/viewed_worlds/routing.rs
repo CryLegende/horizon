@@ -16,7 +16,10 @@ use horizon_protocol::{
         CHANNEL, Level, MAX_COLUMNS, MAX_ENTITIES, Message, REVISION, SOUNDS, ViewedLevelsError,
     },
 };
-use horizon_world::{dimension_type::DimensionFacts, registry::BlockStateId};
+use horizon_world::{
+    dimension_type::{CardinalLight, DimensionFacts},
+    registry::BlockStateId,
+};
 
 /// Why a `horizon:levels` play payload closes the connection.
 #[derive(Clone, Debug, PartialEq)]
@@ -342,6 +345,7 @@ impl Game<'_> {
             world,
             columns,
         );
+        world.nether_shading = facts.cardinal_light == CardinalLight::Nether;
         world.facts = Some(facts);
         world.environment = environment;
         world.flat = spawn.flat;
