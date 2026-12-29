@@ -401,6 +401,11 @@ impl Game<'_> {
         let mut hurt_cache: Option<(std::sync::Arc<str>, bool)> = None;
         let mut hint = 0;
         for turn in turns {
+            // An item part that ended its own turn already ran, even if it
+            // discarded the entity. Keep the batch Post queued for it.
+            if round.halted(turn.id) {
+                continue;
+            }
             // A previous turn may have merged or removed a row. A new
             // item at its index never inherits the vanished item's turn.
             let Some(i) = items.locate_hinted(turn.join, hint) else {
@@ -429,7 +434,7 @@ impl Game<'_> {
                 round.not_ticked(turn.id);
                 continue;
             }
-            if round.canceled(turn.id) || round.halted(turn.id) {
+            if round.canceled(turn.id) {
                 continue;
             }
             horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
