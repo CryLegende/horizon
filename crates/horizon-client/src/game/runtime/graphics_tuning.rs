@@ -36,7 +36,8 @@ const WORKER_ENV: &str = "HORIZON_GRAPHICS_BENCHMARK_WORKER";
 /// What a run is made from: the player's setup as it was when they started it.
 struct Run {
     dir: PathBuf,
-    options_path: PathBuf,
+    /// Read at the start, for every worker, the world's too.
+    files: Files,
     resources: PathBuf,
     identity: Identity,
     render_distance: u32,
@@ -100,7 +101,7 @@ fn read_settings(options_path: &Path) -> io::Result<Files> {
 
 /// The player's settings for a worker: as they are, but for what would hide a gain (VSync, a
 /// frame limit, a resolution that moves to hold a frame rate) or pause it.
-fn prepare_worker(dir: &Path, run: &Run, files: &Files, api: Option<&str>) -> io::Result<()> {
+fn prepare_worker(dir: &Path, run: &Run, api: Option<&str>) -> io::Result<()> {
     let replace = |text: &str, lines: &[(&str, &str)]| {
         let mut out: String = text
             .lines()
@@ -118,7 +119,7 @@ fn prepare_worker(dir: &Path, run: &Run, files: &Files, api: Option<&str>) -> io
     fs::write(
         dir.join("options.txt"),
         replace(
-            &files.options,
+            &run.files.options,
             &[
                 ("enableVsync", "false"),
                 ("maxFps", "260"),
@@ -132,7 +133,7 @@ fn prepare_worker(dir: &Path, run: &Run, files: &Files, api: Option<&str>) -> io
     }
     fs::write(
         dir.join(horizon_client::graphics::FILE),
-        replace(&files.graphics, &graphics),
+        replace(&run.files.graphics, &graphics),
     )?;
     for folder in ["resourcepacks", "shaderpacks"] {
         let from = run.dir.join(folder);
@@ -199,7 +200,6 @@ fn read_progress(dir: &Path) -> Option<f64> {
 /// Runs one worker over `plan` in a scratch folder and returns it with what it measured.
 fn measure(
     run: &Run,
-    files: &Files,
     world: &world::Cache,
     plan: &Plan,
     api: Option<&str>,
@@ -207,7 +207,7 @@ fn measure(
     progress: &mut dyn FnMut(f64),
 ) -> io::Result<(Scratch, Results)> {
     let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
-    prepare_worker(&scratch.0, run, files, api)?;
+    prepare_worker(&scratch.0, run, api)?;
     world.copy_to(&scratch.0.join("saves").join(WORLD), run.render_distance)?;
     write_json(&scratch.0.join(PLAN_FILE), plan)?;
     let worker = spawn_worker(&scratch.0, run, SUGGEST_SCENARIO)?;
@@ -238,7 +238,7 @@ fn generate_world(
     progress: &mut dyn FnMut(f64),
 ) -> io::Result<WorldGeneration> {
     let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
-    prepare_worker(&scratch.0, run, &read_settings(&run.options_path)?, None)?;
+    prepare_worker(&scratch.0, run, None)?;
     let world = scratch.0.join("saves").join(WORLD);
     fs::create_dir_all(world.parent().unwrap_or(&scratch.0))?;
     if staging.is_dir() {
@@ -390,8 +390,6 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results, Failed> {
     let state = run.dir.join(STATE_DIR);
     let _lock = lock(&state).map_err(Failed::Run)?;
-    // Before the world is made, which can take minutes.
-    let files = read_settings(&run.options_path).map_err(Failed::Run)?;
     let world = world::Cache::new(&state, &run.identity.game_build);
     progress(Stage::World, 0.0);
     world
@@ -405,16 +403,14 @@ fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results,
     let plan = Plan {
         changes: run.changes.clone(),
     };
-    let (scratch, mut results) =
-        measure(run, &files, &world, &plan, None, RUN_LIMIT, &mut |done| {
-            progress(Stage::Settings, done)
-        })
-        .map_err(Failed::Run)?;
+    let (scratch, mut results) = measure(run, &world, &plan, None, RUN_LIMIT, &mut |done| {
+        progress(Stage::Settings, done)
+    })
+    .map_err(Failed::Run)?;
     for (index, api) in run.other_apis.iter().enumerate() {
         progress(Stage::Apis, index as f64 / run.other_apis.len() as f64);
         let other = measure(
             run,
-            &files,
             &world,
             &Plan::default(),
             Some(api),
@@ -499,6 +495,8 @@ struct Tuning {
     next_title_frame: Instant,
     error: Option<&'static str>,
     view: Arc<BenchmarkView>,
+    /// The view the screen was last given: what a click's row index names.
+    shown: Arc<BenchmarkView>,
 }
 
 fn resolve_resources(dir: &Path, resources: PathBuf) -> PathBuf {
@@ -560,6 +558,7 @@ impl Tuning {
             next_title_frame: Instant::now(),
             error: None,
             view: Arc::default(),
+            shown: Arc::default(),
         };
         tuning.refresh();
         Some(tuning)
@@ -673,13 +672,26 @@ pub(super) fn view(settings: &Settings) -> Option<Arc<BenchmarkView>> {
         tuning.current = current;
         tuning.refresh();
     }
-    Some(Arc::clone(&tuning.view))
+    tuning.shown = Arc::clone(&tuning.view);
+    Some(Arc::clone(&tuning.shown))
+}
+
+/// The view a click was made on.
+pub(super) fn shown() -> Option<Arc<BenchmarkView>> {
+    Some(Arc::clone(&TUNING.get()?.lock().unwrap().shown))
 }
 
 /// The setting and value a suggestion's toggle moves to: the suggested one, or back.
 pub(super) fn toggle(settings: &Settings, index: usize) -> Option<(String, String)> {
     let tuning = TUNING.get()?.lock().unwrap();
-    let change = &tuning.results.as_ref()?.suggestions.get(index)?.change;
+    let row = tuning.shown.suggestions.get(index)?;
+    let change = &tuning
+        .results
+        .as_ref()?
+        .suggestions
+        .iter()
+        .find(|s| s.change.key == row.key && s.change.value == row.value)?
+        .change;
     let on = value_of(settings, &change.key).as_ref() == Some(&change.value);
     let value = if on { &change.before } else { &change.value };
     Some((change.key.clone(), value.clone()))
@@ -694,10 +706,19 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
     if tuning.running.is_some() {
         return;
     }
+    let files = match read_settings(&tuning.options_path) {
+        Ok(files) => files,
+        Err(error) => {
+            log::warn!("Horizon graphics benchmark: couldn't read the settings: {error}");
+            tuning.error = Some("The benchmark didn't finish. Try again.");
+            tuning.refresh();
+            return;
+        }
+    };
     let api = settings.horizon.api.name();
     let run = Run {
         dir: tuning.dir.clone(),
-        options_path: tuning.options_path.clone(),
+        files,
         resources: tuning.resources.clone(),
         identity: tuning.identity.clone(),
         render_distance: settings.render_distance.max(2) as u32,
@@ -772,7 +793,7 @@ mod tests {
         .unwrap();
         let run = Run {
             dir: game.clone(),
-            options_path: game.join("options.txt"),
+            files: read_settings(&game.join("options.txt")).unwrap(),
             resources: PathBuf::new(),
             identity: Identity::default(),
             render_distance: 24,
@@ -781,10 +802,9 @@ mod tests {
             api: "auto".into(),
             other_apis: Vec::new(),
         };
-        let files = read_settings(&run.options_path).unwrap();
         // A change made during the run reaches no worker.
         fs::write(game.join("options.txt"), "renderDistance:2\n").unwrap();
-        prepare_worker(&scratch, &run, &files, Some("vulkan")).unwrap();
+        prepare_worker(&scratch, &run, Some("vulkan")).unwrap();
         let options = fs::read_to_string(scratch.join("options.txt")).unwrap();
         assert_eq!(
             options,

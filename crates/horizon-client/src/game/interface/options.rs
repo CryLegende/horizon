@@ -297,7 +297,7 @@ impl Game<'_> {
 
     /// Loads a suggestion's two pictures into textures of their own and shows them.
     fn compare_benchmark_pictures(&mut self, index: usize) -> Result<()> {
-        let view = super::graphics_tuning::view(&self.settings).ok_or("no benchmark")?;
+        let view = super::graphics_tuning::shown().ok_or("no benchmark")?;
         let suggestion = view.suggestions.get(index).ok_or("no such suggestion")?;
         let pictures = suggestion.pictures.as_ref().ok_or("no pictures")?;
         let mut textures = [0; 2];
