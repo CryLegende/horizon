@@ -51,6 +51,7 @@ horizon-server version
 ```
 
 Use your own Minecraft Java Edition files. On the computer where you have Minecraft,
+[install the server tools](hosting.md#1-install) to get `horizon-prepare`, then
 [prepare the files](hosting.md#2-prepare-the-game-files) for the server's version.
 With a local Java 25 runtime, an existing Minecraft installation and the matching server jar,
 `horizon-prepare --prepare --server-jar /path/to/server.jar` works from a terminal.
