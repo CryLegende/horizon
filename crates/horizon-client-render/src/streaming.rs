@@ -364,8 +364,7 @@ struct MeshSettings {
     defer: bool,
     /// Meshed with less detail ([`DistantDetail`]).
     distant: bool,
-    /// Distant sections may be flat-lit and merged: every reader of the mesh takes merged
-    /// quads.
+    /// Distant sections may be merged: every reader of the mesh takes merged quads.
     merge_distant: bool,
 }
 enum Job {
