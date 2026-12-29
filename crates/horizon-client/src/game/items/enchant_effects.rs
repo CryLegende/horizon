@@ -2371,7 +2371,9 @@ impl Game<'_> {
     /// `LivingEntity.onChangedBlock`, landing and `collectEquipmentChanges`
     /// for an armor stand: run location effects before travel (including a
     /// piston push), on landing, and for newly equipped items.
-    pub(super) fn armor_stand_location_effects(&mut self, index: usize, landed: bool) {
+    /// Return whether effects or equipment callbacks may have changed obstacles.
+    pub(super) fn armor_stand_location_effects(&mut self, mut index: usize, landed: bool) -> bool {
+        let mut may_change_world = false;
         if !landed && !self.armor_stands[index].equipment.is_empty() {
             let stand = &self.armor_stands[index];
             let id = stand.id;
@@ -2382,10 +2384,12 @@ impl Game<'_> {
                 .map(Option::as_ref)
                 .zip(horizon_items::equipment::SLOT_NAMES);
             let tick = worn_effects(&enchantments, slots, TICK);
+            may_change_world = !tick.is_empty();
             self.apply_worn_effects(tick, Target::Stand(id));
-            if self.armor_stands.get(index).is_none_or(|a| a.id != id) {
-                return;
-            }
+            let Some(current) = self.stand_index_by_id(id, index) else {
+                return may_change_world;
+            };
+            index = current;
         }
         // Nothing to tell: read without a `&mut`, which the list would count as a touch.
         {
@@ -2394,7 +2398,7 @@ impl Game<'_> {
                 && stand.enchantment_block == Some(BlockPos::containing(stand.position))
                 && (0..8).all(|i| stand.equipment[i] == stand.enchantment_equipment[i])
             {
-                return;
+                return may_change_world;
             }
         }
         let stand = &mut self.armor_stands[index];
@@ -2405,7 +2409,7 @@ impl Game<'_> {
         let changed: [bool; 8] =
             std::array::from_fn(|i| stand.equipment[i] != stand.enchantment_equipment[i]);
         if !moved && !landed && !changed.iter().any(|c| *c) {
-            return;
+            return may_change_world;
         }
         let id = stand.id;
         let told: Vec<_> = (0..changed.len())
@@ -2421,6 +2425,7 @@ impl Game<'_> {
             .collect();
         stand.enchantment_equipment.clone_from(&stand.equipment);
         if self.remote.is_none() && !self.options.execution_role.is_client() {
+            may_change_world |= !told.is_empty();
             for (slot, from, to) in told {
                 self.native_living_equipment_change(
                     id,
@@ -2431,10 +2436,10 @@ impl Game<'_> {
                 );
             }
         }
-        let Some(stand) = self.armor_stands.get(index).filter(|a| a.id == id) else {
-            return;
+        let Some(index) = self.stand_index_by_id(id, index) else {
+            return may_change_world;
         };
-        let equipment = stand
+        let equipment = self.armor_stands[index]
             .equipment
             .iter()
             .zip(horizon_items::equipment::SLOT_NAMES)
@@ -2446,7 +2451,9 @@ impl Game<'_> {
             .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let enchantments = self.stations().enchantments.clone();
         let effects = worn_effects(&enchantments, equipment, LOCATION);
+        may_change_world |= !effects.is_empty();
         self.apply_worn_effects(effects, Target::Stand(id));
+        may_change_world
     }
     /// `ItemStack.isBroken`: damageable and worn to its last point, which
     /// `collectEquipmentChanges` runs no location effects for.

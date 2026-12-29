@@ -408,6 +408,10 @@ impl horizon_client::block_transform::Around for Column<'_, '_> {
         (self.world.shape.min_y, self.world.shape.height)
     }
 
+    fn sea_level(&self) -> i32 {
+        self.game.dim.sea_level()
+    }
+
     fn biome(&self, o: [i32; 3]) -> Option<String> {
         self.game.biome_name_at_block(self.at(o))
     }

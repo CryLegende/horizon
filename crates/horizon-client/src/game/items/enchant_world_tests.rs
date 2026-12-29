@@ -41,6 +41,11 @@ fn with_pack(effects: Value, run: impl FnOnce(&mut Game<'_>)) {
              execute if entity @s[type=minecraft:arrow] run setblock ~1 ~ ~ minecraft:iron_block\n",
         )
         .unwrap();
+        fs::write(
+            data.join("function/obstacle.mcfunction"),
+            "kill @e[type=minecraft:armor_stand,tag=earlier]\nsummon minecraft:oak_boat ~2 ~ ~\n",
+        )
+        .unwrap();
         let definition = json!({
             "description":"test", "supported_items":["minecraft:iron_boots","minecraft:bow"],
             "weight":1, "max_level":1, "anvil_cost":1, "slots":["feet","mainhand"],
@@ -137,10 +142,37 @@ fn tick_function_runs_as_the_wearer_at_its_feet_and_restores_permissions() {
 
 #[test]
 #[ignore = "daily"]
+fn stand_moves_after_a_tick_function_removes_an_earlier_stand_and_summons_a_boat() {
+    with_pack(
+        json!({"tick":[{"effect":{"type":"run_function","function":"fixture:obstacle"}}]}),
+        |game| {
+            assert!(game.run_command("forceload add 0 0"));
+            // The first stand travels against an empty obstacle grid.
+            assert!(game.run_command(r#"summon armor_stand 2.5 65 2.5 {Tags:["earlier"]}"#));
+            assert!(game.run_command("summon armor_stand 8.5 65 8.5"));
+            let second = &mut game.armor_stands[1];
+            let id = second.id;
+            second.equipment[horizon_items::equipment::FEET] =
+                Some(enchanted("minecraft:iron_boots"));
+            second.velocity = Vec3::new(3.0, 0.0, 0.0);
+            game.tick_armor_stands().unwrap();
+            assert_eq!(game.armor_stands.len(), 1);
+            let stand = &game.armor_stands[0];
+            assert_eq!(stand.id, id);
+            assert_eq!(game.boats.len(), 1);
+            // The stand moved, but stopped against the new boat at x=10.5.
+            assert!(stand.position.x > 8.5 && stand.position.x < 10.5);
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
     with_pack(
         json!({"hit_block":[{"effect":{"type":"all_of","effects":[
             {"type":"run_function","function":"fixture:mark"},
+            {"type":"replace_block","block_state":{"id":"minecraft:decorated_pot"}},
             {"type":"spawn_particles","particle":{"type":"flame"},
              "horizontal_position":{"type":"entity_position","offset":0.125},
              "vertical_position":{"type":"entity_position"},
@@ -148,6 +180,8 @@ fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
              "vertical_velocity":{"movement_scale":-0.5},"speed":2}
         ]}}]}),
         |game| {
+            assert!(game.run_command("gamemode survival"));
+            assert!(game.run_command("gamerule projectiles_can_break_blocks true"));
             assert!(game.run_command("setblock 5 64 5 stone"));
             let mut arrow = Projectile::new(
                 ProjectileKind::Arrow {
@@ -156,7 +190,7 @@ fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
                     effect: None,
                 },
                 Vec3::new(5.5, 65.25, 5.5),
-                None,
+                Some(Who::Player),
             );
             arrow.velocity = Vec3::new(0.0, -0.5, 0.0);
             arrow.arrow.as_mut().unwrap().fired_from_weapon = Some(enchanted("minecraft:bow"));
@@ -172,6 +206,8 @@ fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
                 .filter(|(p, _, _)| p.ty == ParticleType::Flame)
                 .collect();
             assert!(game.run_command("execute if block 6 64 5 iron_block"));
+            // The arrow struck stone, so it must not shatter the replacement.
+            assert!(game.run_command("execute if block 5 64 5 decorated_pot"));
             assert_eq!(flames.len(), 1);
             assert_eq!(flames[0].1, [5.625, 65.0 - f64::from(1.0e-5_f32), 5.625]);
             assert_eq!(flames[0].2, [0.25, 0.5, 0.25]);
