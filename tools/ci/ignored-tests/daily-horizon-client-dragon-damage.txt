@@ -1,0 +1,2 @@
+# A live dragon's part damage before and after replacing damage type tags.
+horizon-client game::dragon::tests::dragon_parts_follow_replaced_damage_tags_until_the_next_reload lib daily resources
