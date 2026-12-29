@@ -6869,7 +6869,7 @@ fn a_synced_quiet_hit_keeps_the_flash_and_skips_the_pitch_draws() {
             let remote = game.remote.as_mut().unwrap();
             remote.logged_in = true;
             remote.entity_id = 7;
-            remote.registries.add(RegistryData {
+            Arc::make_mut(&mut remote.registries).add(RegistryData {
                 registry: "minecraft:damage_type".into(),
                 entries: vec![RegistryEntry {
                     id: "test:quiet".into(),
