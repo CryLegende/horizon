@@ -2587,6 +2587,10 @@ impl OptionsUi {
             self.push(page);
         }
     }
+    /// Turns an open graphics screen to its benchmark page.
+    pub fn show_benchmark(&mut self) {
+        self.graphics.show(crate::graphics_ui::Page::Benchmark);
+    }
     pub fn open(&mut self, in_world: bool) {
         self.open_at(in_world, Page::Main);
     }

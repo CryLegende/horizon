@@ -13,6 +13,8 @@ pub enum BenchmarkAction {
     /// Leaves that list.
     Back,
     Stop,
+    /// Measures the other graphics APIs, each in a game of its own.
+    TestApis,
     /// Switches a suggestion on, or back to what it was.
     Toggle(usize),
     /// Shows a suggestion's before and after pictures.
@@ -33,6 +35,7 @@ pub struct BenchmarkView {
     /// Percent done of what `status` says is running.
     pub progress: Option<u32>,
     pub can_start: bool,
+    pub can_test_apis: bool,
     pub summary: Option<BenchmarkSummary>,
     pub suggestions: Vec<BenchmarkSuggestion>,
 }
@@ -136,7 +139,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             "graphics-benchmark-start",
         )
         .about(lang::get(
-            "Opens a second window and tests for a few minutes. These settings are never changed.",
+            "Tests in this window for a few minutes. These settings are never changed.",
         ))
         .live(view.can_start);
         let back = button(BenchmarkAction::Back, "Back", "graphics-benchmark-back");
@@ -178,6 +181,18 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) ->
             run,
         ],
     }];
+    if view.can_test_apis {
+        groups[0].rows.push(
+            button(
+                BenchmarkAction::TestApis,
+                "Test other graphics APIs",
+                "graphics-benchmark-apis",
+            )
+            .about(lang::get(
+                "Opens a second window for each, as changing API needs a restart.",
+            )),
+        );
+    }
     if let Some(summary) = view.summary {
         let line = |i, name: &str, value: String| {
             Row::new(

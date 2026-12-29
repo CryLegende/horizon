@@ -151,6 +151,8 @@ pub fn source_volume(i: usize) -> f32 {
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// Changes stay in memory: a graphics benchmark is trying them out.
+    pub hold_saves: bool,
     /// Degrees, 30..=110 (options.txt stores (fov - 70) / 40).
     pub fov: f32,
     /// Chunks, 2..=32.
@@ -279,6 +281,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            hold_saves: false,
             fov: 70.0,
             render_distance: 12,
             simulation_distance: 12,
@@ -589,6 +592,7 @@ impl Settings {
             volumes[i] = f.double(&format!("soundCategory_{source}")) as f32;
         }
         Self {
+            hold_saves: false,
             fov: f.int("fov") as f32,
             render_distance: f.int("renderDistance"),
             simulation_distance: f.int("simulationDistance"),
@@ -870,6 +874,9 @@ impl Settings {
         self.to_file().serialize()
     }
     pub fn save(&self, path: &Path) {
+        if self.hold_saves {
+            return;
+        }
         self.describe_for_crashes();
         let mut keep_options = false;
         if let Some(dir) = path.parent() {

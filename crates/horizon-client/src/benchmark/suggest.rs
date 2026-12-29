@@ -1,36 +1,32 @@
 //! Local-only graphics benchmark workloads driven through the game's control queue.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_bench::Frames;
 use horizon_bench::suggest::{CANDIDATES, NOISE, Plan, Results, Sample, Suggestion, gain};
-use serde::{Deserialize, Serialize};
 
 use crate::graphics_ui::change_name;
 use crate::lang;
 
 use super::{
-    Control, SCENES, SEED, Setup, WORLD, fly, hold_scene, mark_world, near, poll, view_chunks,
+    Control, SCENES, SEED, WORLD, fly, hold_scene, mark_world, near, poll, view_chunks,
     wait_loaded, wait_loaded_with, yaw,
 };
+use crate::control::Request;
 
 /// `suggest`: measure the plan's changes in the benchmark world.
 pub const SCENARIO: &str = "suggest";
-/// `suggest-world-N`: generate the benchmark world out to render distance N.
-pub const WORLD_SCENARIO: &str = "suggest-world-";
 /// In the worker's game folder: the changes to measure ([`Plan`]).
 pub const PLAN_FILE: &str = "plan.json";
-/// Written into the worker's game folder as it works: the fraction done, 0 to 1.
-pub const PROGRESS_FILE: &str = "progress.txt";
 /// The folder of the worker's game folder holding [`Results`] and their screenshots.
 pub const RESULTS_DIR: &str = "results";
 pub const RESULTS_FILE: &str = "results.json";
-/// Written when the world is saved: a [`WorldGeneration`].
-pub const WORLD_GENERATION_FILE: &str = "world-generation.json";
 const BASELINE_SHOT: &str = "baseline.png";
 /// Each measured flight.
 const FLIGHT_SECONDS: f64 = 4.0;
@@ -48,6 +44,22 @@ fn set_step(step: String) {
     *STEP.lock().unwrap() = Some(step);
 }
 
+pub fn clear_step() {
+    *STEP.lock().unwrap() = None;
+}
+
+/// The player stopped the run in their own window.
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+pub fn cancel() {
+    CANCEL.store(true, Ordering::Relaxed);
+    set_step(lang::get("Stopping"));
+}
+
+pub(super) fn cancelled() -> bool {
+    CANCEL.load(Ordering::Relaxed)
+}
+
 /// After a change, for meshes and textures it rebuilds to start.
 const APPLY: Duration = Duration::from_secs(1);
 /// Distant terrain is drawn once its tiles and quads have held still this long.
@@ -62,6 +74,9 @@ fn wait_scene(control: &Control, near: impl Fn(&serde_json::Value) -> bool) -> R
     let began = Instant::now();
     let (mut last, mut changed) = (None, Instant::now());
     while began.elapsed() < super::LOAD_LIMIT {
+        if cancelled() {
+            return Err("stopped".to_owned());
+        }
         let status = control.status();
         let lod = &status["lod"];
         if lod["effective_distance"].as_u64().unwrap_or(0) == 0 {
@@ -87,33 +102,40 @@ fn wait_scene(control: &Control, near: impl Fn(&serde_json::Value) -> bool) -> R
     Err("distant terrain did not finish".to_owned())
 }
 
-/// What generating the world cost, so a supervisor can project how long a larger one takes.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorldGeneration {
-    pub radius: u32,
-    /// Chunks this run generated, not ones it loaded from an earlier save.
-    pub chunks: u64,
-    pub seconds: f64,
+/// A run in the player's own game.
+pub struct InGame {
+    /// Holds [`PLAN_FILE`] and receives [`RESULTS_DIR`].
+    pub dir: PathBuf,
+    pub game_dir: PathBuf,
+    /// The render distance the benchmark world has yet to be generated out to.
+    pub generate: Option<u32>,
 }
 
-/// Opens (or continues) the trials' world and loads it out to `radius` around where the
-/// trials fly, so the game saves it on quit. The caller reads [`WORLD_GENERATION_FILE`].
-pub(super) fn build_world(
-    control: &Control,
-    setup: &Setup,
-    radius: u32,
-) -> Result<PathBuf, String> {
-    let generated = |control: &Control| control.status()["generated_chunks"].as_u64().unwrap_or(0);
-    let before = generated(control);
-    set_step(lang::get("Preparing the test world (one time)"));
-    super::check_world_owned(&setup.game_dir)?;
-    control.call(&format!("open {WORLD} {SEED} creative"))?;
-    mark_world(&setup.game_dir)?;
-    let begun = Instant::now();
-    // The player spawns once the world opens; teleporting before that has no one to move.
-    poll(control, super::LOAD_LIMIT, |status| {
-        !status["player"]["position"].is_null() && status["screen"] != "title"
-    })?;
+pub enum Event {
+    /// The world now reaches the asked radius.
+    Generated,
+    Done(Result<(), String>),
+}
+
+/// Drives the game from its title screen; the caller closes the world when it is done.
+pub fn start_in_game(requests: Sender<Request>, run: InGame) -> Receiver<Event> {
+    CANCEL.store(false, Ordering::Relaxed);
+    let (events, received) = mpsc::channel();
+    thread::Builder::new()
+        .name("horizon-benchmark".into())
+        .spawn(move || {
+            let control = Control(requests);
+            let done = measure(&control, &run.dir, &run.game_dir, run.generate, &mut || {
+                let _ = events.send(Event::Generated);
+            });
+            let _ = events.send(Event::Done(done.map(drop)));
+        })
+        .expect("spawn the benchmark thread");
+    received
+}
+
+/// Loads the open world out to `radius` around where the runs fly, so closing it saves it.
+fn generate(control: &Control, radius: u32) -> Result<(), String> {
     // The game loads out to its own render distance: a world "of radius N" is only built when that is N.
     let active = control.status()["render_distance"].as_u64();
     if active != Some(u64::from(radius)) {
@@ -124,32 +146,18 @@ pub(super) fn build_world(
     }
     let need = view_chunks(u64::from(radius)).max(1) as f64;
     let (_, start, end, pitch) = SCENES[1];
-    let progress = setup.game_dir.join(PROGRESS_FILE);
-    let mut last = Instant::now() - Duration::from_secs(1);
     for (index, spot) in [start, end].into_iter().enumerate() {
         hold_scene(control, spot, spot, pitch)?;
         wait_loaded_with(control, near(spot), &mut |status| {
-            if last.elapsed() >= Duration::from_millis(250) {
-                let have = status["chunks"].as_u64().unwrap_or(0) as f64;
-                let done = (index as f64 + (have / need).min(1.0)) / 2.0;
-                let _ = fs::write(&progress, format!("{done:.3}"));
-                last = Instant::now();
-            }
+            let have = status["chunks"].as_u64().unwrap_or(0) as f64;
+            let done = (index as f64 + (have / need).min(1.0)) * 50.0;
+            set_step(lang::tr(
+                "Preparing the test world (one time): %s%%",
+                &[&format!("{done:.0}")],
+            ));
         })?;
     }
-    place_fixtures(control)?;
-    let result = WorldGeneration {
-        radius,
-        chunks: generated(control).saturating_sub(before),
-        seconds: begun.elapsed().as_secs_f64(),
-    };
-    let path = setup.game_dir.join(WORLD_GENERATION_FILE);
-    fs::write(
-        &path,
-        serde_json::to_vec(&result).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(path)
+    Ok(())
 }
 
 /// The benchmark's one scene, mixing what the candidates change: a long view over forest and
@@ -243,17 +251,30 @@ fn apply(control: &Control, key: &str, value: &str) -> Result<(), String> {
 
 /// The baseline, then each change that helps the side holding the baseline up, measured between
 /// two runs of the player's own settings so a drift of the machine doesn't pass for a gain.
-pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, String> {
-    let plan: Plan = serde_json::from_slice(
-        &fs::read(setup.game_dir.join(PLAN_FILE)).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    super::check_world_owned(&setup.game_dir)?;
+pub(super) fn measure(
+    control: &Control,
+    work: &Path,
+    game_dir: &Path,
+    build: Option<u32>,
+    generated: &mut dyn FnMut(),
+) -> Result<PathBuf, String> {
+    let plan: Plan =
+        serde_json::from_slice(&fs::read(work.join(PLAN_FILE)).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    super::check_world_owned(game_dir)?;
     set_step(lang::get("Loading the test world"));
     control.call(&format!("open {WORLD} {SEED} creative"))?;
-    mark_world(&setup.game_dir)?;
+    mark_world(game_dir)?;
+    // The player spawns once the world opens; teleporting before that has no one to move.
+    poll(control, super::LOAD_LIMIT, |status| {
+        !status["player"]["position"].is_null() && status["screen"] != "title"
+    })?;
     wait_loaded(control, |_| true)?;
-    let dir = setup.game_dir.join(RESULTS_DIR);
+    if let Some(radius) = build {
+        generate(control, radius)?;
+        generated();
+    }
+    let dir = work.join(RESULTS_DIR);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut steady = Vec::new();
     set_step(lang::get("Building the test scene"));
@@ -280,8 +301,6 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
         screenshot(control, &dir.join(BASELINE_SHOT))?;
     }
     for (index, change) in changes.iter().enumerate() {
-        let done = index as f64 / changes.len() as f64;
-        let _ = fs::write(setup.game_dir.join(PROGRESS_FILE), format!("{done:.3}"));
         set_step(lang::tr(
             "Testing: %s (%s of %s)",
             &[

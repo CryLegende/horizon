@@ -20,8 +20,8 @@ use crate::control::Request;
 mod sampler;
 mod suggest;
 pub use suggest::{
-    PLAN_FILE, PROGRESS_FILE, RESULTS_DIR, RESULTS_FILE, SCENARIO as SUGGEST_SCENARIO,
-    STOPPED_EXIT, WORLD_GENERATION_FILE, WORLD_SCENARIO, WorldGeneration, step,
+    Event as InGameEvent, InGame, PLAN_FILE, RESULTS_DIR, RESULTS_FILE,
+    SCENARIO as SUGGEST_SCENARIO, STOPPED_EXIT, cancel, clear_step, start_in_game, step,
 };
 
 pub const SEED: i64 = 1234;
@@ -120,8 +120,6 @@ pub enum Scenario {
     Ab(&'static Switch),
     /// The graphics benchmark: the player's settings, then each change it may suggest.
     Suggest,
-    /// Generates the graphics benchmark's world out to a render distance and saves it.
-    World { radius: u32 },
 }
 
 impl Scenario {
@@ -130,13 +128,6 @@ impl Scenario {
             "standard" => Ok(Scenario::Scenes(SCENES.to_vec())),
             "travel" => Ok(Scenario::Travel),
             suggest::SCENARIO => Ok(Scenario::Suggest),
-            name if name.starts_with(suggest::WORLD_SCENARIO) => name
-                [suggest::WORLD_SCENARIO.len()..]
-                .parse()
-                .ok()
-                .filter(|radius| (2..=128).contains(radius))
-                .map(|radius| Scenario::World { radius })
-                .ok_or_else(|| format!("{name}: expected a render distance from 2 to 128")),
             name if name.starts_with("ab:") => SWITCHES
                 .iter()
                 .find(|s| s.name == &name[3..])
@@ -153,7 +144,7 @@ impl Scenario {
                 .find(|s| s.0 == name)
                 .map(|s| Scenario::Scenes(vec![*s]))
                 .ok_or_else(|| {
-                    format!("unknown benchmark {name}: standard, village, forest, ocean, mountain, travel, suggest, suggest-world-N or ab:SWITCH ({})", SWITCHES.map(|s| s.name).join(", "))
+                    format!("unknown benchmark {name}: standard, village, forest, ocean, mountain, travel, suggest or ab:SWITCH ({})", SWITCHES.map(|s| s.name).join(", "))
                 }),
         }
     }
@@ -218,6 +209,9 @@ impl Control {
     }
 
     fn send(&self, line: &str) -> Result<mpsc::Receiver<String>, String> {
+        if suggest::cancelled() {
+            return Err("stopped".to_owned());
+        }
         let (reply, response) = mpsc::channel();
         self.0
             .send(Request::new(line.to_owned(), reply))
@@ -286,11 +280,8 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         s["screen"] == "title" && !s["renderer"].is_null()
     })?;
     report.metric("startup.title_ms", &[ms(setup.started.elapsed())]);
-    if let Scenario::World { radius } = &scenario {
-        return suggest::build_world(control, &setup, *radius);
-    }
     if let Scenario::Suggest = scenario {
-        return suggest::measure(control, &setup);
+        return suggest::measure(control, &setup.game_dir, &setup.game_dir, None, &mut || {});
     }
     let renderer = &title["renderer"];
     report.hardware.gpu = Some(horizon_bench::Gpu {
@@ -348,7 +339,7 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         Scenario::Travel => (HOLD_BLOCKS, None),
         Scenario::Ab(_) => (2 * PAIRS, Some(WARMUP_SECONDS)),
         Scenario::Scenes(_) => (1, Some(SETTLE.as_secs_f64())),
-        Scenario::Suggest | Scenario::World { .. } => {
+        Scenario::Suggest => {
             unreachable!("a graphics benchmark run returns before its report")
         }
     };
@@ -439,7 +430,7 @@ fn measure(
             }
         }
         Scenario::Travel => travel(control, report, steady)?,
-        Scenario::Suggest | Scenario::World { .. } => {
+        Scenario::Suggest => {
             unreachable!("a graphics benchmark run returns before it measures")
         }
         Scenario::Ab(switch) => {
@@ -740,7 +731,7 @@ fn mark_world(game_dir: &Path) -> Result<(), String> {
 }
 
 /// Refuses a world of the benchmark's name that it didn't create.
-fn check_world_owned(game_dir: &Path) -> Result<(), String> {
+pub fn check_world_owned(game_dir: &Path) -> Result<(), String> {
     let world = game_dir.join("saves").join(WORLD);
     if world.exists() && !world.join(MARKER).exists() {
         return Err(format!(
@@ -768,6 +759,9 @@ fn poll(
 ) -> Result<Value, String> {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
+        if suggest::cancelled() {
+            return Err("stopped".to_owned());
+        }
         let status = control.status();
         if ready(&status) {
             return Ok(status);
@@ -806,6 +800,9 @@ fn wait_loaded_with(
     let mut previous: Option<(Instant, f64)> = None;
     let (mut first, mut moved, began) = (None, false, Instant::now());
     while Instant::now() < deadline {
+        if suggest::cancelled() {
+            return Err("stopped".to_owned());
+        }
         let s = control.status();
         seen(&s);
         let now = Instant::now();
@@ -913,11 +910,6 @@ mod tests {
         assert_eq!(scenes("standard").len(), 4);
         assert_eq!(scenes("ocean")[0].0, "ocean");
         assert!(matches!(Scenario::parse("suggest"), Ok(Scenario::Suggest)));
-        assert!(matches!(
-            Scenario::parse("suggest-world-64"),
-            Ok(Scenario::World { radius: 64 })
-        ));
-        assert!(Scenario::parse("suggest-world-1").is_err());
         assert!(matches!(Scenario::parse("travel"), Ok(Scenario::Travel)));
         assert!(matches!(
             Scenario::parse("ab:gpu-culling"),

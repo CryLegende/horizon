@@ -1,18 +1,20 @@
-//! Supervises graphics benchmark workers, which run the player's settings on copies in a scratch
-//! game folder, and turns what they measured into the changes the player can switch on.
+//! Runs the graphics benchmark in the player's game, trying each change in memory, and turns
+//! what it measured into changes they can switch on. Other graphics APIs need a game of their
+//! own, which runs on a copy of the settings in a scratch folder.
 use horizon_bench::Gpu;
 use horizon_bench::suggest::{
     API_KEY, API_NOISE, CANDIDATES, Change, Identity, Limit, Plan, RESULTS_VERSION, Results,
     Suggestion, gain,
 };
 use horizon_client::benchmark::{
-    PLAN_FILE, PROGRESS_FILE, RESULTS_DIR, RESULTS_FILE, STOPPED_EXIT, SUGGEST_SCENARIO, WORLD,
-    WORLD_GENERATION_FILE, WORLD_SCENARIO, WorldGeneration,
+    InGame, InGameEvent, PLAN_FILE, RESULTS_DIR, RESULTS_FILE, STOPPED_EXIT, SUGGEST_SCENARIO,
+    WORLD,
 };
-use horizon_client::graphics::GraphicsApi;
+use horizon_client::graphics::{GraphicsApi, PresentMode};
 use horizon_client::graphics_ui::{
     BenchmarkLimit, BenchmarkSuggestion, BenchmarkSummary, BenchmarkView,
 };
+use horizon_client::options_ui::Page;
 use horizon_client::settings::Settings;
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
@@ -20,6 +22,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,10 +30,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod world;
 
 const STATE_DIR: &str = "graphics-benchmark";
-/// A world generation that takes longer than this is abandoned.
-const GENERATION_LIMIT: Duration = Duration::from_secs(20 * 60);
-/// The run with every change in it, and one measuring only another graphics API.
-const RUN_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// One run measuring one graphics API.
 const API_LIMIT: Duration = Duration::from_secs(5 * 60);
 const WORKER_ENV: &str = "HORIZON_GRAPHICS_BENCHMARK_WORKER";
 /// The player stopped the run, from this window or a worker's.
@@ -40,17 +40,16 @@ fn stopped() -> io::Error {
     io::Error::other("stopped")
 }
 
-/// What a run is made from: the player's setup as it was when they started it.
+/// What the API test is made from: the player's setup as it was when they started it.
 struct Run {
     dir: PathBuf,
-    /// Read at the start, for every worker, the world's too.
+    /// Read at the start, for every worker.
     files: Files,
     resources: PathBuf,
     identity: Identity,
     render_distance: u32,
     /// The window's logical size, for a windowed worker the same size.
     window: [u32; 2],
-    changes: Vec<Change>,
     /// The API setting and the other APIs to measure.
     api: String,
     other_apis: Vec<&'static str>,
@@ -189,10 +188,9 @@ pub(crate) fn exit_if_supervisor_is_gone() {
     });
 }
 
-fn wait_for_worker(mut worker: Worker, limit: Duration, tick: &mut dyn FnMut()) -> io::Result<()> {
+fn wait_for_worker(mut worker: Worker, limit: Duration) -> io::Result<()> {
     let start = Instant::now();
     loop {
-        tick();
         if STOP.load(Ordering::Relaxed) {
             return Err(stopped());
         }
@@ -211,72 +209,21 @@ fn wait_for_worker(mut worker: Worker, limit: Duration, tick: &mut dyn FnMut()) 
     }
 }
 
-fn read_progress(dir: &Path) -> Option<f64> {
-    let text = fs::read_to_string(dir.join(PROGRESS_FILE)).ok()?;
-    Some(text.trim().parse::<f64>().ok()?.clamp(0.0, 1.0))
-}
-
-/// Runs one worker over `plan` in a scratch folder and returns it with what it measured.
-fn measure(
-    run: &Run,
-    world: &world::Cache,
-    plan: &Plan,
-    api: Option<&str>,
-    limit: Duration,
-    progress: &mut dyn FnMut(f64),
-) -> io::Result<(Scratch, Results)> {
+/// Measures the player's settings on one API, in a game of its own.
+fn measure(run: &Run, world: &world::Cache, api: Option<&str>) -> io::Result<Results> {
     let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
     prepare_worker(&scratch.0, run, api)?;
     world.copy_to(&scratch.0.join("saves").join(WORLD), run.render_distance)?;
-    write_json(&scratch.0.join(PLAN_FILE), plan)?;
+    write_json(&scratch.0.join(PLAN_FILE), &Plan::default())?;
     let worker = spawn_worker(&scratch.0, run, SUGGEST_SCENARIO)?;
-    let waited = wait_for_worker(worker, limit, &mut || {
-        if let Some(done) = read_progress(&scratch.0) {
-            progress(done);
-        }
-    });
-    let results = waited.and_then(|()| {
+    let results = wait_for_worker(worker, API_LIMIT).and_then(|()| {
         read_json::<Results>(&scratch.0.join(RESULTS_DIR).join(RESULTS_FILE))?
             .ok_or_else(|| io::Error::other("the worker wrote no results"))
     });
-    match results {
-        Ok(results) => Ok((scratch, results)),
-        Err(error) => {
-            log_worker_tail(&scratch.0);
-            Err(error)
-        }
-    }
-}
-
-/// Generates the world out to `radius` in a worker and leaves it in `staging`, which holds the
-/// previous world when this extends one. `progress` gets the fraction done.
-fn generate_world(
-    run: &Run,
-    radius: u32,
-    staging: &Path,
-    progress: &mut dyn FnMut(f64),
-) -> io::Result<WorldGeneration> {
-    let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
-    prepare_worker(&scratch.0, run, None)?;
-    let world = scratch.0.join("saves").join(WORLD);
-    fs::create_dir_all(world.parent().unwrap_or(&scratch.0))?;
-    if staging.is_dir() {
-        fs::rename(staging, &world)?;
-    }
-    let worker = spawn_worker(&scratch.0, run, &format!("{WORLD_SCENARIO}{radius}"))?;
-    let waited = wait_for_worker(worker, GENERATION_LIMIT, &mut || {
-        if let Some(done) = read_progress(&scratch.0) {
-            progress(done);
-        }
-    });
-    if let Err(error) = waited {
+    if results.is_err() {
         log_worker_tail(&scratch.0);
-        return Err(error);
     }
-    let generation: WorldGeneration = read_json(&scratch.0.join(WORLD_GENERATION_FILE))?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no world generation result"))?;
-    fs::rename(&world, staging)?;
-    Ok(generation)
+    results
 }
 
 fn spawn_worker(dir: &Path, run: &Run, scenario: &str) -> io::Result<Worker> {
@@ -404,49 +351,33 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 
-/// The whole benchmark: the world, the player's settings with each change, then the other APIs.
-/// The results and their screenshots replace the last run's.
-fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results, Failed> {
+/// Measures the current API and each other one, and replaces the API suggestions of `results`.
+fn test_apis(
+    run: &Run,
+    mut results: Results,
+    progress: &mut dyn FnMut(f64),
+) -> io::Result<Results> {
     let state = run.dir.join(STATE_DIR);
-    let _lock = lock(&state).map_err(Failed::Run)?;
+    let _lock = lock(&state)?;
     let world = world::Cache::new(&state, &run.identity.game_build);
-    progress(Stage::World, 0.0);
-    world
-        .ensure(run.render_distance, &mut |radius, staging| {
-            generate_world(run, radius, staging, &mut |done| {
-                progress(Stage::World, done)
-            })
-        })
-        .map_err(Failed::World)?;
-    progress(Stage::Settings, 0.0);
-    let plan = Plan {
-        changes: run.changes.clone(),
-    };
-    let (scratch, mut results) = measure(run, &world, &plan, None, RUN_LIMIT, &mut |done| {
-        progress(Stage::Settings, done)
-    })
-    .map_err(Failed::Run)?;
+    let total = (run.other_apis.len() + 1) as f64;
+    progress(0.0);
+    let current = measure(run, &world, None)?;
+    results.suggestions.retain(|s| s.change.key != API_KEY);
     for (index, api) in run.other_apis.iter().enumerate() {
-        progress(Stage::Apis, index as f64 / run.other_apis.len() as f64);
-        let other = measure(
-            run,
-            &world,
-            &Plan::default(),
-            Some(api),
-            API_LIMIT,
-            &mut |_| {},
-        );
+        progress((index + 1) as f64 / total);
+        let other = measure(run, &world, Some(api));
         if STOP.load(Ordering::Relaxed) {
-            return Err(Failed::Run(stopped()));
+            return Err(stopped());
         }
         match other {
             // An API this computer can't run is just not suggested.
             Err(error) => log::info!("Horizon graphics benchmark: {api} didn't run: {error}"),
-            Ok((_, other)) => {
+            Ok(other) => {
                 if let Some(gain) = gain(
-                    &results.baseline,
+                    &current.baseline,
                     &other.baseline,
-                    &results.baseline,
+                    &current.baseline,
                     API_NOISE,
                 ) {
                     results.suggestions.push(Suggestion {
@@ -465,41 +396,25 @@ fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results,
     results
         .suggestions
         .sort_by(|a, b| b.gain.total_cmp(&a.gain));
-    results.identity = run.identity.clone();
-    let kept = state.join(RESULTS_DIR);
-    let publish = || -> io::Result<()> {
-        write_json(&scratch.0.join(RESULTS_DIR).join(RESULTS_FILE), &results)?;
-        match fs::remove_dir_all(&kept) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        fs::rename(scratch.0.join(RESULTS_DIR), &kept)
-    };
-    publish().map_err(Failed::Run)?;
+    write_json(&state.join(RESULTS_DIR).join(RESULTS_FILE), &results)?;
     Ok(results)
 }
 
-enum Failed {
-    World(io::Error),
-    Run(io::Error),
+/// A run in the player's own game, until its world is closed again.
+struct Session {
+    events: Receiver<InGameEvent>,
+    /// What the run restores.
+    settings: Settings,
+    hide_gui: bool,
+    world: world::Cache,
+    taken: world::Taken,
+    generated: bool,
+    outcome: Option<Result<(), String>>,
+    scratch: Scratch,
+    _lock: File,
 }
 
-#[derive(Clone, Copy)]
-enum Stage {
-    World,
-    Settings,
-    Apis,
-}
-
-impl Stage {
-    fn status(self) -> &'static str {
-        match self {
-            Self::World => "Preparing the world (one time)",
-            Self::Settings => "Testing settings in the second window",
-            Self::Apis => "Testing graphics APIs in the second window",
-        }
-    }
-}
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 static TUNING: OnceLock<Mutex<Tuning>> = OnceLock::new();
 
@@ -513,7 +428,10 @@ struct Tuning {
     /// The values the player's settings have for the results' suggestions.
     current: Vec<Option<String>>,
     previous_hardware: bool,
-    running: Option<(Stage, u32)>,
+    /// Percent of the API test, while it runs.
+    testing_apis: Option<u32>,
+    /// A run in this window is going.
+    in_game: bool,
     next_title_frame: Instant,
     error: Option<&'static str>,
     view: Arc<BenchmarkView>,
@@ -576,7 +494,8 @@ impl Tuning {
             results,
             current: Vec::new(),
             previous_hardware,
-            running: None,
+            testing_apis: None,
+            in_game: false,
             next_title_frame: Instant::now(),
             error: None,
             view: Arc::default(),
@@ -584,6 +503,20 @@ impl Tuning {
         };
         tuning.refresh();
         Some(tuning)
+    }
+
+    fn busy(&self) -> bool {
+        self.in_game || self.testing_apis.is_some()
+    }
+
+    /// The APIs this computer may run besides the one in use.
+    fn other_apis(&self) -> Vec<&'static str> {
+        GraphicsApi::choices()
+            .iter()
+            .filter(|&&choice| choice != GraphicsApi::Auto)
+            .map(|choice| choice.name())
+            .filter(|&name| name != self.backend)
+            .collect()
     }
 
     fn read_current(&self, settings: &Settings) -> Vec<Option<String>> {
@@ -597,8 +530,10 @@ impl Tuning {
     fn refresh(&mut self) {
         let status = if let Some(error) = self.error {
             error
-        } else if let Some((stage, _)) = self.running {
-            stage.status()
+        } else if self.testing_apis.is_some() {
+            "Testing graphics APIs in a second window"
+        } else if self.in_game {
+            "Testing settings"
         } else if let Some(results) = &self.results {
             if results.suggestions.is_empty() {
                 "Done. No change made a measurable difference."
@@ -614,8 +549,9 @@ impl Tuning {
         let shots = self.dir.join(STATE_DIR).join(RESULTS_DIR);
         self.view = Arc::new(BenchmarkView {
             status,
-            progress: self.running.map(|(_, percent)| percent),
-            can_start: self.running.is_none(),
+            progress: self.testing_apis,
+            can_start: !self.busy(),
+            can_test_apis: !self.busy() && results.is_some() && !self.other_apis().is_empty(),
             summary: results.map(|r| BenchmarkSummary {
                 average: r.baseline.avg_fps.round() as u32,
                 low: r.baseline.low_1pct_fps.round() as u32,
@@ -630,7 +566,7 @@ impl Tuning {
             // None while a run is going: its end replaces the list, and a click on a row drawn
             // from the old one would reach another suggestion.
             suggestions: results
-                .filter(|_| self.running.is_none())
+                .filter(|_| !self.busy())
                 .into_iter()
                 .flat_map(|r| r.suggestions.iter().map(move |s| (r, s)))
                 .enumerate()
@@ -654,13 +590,13 @@ pub(super) fn worker() -> bool {
 pub(super) fn running() -> bool {
     TUNING
         .get()
-        .is_some_and(|state| state.lock().unwrap().running.is_some())
+        .is_some_and(|state| state.lock().unwrap().testing_apis.is_some())
 }
 
 /// Limit the idle title panorama while a separate process measures the GPU.
 pub(super) fn title_redraw() -> Option<(bool, Instant)> {
     let mut tuning = TUNING.get()?.lock().unwrap();
-    tuning.running?;
+    tuning.testing_apis?;
     let now = Instant::now();
     let redraw = now >= tuning.next_title_frame;
     if redraw {
@@ -723,15 +659,225 @@ pub(super) fn stop() {
     STOP.store(true, Ordering::Relaxed);
 }
 
-/// Only the title may start a benchmark: a loaded world would compete with the worker.
-pub(super) fn start(settings: &Settings, window: [u32; 2]) {
+/// Held while a run measures: nothing that hides a gain or pauses it.
+const HELD: [(&str, &str); 3] = [
+    ("enableVsync", "false"),
+    ("maxFps", "260"),
+    ("pauseOnLostFocus", "false"),
+];
+
+fn set_setting(game: &mut super::Game, key: &str, value: &str) {
+    let set = if horizon_client::options_file::keys().contains(&key) {
+        game.apply_client_option(key, value)
+    } else {
+        game.set_graphics_option(key, value).map(drop)
+    };
+    if let Err(error) = set {
+        log::warn!("Horizon graphics benchmark: couldn't set {key}: {error}");
+    }
+}
+
+/// Only the title may start a benchmark: it opens a world of its own.
+pub(super) fn start(game: &mut super::Game) {
     let Some(state) = TUNING.get() else {
         return;
     };
     let mut tuning = state.lock().unwrap();
-    if tuning.running.is_some() {
+    if tuning.busy() || game.title.is_none() {
         return;
     }
+    match begin(game, &tuning) {
+        Ok(session) => {
+            *SESSION.lock().unwrap() = Some(session);
+            tuning.in_game = true;
+            tuning.error = None;
+            tuning.previous_hardware = false;
+        }
+        Err(error) => {
+            log::warn!("Horizon graphics benchmark: couldn't start: {error}");
+            tuning.error = Some("The benchmark didn't finish. Try again.");
+        }
+    }
+    tuning.refresh();
+}
+
+fn begin(game: &mut super::Game, tuning: &Tuning) -> io::Result<Session> {
+    let state = tuning.dir.join(STATE_DIR);
+    let lock = lock(&state)?;
+    let scratch = Scratch::new(&state)?;
+    write_json(
+        &scratch.0.join(PLAN_FILE),
+        &Plan {
+            changes: changes(&game.settings),
+        },
+    )?;
+    // What the player chose is on disk before anything is held in memory.
+    game.settings.save(&super::Game::options_path());
+    let world = world::Cache::new(&state, &tuning.identity.game_build);
+    let radius = game.settings.render_distance.max(2) as u32;
+    let taken = world.take(&tuning.dir, radius)?;
+    let saved = tuning.dir.join("saves").join(WORLD);
+    if saved.is_dir() {
+        // It was made with these mods' worlds in mind: don't ask.
+        horizon_client::save::level_mods::confirm(&saved);
+    }
+    let settings = game.settings.clone();
+    let hide_gui = std::mem::replace(&mut game.ui.hide_gui, false);
+    game.settings.hold_saves = true;
+    for (key, value) in HELD {
+        set_setting(game, key, value);
+    }
+    game.settings.horizon.present_mode = PresentMode::Auto;
+    game.settings.horizon.dynamic_resolution = false;
+    game.settings.horizon.screenshot_quality = 2;
+    game.apply_settings();
+    // Locks the person's input out and shows the panel.
+    game.options.benchmark = Some(SUGGEST_SCENARIO.into());
+    game.set_screen(super::Screen::Playing);
+    let control = game
+        .control
+        .get_or_insert_with(horizon_client::control::Server::local);
+    let events = horizon_client::benchmark::start_in_game(
+        control.sender(),
+        InGame {
+            dir: scratch.0.clone(),
+            game_dir: tuning.dir.clone(),
+            generate: taken.generate,
+        },
+    );
+    Ok(Session {
+        events,
+        settings,
+        hide_gui,
+        world,
+        taken,
+        generated: false,
+        outcome: None,
+        scratch,
+        _lock: lock,
+    })
+}
+
+/// Called every frame: once the run is over, closes its world and then puts everything back.
+pub(super) fn tick(game: &mut super::Game) {
+    let mut slot = SESSION.lock().unwrap();
+    let Some(session) = slot.as_mut() else {
+        return;
+    };
+    loop {
+        match session.events.try_recv() {
+            Ok(InGameEvent::Generated) => session.generated = true,
+            Ok(InGameEvent::Done(done)) => session.outcome = Some(done),
+            Err(TryRecvError::Disconnected) if session.outcome.is_none() => {
+                session.outcome = Some(Err("the benchmark thread ended".into()));
+            }
+            Err(_) => break,
+        }
+    }
+    if session.outcome.is_none() || game.pending_save.is_some() || game.rest_loader.is_some() {
+        return;
+    }
+    if game.title.is_none() {
+        if let Err(error) = game.begin_closing_save(false) {
+            log::warn!("Horizon graphics benchmark: couldn't close its world: {error}");
+        }
+        return;
+    }
+    let Some(session) = slot.take() else {
+        return;
+    };
+    drop(slot);
+    finish(game, session);
+}
+
+fn finish(game: &mut super::Game, session: Session) {
+    horizon_client::benchmark::clear_step();
+    game.options.benchmark = None;
+    game.ui.hide_gui = session.hide_gui;
+    // Each through its own setter, for what it rebuilds, where a stopped run left it changed.
+    for key in CANDIDATES
+        .iter()
+        .map(|c| c.key)
+        .chain(HELD.iter().map(|(key, _)| *key))
+    {
+        let was = value_of(&session.settings, key);
+        if let Some(was) = was
+            && value_of(&game.settings, key).as_ref() != Some(&was)
+        {
+            set_setting(game, key, &was);
+        }
+    }
+    game.settings = session.settings;
+    game.apply_settings();
+
+    let Some(state) = TUNING.get() else {
+        return;
+    };
+    let mut tuning = state.lock().unwrap();
+    let stopped = session.outcome.as_ref().is_some_and(Result::is_err);
+    let radius = match session.taken.generate {
+        Some(radius) if session.generated => radius,
+        // Half generated: thrown away.
+        Some(_) if stopped => 0,
+        Some(radius) => radius,
+        None => session.taken.held,
+    };
+    let saved = tuning.dir.join("saves").join(WORLD);
+    if saved.is_dir()
+        && let Err(error) = session.world.keep(&saved, radius)
+    {
+        log::warn!("Horizon graphics benchmark: couldn't keep its world: {error}");
+    }
+    let kept = tuning.dir.join(STATE_DIR).join(RESULTS_DIR);
+    let results = match session.outcome {
+        Some(Ok(())) => {
+            publish(&session.scratch.0, &kept, &tuning.identity).map_err(|error| error.to_string())
+        }
+        Some(Err(error)) => Err(error),
+        None => Err("no outcome".into()),
+    };
+    tuning.in_game = false;
+    match results {
+        Ok(results) => {
+            tuning.results = Some(results);
+            tuning.current.clear();
+        }
+        Err(error) if error.ends_with("stopped") => tuning.error = Some("Stopped."),
+        Err(error) => {
+            log::warn!("Horizon graphics benchmark failed: {error}");
+            tuning.error = Some("The benchmark didn't finish. Try again.");
+        }
+    }
+    tuning.refresh();
+    drop(tuning);
+    game.open_options_at(true, Page::Graphics);
+    game.ui.options.show_benchmark();
+}
+
+/// Replaces the last run's results and pictures with this one's.
+fn publish(scratch: &Path, kept: &Path, identity: &Identity) -> io::Result<Results> {
+    let made = scratch.join(RESULTS_DIR);
+    let mut results: Results = read_json(&made.join(RESULTS_FILE))?
+        .ok_or_else(|| io::Error::other("the run wrote no results"))?;
+    results.identity = identity.clone();
+    write_json(&made.join(RESULTS_FILE), &results)?;
+    match fs::remove_dir_all(kept) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::rename(made, kept)?;
+    Ok(results)
+}
+
+/// The other graphics APIs, each in a game of its own.
+pub(super) fn start_apis(settings: &Settings, window: [u32; 2]) {
+    let Some(state) = TUNING.get() else {
+        return;
+    };
+    let mut tuning = state.lock().unwrap();
+    let Some(results) = tuning.results.clone().filter(|_| !tuning.busy()) else {
+        return;
+    };
     let files = match read_settings(&tuning.options_path) {
         Ok(files) => files,
         Err(error) => {
@@ -741,7 +887,6 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
             return;
         }
     };
-    let api = settings.horizon.api.name();
     let run = Run {
         dir: tuning.dir.clone(),
         files,
@@ -749,41 +894,30 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
         identity: tuning.identity.clone(),
         render_distance: settings.render_distance.max(2) as u32,
         window,
-        changes: changes(settings),
-        api: api.to_owned(),
-        other_apis: GraphicsApi::choices()
-            .iter()
-            .filter(|&&choice| choice != GraphicsApi::Auto)
-            .map(|choice| choice.name())
-            .filter(|&name| name != api && name != tuning.backend)
-            .collect(),
+        api: settings.horizon.api.name().to_owned(),
+        other_apis: tuning.other_apis(),
     };
     STOP.store(false, Ordering::Relaxed);
-    tuning.running = Some((Stage::World, 0));
+    tuning.testing_apis = Some(0);
     tuning.error = None;
-    tuning.previous_hardware = false;
     tuning.refresh();
     let spawned = std::thread::Builder::new()
         .name("Graphics benchmark".into())
         .spawn(move || {
-            let outcome = benchmark(&run, &mut |stage, done| {
+            let outcome = test_apis(&run, results, &mut |done| {
                 let mut tuning = TUNING.get().unwrap().lock().unwrap();
-                tuning.running = Some((stage, (done * 100.0).round() as u32));
+                tuning.testing_apis = Some((done * 100.0).round() as u32);
                 tuning.refresh();
             });
             let mut tuning = TUNING.get().unwrap().lock().unwrap();
-            tuning.running = None;
+            tuning.testing_apis = None;
             match outcome {
                 Err(_) if STOP.load(Ordering::Relaxed) => tuning.error = Some("Stopped."),
                 Ok(results) => {
                     tuning.results = Some(results);
                     tuning.current.clear();
                 }
-                Err(Failed::World(error)) => {
-                    log::warn!("Horizon graphics benchmark: couldn't prepare the world: {error}");
-                    tuning.error = Some("Couldn't prepare the world. Try again.");
-                }
-                Err(Failed::Run(error)) => {
+                Err(error) => {
                     log::warn!("Horizon graphics benchmark failed: {error}");
                     tuning.error = Some("The benchmark didn't finish. Try again.");
                 }
@@ -792,7 +926,7 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
         });
     if let Err(error) = spawned {
         log::warn!("Horizon graphics benchmark: couldn't start supervisor: {error}");
-        tuning.running = None;
+        tuning.testing_apis = None;
         tuning.error = Some("The benchmark didn't finish. Try again.");
         tuning.refresh();
     }
@@ -826,7 +960,6 @@ mod tests {
             identity: Identity::default(),
             render_distance: 24,
             window: [1280, 720],
-            changes: Vec::new(),
             api: "auto".into(),
             other_apis: Vec::new(),
         };

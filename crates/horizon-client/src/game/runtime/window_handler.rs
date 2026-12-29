@@ -687,6 +687,7 @@ impl Game<'_> {
         {
             super::graphics_tuning::ready_at_title(&self.options.resources);
         }
+        super::graphics_tuning::tick(self);
         horizon_client::spans::time("control", || self.poll_control(event_loop));
         if self.pending_save.is_some() {
             self.pending_dropped_files.clear();

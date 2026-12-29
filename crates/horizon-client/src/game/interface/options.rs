@@ -269,11 +269,12 @@ impl Game<'_> {
     /// (`graphics_ui::set_key`) and `Event::Changed`.
     fn graphics_benchmark(&mut self, action: BenchmarkAction) -> Result<()> {
         match action {
-            BenchmarkAction::Start => {
+            BenchmarkAction::Start => super::graphics_tuning::start(self),
+            BenchmarkAction::TestApis => {
                 let window = self.window.as_ref().map_or(self.options.window_size, |w| {
                     w.inner_size().to_logical::<u32>(w.scale_factor()).into()
                 });
-                super::graphics_tuning::start(&self.settings, window);
+                super::graphics_tuning::start_apis(&self.settings, window);
             }
             BenchmarkAction::Toggle(index) => {
                 let Some((key, value)) = super::graphics_tuning::toggle(&self.settings, index)
@@ -343,7 +344,7 @@ impl Game<'_> {
         Ok(())
     }
 
-    fn set_graphics_option(&mut self, key: &str, value: &str) -> Result<Value> {
+    pub(in crate::game) fn set_graphics_option(&mut self, key: &str, value: &str) -> Result<Value> {
         horizon_client::graphics_ui::set_key(&mut self.settings, key, value)?;
         self.handle_option_events(vec![Event::Changed])?;
         self.ui_wait.clicked();

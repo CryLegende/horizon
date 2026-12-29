@@ -1,5 +1,6 @@
-//! The benchmark world: generated once, then copied into each trial's scratch folder.
-use horizon_client::benchmark::{WORLD, WorldGeneration};
+//! The benchmark world: generated once and kept here. A run in the player's game moves it
+//! into `saves/` and back; a run in a game of its own gets a copy.
+use horizon_client::benchmark::{WORLD, check_world_owned};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -13,6 +14,15 @@ const FORMAT: u32 = 2;
 /// view reaches its render distance beyond it.
 const SPOTS_X: [i32; 2] = [-1112, -1086];
 const SPOTS_Z: [i32; 2] = [-564, -356];
+
+/// The world as taken out of the cache.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Taken {
+    /// The radius it already reaches, 0 for none.
+    pub(super) held: u32,
+    /// The radius it has yet to be generated out to.
+    pub(super) generate: Option<u32>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Meta {
@@ -49,33 +59,37 @@ impl Cache {
         (meta.format == FORMAT && meta.build == self.build && self.world().is_dir()).then_some(meta)
     }
 
-    /// Makes sure a world exists that reaches `radius`. `generate` fills the folder it is given
-    /// (holding the previous world when extending) out to the radius.
-    pub(super) fn ensure(
-        &self,
-        radius: u32,
-        generate: &mut dyn FnMut(u32, &Path) -> io::Result<WorldGeneration>,
-    ) -> io::Result<()> {
-        let meta = self.meta();
-        if meta.as_ref().is_some_and(|m| m.radius >= radius) {
-            return Ok(());
+    /// Moves the world to `dest`, inside `game_dir`'s saves, to be opened there and reach
+    /// `radius`. Without a usable world `dest` is left empty for the game to create.
+    pub(super) fn take(&self, game_dir: &Path, radius: u32) -> io::Result<Taken> {
+        check_world_owned(game_dir).map_err(io::Error::other)?;
+        let dest = game_dir.join("saves").join(WORLD);
+        // A run that never finished left it there.
+        remove_dir(&dest)?;
+        let held = self.meta().map_or(0, |m| m.radius);
+        if held > 0 {
+            move_dir(&self.world(), &dest)?;
         }
-        let staging = self.dir.join("staging");
-        fs::create_dir_all(&self.dir)?;
-        remove_dir(&staging)?;
-        if meta.is_some() {
-            copy_tree(&self.world(), &staging, &|_, _| true)?;
-        }
-        let generation = generate(radius, &staging)?;
+        Ok(Taken {
+            held,
+            generate: (held < radius).then_some(radius),
+        })
+    }
+
+    /// Takes back the world at `src`, which reaches `radius`; 0 throws it away.
+    pub(super) fn keep(&self, src: &Path, radius: u32) -> io::Result<()> {
         let _ = fs::remove_file(self.meta_path());
         remove_dir(&self.world())?;
-        fs::rename(&staging, self.world())?;
+        if radius == 0 {
+            return remove_dir(src);
+        }
+        move_dir(src, &self.world())?;
         write_json(
             &self.meta_path(),
             &Meta {
                 format: FORMAT,
                 build: self.build.clone(),
-                radius: generation.radius,
+                radius,
             },
         )
     }
@@ -91,6 +105,18 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Renames, or copies where `saves/` is on another disk.
+fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    copy_tree(from, to, &|_, _| true)?;
+    fs::remove_dir_all(from)
 }
 
 /// Whether a region (32 by 32 chunks) holds chunks a trial loads: those within its render
@@ -145,7 +171,6 @@ pub(super) fn copy_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     fn dir() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
@@ -154,24 +179,23 @@ mod tests {
     #[test]
     fn a_world_is_generated_again_only_to_reach_farther_or_for_another_build() {
         let root = dir();
-        let calls = RefCell::new(Vec::new());
-        let mut generate = |radius: u32, staging: &Path| {
-            calls.borrow_mut().push(radius);
-            fs::create_dir_all(staging)?;
-            Ok(WorldGeneration {
-                radius,
-                chunks: 0,
-                seconds: 0.0,
-            })
+        let game = root.path().join("game");
+        let saved = game.join("saves").join(WORLD);
+        let cache = Cache::new(&root.path().join("state"), "one");
+        let run = |cache: &Cache, radius| {
+            let taken = cache.take(&game, radius).unwrap();
+            fs::create_dir_all(&saved).unwrap();
+            cache
+                .keep(&saved, taken.generate.unwrap_or(taken.held))
+                .unwrap();
+            assert!(!saved.exists());
+            taken.generate
         };
-        let cache = Cache::new(root.path(), "one");
-        cache.ensure(16, &mut generate).unwrap();
-        cache.ensure(12, &mut generate).unwrap();
-        cache.ensure(32, &mut generate).unwrap();
-        Cache::new(root.path(), "two")
-            .ensure(16, &mut generate)
-            .unwrap();
-        assert_eq!(*calls.borrow(), [16, 32, 16]);
+        assert_eq!(run(&cache, 16), Some(16));
+        assert_eq!(run(&cache, 12), None);
+        assert_eq!(run(&cache, 32), Some(32));
+        let other = Cache::new(&root.path().join("state"), "two");
+        assert_eq!(run(&other, 16), Some(16));
     }
 
     #[test]

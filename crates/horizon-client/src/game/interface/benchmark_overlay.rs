@@ -65,8 +65,12 @@ impl Game<'_> {
             _ => false,
         };
         if stop {
-            // The trial folder and everything in it is thrown away by the supervisor.
-            std::process::exit(benchmark::STOPPED_EXIT);
+            if super::graphics_tuning::worker() {
+                // The trial folder and everything in it is thrown away by the supervisor.
+                std::process::exit(benchmark::STOPPED_EXIT);
+            }
+            benchmark::cancel();
+            return true;
         }
         false
     }
