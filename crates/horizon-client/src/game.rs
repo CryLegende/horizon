@@ -5704,8 +5704,11 @@ impl Game<'_> {
             horizon_client::spans::time("tick_item_frames", || self.tick_item_frames());
             self.tick_explicit_knots();
             self.tick_summoned_eyes();
-            // Each vehicle, stand, rocket, TNT and orb handles its portal as its own tick opens.
-            span("vehicle_portals", || self.handle_vehicle_portals());
+            // Ordered items can move as early as the vehicles.
+            span("vehicle_portals", || {
+                self.handle_vehicle_portals();
+                self.handle_end_gateway_portals();
+            });
             self.ordered_before(ordered_tick::Batch::ArmorStands)?;
             // Stands an earlier-joined shulker can reach wait for the mobs
             // below, so its lid push lands before they travel, as in
@@ -5737,18 +5740,8 @@ impl Game<'_> {
             });
         }
         if running {
-            horizon_client::spans::time("entity_portals", || {
-                self.handle_entity_portals();
-                self.handle_end_gateway_portals();
-            });
-            self.ordered_before(ordered_tick::Batch::Items)?;
-            let original_item_moves =
-                horizon_client::spans::time("tick_items", || self.tick_items());
-            if self.remote.is_none() {
-                span("hoppers_catch_items", || {
-                    self.hoppers_catch_items(&original_item_moves)
-                });
-            }
+            horizon_client::spans::time("entity_portals", || self.handle_entity_portals());
+            self.items_before_mobs()?;
             // Merged, burnt, despawned or picked up.
             span("mods_leaves_flush", || self.native_leaves_flush());
             span("mods_joins_flush", || self.native_joins_flush(false, 0));

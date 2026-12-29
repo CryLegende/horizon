@@ -3379,8 +3379,9 @@ impl Game<'_> {
         self.tick_item_frames();
         self.tick_explicit_knots();
         self.tick_summoned_eyes();
-        // Each vehicle, stand, rocket, TNT and orb handles its portal as its own tick opens, as in `tick_world`.
+        // Ordered items can move as early as the vehicles, as in `tick_world`.
         self.handle_vehicle_portals();
+        self.handle_end_gateway_portals();
         self.ordered_before(super::ordered_tick::Batch::ArmorStands)?;
         let late_stands = self.late_armor_stand_joins();
         self.ordered.hold_after_late_stands(&late_stands);
@@ -3401,10 +3402,7 @@ impl Game<'_> {
         self.tick_rockets();
         self.tick_ominous_item_spawners();
         self.handle_entity_portals();
-        self.handle_end_gateway_portals();
-        self.ordered_before(super::ordered_tick::Batch::Items)?;
-        let original_item_moves = self.tick_items();
-        self.hoppers_catch_items(&original_item_moves);
+        self.items_before_mobs()?;
         self.native_leaves_flush();
         self.native_joins_flush(false, 0);
         self.touch_arrows();

@@ -1,9 +1,9 @@
-//! PURPOSE: ticks experience orbs, primed TNT and falling blocks in the order
+//! PURPOSE: ticks items, experience orbs, primed TNT and falling blocks in the order
 //! they joined the level, between the other kinds' batches.
 //! WHY: `ServerLevel.tick` ticks every entity in join order, one kind among
-//! the rest; these three used to tick as three fixed batches (orbs after the
-//! mobs, falling blocks and TNT after the gateways), so a TNT that joined
-//! before a boat blew up after the boat moved (#6509, tick order slice 2).
+//! the rest. A fixed item batch between the carts and the mobs split a
+//! cart from its rider (#31029), just as a fixed TNT batch let a boat move
+//! before an earlier TNT blew up (#6509).
 //! REFS: vanilla `ServerLevel.tick` (`entityTickList.forEach`),
 //! `EntityTickList`; `join_seq.rs`; `tools/test_tick_order_parity.py`.
 //! LOGS: none. READS-BY: `Game::tick_world`, `tick_mobs`.
@@ -15,7 +15,7 @@ use horizon_client::random_source;
 use horizon_core::geometry::Vec3;
 use horizon_core::random::RandomSource as _;
 
-/// What this tick has ticked of the three kinds.
+/// Progress through this level's ordered entity turns.
 #[derive(Default, Clone)]
 pub(super) struct OrderedTicks {
     /// Joins at or above this started after the tick began; they tick next tick.
@@ -32,6 +32,8 @@ pub(super) struct OrderedTicks {
     /// The earliest waiting armor stand's join this tick, or [`JoinSeq::MAX`]
     /// when none waits. Projectiles at or after it tick after those stands.
     late_stand_cut: Option<JoinSeq>,
+    /// Adjacent item turns share the level's merge index and movements.
+    pub(super) items: super::item_entities::ItemTurns,
     /// The orbs' lava random, made on first use.
     lava_random: Option<horizon_core::random::LegacyRandom>,
     unsimulated: Option<super::native_ticks::TickRound>,
@@ -48,8 +50,7 @@ pub(super) struct OrderedTicks {
     pub(super) falling_ticked: Vec<(u32, JoinSeq)>,
 }
 
-/// `EntityTickList` beyond the join order, for one level's orbs, primed TNT
-/// and falling blocks.
+/// Changes to one level's `EntityTickList` after the entities join.
 #[derive(Default, Clone)]
 pub(super) struct TickRestarts {
     /// The entities (by join number) in chunks that do not tick entities,
@@ -115,7 +116,6 @@ pub(super) enum Batch {
     Carts,
     Tridents,
     Rockets,
-    Items,
     Mobs,
     Projectiles,
     /// The general rows tick last of the kinds (`general/tick.rs`): a slot
@@ -126,7 +126,7 @@ pub(super) enum Batch {
 }
 
 impl Batch {
-    const COUNT: usize = 9;
+    const COUNT: usize = 8;
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +162,7 @@ impl Game<'_> {
                 .map(|i| game.tnts[i].position)
                 .or_else(|| game.falling.locate(join).map(|i| game.falling[i].position))
                 .or_else(|| game.orbs.locate(join).map(|i| game.orbs[i].position))
+                .or_else(|| game.dropped.locate(join).map(|i| game.dropped[i].position))
                 .or_else(|| game.others.locate(join).map(|i| game.others[i].position))
         };
         let idle = std::mem::take(&mut self.ordered.restarts.idle);
@@ -199,12 +200,42 @@ impl Game<'_> {
 
     /// `onTickingEnd`: the entity that joined as `join` is in a chunk that
     /// does not tick entities, out of the tick order until it ticks again.
-    fn went_idle(&mut self, join: JoinSeq) {
+    pub(super) fn went_idle(&mut self, join: JoinSeq) {
         let restarts = &mut self.ordered.restarts;
         if !restarts.idle.contains_key(&join) {
             restarts.idle_clock += 1;
             restarts.idle.insert(join, restarts.idle_clock);
         }
+    }
+
+    /// `ServerLevel.tickPassenger` runs the riders at their root's turn.
+    /// Counting a passenger's own join here can hold an earlier item behind
+    /// its vehicle, or let a later one between the vehicle and its rider.
+    fn first_mob_turn(&self) -> Option<JoinSeq> {
+        if self.dropped.is_empty() || (self.boats.is_empty() && self.carts.is_empty()) {
+            return self.mobs.min_join();
+        }
+        // Only a ride needs the parent and join lookups. Keep the lists in
+        // their original order for the actual vehicle and mob ticks.
+        let mut rides = None;
+        self.mobs
+            .iter()
+            .map(|mob| {
+                let Some(parent) = mob.extra.mount else {
+                    return mob.join;
+                };
+                let turns = rides.get_or_insert_with(|| {
+                    self.carts
+                        .iter()
+                        .map(|c| (c.id, (c.join, None)))
+                        .chain(self.boats.iter().map(|b| (b.id, (b.join, None))))
+                        .chain(self.mobs.iter().map(|m| (m.id, (m.join, m.extra.mount))))
+                        .collect::<horizon_client::fast_hash::FxHashMap<_, _>>()
+                });
+                let root = super::pick_entity::root_with_parents(parent, &|id| turns.get(&id)?.1);
+                turns.get(&root).map_or(mob.join, |&(join, _)| join)
+            })
+            .min()
     }
 
     /// A level tick starts: what has joined so far ticks this tick.
@@ -220,12 +251,11 @@ impl Game<'_> {
             self.carts.min_join(),
             self.tridents.min_join(),
             self.rockets.min_join(),
-            self.dropped.min_join(),
-            self.mobs.min_join(),
+            self.first_mob_turn(),
             self.creatures.projectiles.min_join(),
             self.resident_entities.general.rows.min_join(),
         ];
-        // A batch ticks whole, so an entity of the three kinds goes after the
+        // A batch ticks whole, so an ordered entity goes after the
         // last batch that holds anything that joined before it.
         let mut suffix_min = [JoinSeq::MAX; Batch::COUNT];
         let mut lowest = JoinSeq::MAX;
@@ -233,9 +263,13 @@ impl Game<'_> {
             lowest = lowest.min(first.unwrap_or(JoinSeq::MAX));
             *slot = lowest;
         }
+        let born = JoinSeq::upcoming();
+        let mut items = std::mem::take(&mut self.ordered.items);
+        items.start(self, born, suffix_min[Batch::Mobs as usize]);
         self.ordered = OrderedTicks {
             announced: self.ordered.announced,
-            born: JoinSeq::upcoming(),
+            born,
+            items,
             done: None,
             suffix_min,
             late_stand_cut: None,
@@ -247,8 +281,8 @@ impl Game<'_> {
         };
     }
 
-    /// Ticks, one at a time in join order, every orb, primed TNT and falling
-    /// block that joined before `cut` and has not ticked this tick.
+    /// Tick the ordered entities that joined before `cut` and have not yet
+    /// ticked this tick, in join order.
     pub(super) fn run_ordered_ticks(&mut self, cut: JoinSeq, late: bool) -> Result<()> {
         let _span = horizon_client::spans::guard("ordered_ticks");
         // A landing falling block sends each player tracking it a packet: they reach a player's
@@ -320,6 +354,9 @@ impl Game<'_> {
         // Where the next falling block stands: they tick in join order.
         let mut next_falling = 0;
         for (key, kind, join) in pending.drain(..) {
+            if !late {
+                self.tick_items_before(key, &mut obstacles);
+            }
             // The furthest join ticked: the late pass's earlier joins do not
             // move it back over an orb that ticked before them.
             self.ordered.done = Some(self.ordered.done.map_or(key, |d| d.max(key)));
@@ -575,6 +612,9 @@ impl Game<'_> {
                 }
             }
         }
+        if !late {
+            self.tick_items_before(cut, &mut obstacles);
+        }
         self.ordered.unsimulated = unsimulated_round;
         if let Some(r) = round {
             self.native_tick_post_batch(r);
@@ -587,7 +627,7 @@ impl Game<'_> {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Before a batch of another kind ticks: the three kinds' entities that
+    /// Before a batch of another kind ticks: the ordered entities that
     /// joined before everything still to tick in the batches from this one on.
     pub(super) fn ordered_before(&mut self, batch: Batch) -> Result<()> {
         let cut = self.ordered.suffix_min[batch as usize];
@@ -606,9 +646,21 @@ impl Game<'_> {
         self.run_ordered_ticks(cut, false)
     }
 
+    /// The ordinary pickup point. If no other batch remains, finish the
+    /// items here, even when the next batch's cut would skip the walk.
+    pub(super) fn items_before_mobs(&mut self) -> Result<()> {
+        let cut = self.ordered.suffix_min[Batch::Mobs as usize];
+        if cut != JoinSeq::MAX || self.ordered.items.due_before(cut) {
+            self.run_ordered_ticks(cut, false)?;
+        }
+        self.finish_item_turns(false);
+        Ok(())
+    }
+
     /// Drains the remaining ordered ticks and fires batch hooks for unnamed unsimulated entities.
     pub(super) fn finish_ordered_ticks(&mut self) -> Result<()> {
         self.run_ordered_ticks(JoinSeq::MAX, false)?;
+        self.finish_item_turns(true);
         self.tick_unsimulated_others();
         Ok(())
     }

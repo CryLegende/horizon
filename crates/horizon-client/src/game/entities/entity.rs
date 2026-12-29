@@ -2416,6 +2416,12 @@ macro_rules! nonliving_ground {
 
 impl Entity for ItemEntity {
     nonliving_ground!();
+    fn ticks_after_projectiles(&self) -> bool {
+        true
+    }
+    fn portal_opens_tick(&self) -> bool {
+        true
+    }
     fn set_position(&mut self, position: Vec3) {
         ItemEntity::set_position(self, position);
     }
