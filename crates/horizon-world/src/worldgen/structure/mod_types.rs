@@ -1,10 +1,10 @@
 //! Structure types a mod registers (vanilla's `StructureType` with its own
 //! `Structure.findGenerationPoint` and `StructurePiece`s), handed over once at
 //! startup and looked up by `StructureRegistry::new` before `Unsupported`. The
-//! game keeps the one piece mechanism it has (`Piece::Legacy`): a mod type's
-//! pieces are legacy pieces behind an adapter, so the start cache, the saving,
-//! the cross-chunk placement and the beardifier treat them like a fortress
-//! piece's. Runs on the worldgen worker threads, so a type keeps no mutable
+//! game keeps assembled pieces as `Piece::Pool` and a mod type's own pieces
+//! as `Piece::Legacy` behind an adapter. Both use the start cache, saving,
+//! cross-chunk placement and beardifier. Runs on worldgen worker threads,
+//! so a type keeps no mutable
 //! state and its contexts carry no `Host`.
 use super::legacy::LegacyPiece;
 use super::start::StartContext;
@@ -24,19 +24,27 @@ pub trait ModStructureType: Send + Sync {
     /// Prepare a definition once at load. The game owns the JSON-to-NBT boundary.
     fn prepare_config(&self, config: &serde_json::Value) -> Result<Arc<Tag>, String>;
     /// `Structure.findGenerationPoint` with `generatePieces`: the start
-    /// position and at least one piece for `chunk`, or none for "no start
-    /// here". The placement checks stay the game's own: the set's spacing, the
+    /// position and any additional pieces after those in `generation`, or none
+    /// for "no start here". The placement checks stay the game's own: the set's spacing, the
     /// structure's biomes and its `terrain_adaptation`.
     fn find_generation_point(
         &self,
         context: &mut dyn StartContext,
-        resources: &super::StructureResources,
+        generation: super::start::JigsawGeneration<'_>,
         chunk: ChunkPos,
         // Converted once and retained by the loaded structure definition.
         config: &Arc<Tag>,
         // Seeded as vanilla seeds it for the chunk (`setLargeFeatureSeed`).
         random: &mut WorldgenRandom<LegacyRandom>,
     ) -> Option<([i32; 3], Vec<Box<dyn LegacyPiece>>)>;
+    /// `Structure.afterPlace` when a pool piece leads the start.
+    fn after_place(
+        &self,
+        _context: &mut super::legacy::PieceContext<'_>,
+        _pieces: &[horizon_core::bounding_box::BoundingBox],
+    ) -> super::legacy::Result<()> {
+        Ok(())
+    }
     /// The `StructurePieceType` loader (`StructurePieceType.load`): a saved
     /// piece back exactly as it was saved. There is no rebuild-from-seed
     /// fallback: every piece type has its loader.
@@ -45,6 +53,12 @@ pub trait ModStructureType: Send + Sync {
         registry: &crate::registry::BlockRegistry,
         tag: &Compound,
     ) -> Option<Box<dyn LegacyPiece>>;
+}
+
+impl std::fmt::Debug for dyn ModStructureType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ModStructureType")
+    }
 }
 
 /// The installed types, `modid:tower` → type. Set once, before any world opens
@@ -112,7 +126,7 @@ mod tests {
         fn find_generation_point(
             &self,
             _context: &mut dyn StartContext,
-            _resources: &super::super::StructureResources,
+            _generation: super::super::start::JigsawGeneration<'_>,
             chunk: ChunkPos,
             _config: &Arc<Tag>,
             _random: &mut WorldgenRandom<LegacyRandom>,

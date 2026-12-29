@@ -344,6 +344,7 @@ mod tests {
             pieces_bounding_box,
             has_settling_piece,
             has_piece_beardifier: false,
+            pool_owner: None,
         };
         let kernel = json!({"kernel_size": 24, "kernel_distance": 24, "top": "carve",
             "bottom": "none", "bottom_offset": -1});
