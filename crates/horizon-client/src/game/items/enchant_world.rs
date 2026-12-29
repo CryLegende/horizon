@@ -385,6 +385,8 @@ impl Game<'_> {
         }) else {
             return;
         };
+        // A block update can remove a projectile before the event is posted.
+        let event = event.and_then(|id| self.enchantment_event_source(target).map(|ctx| (id, ctx)));
         let [x, y, z] = pos;
         let changed = self.with_level(|b, level, ticks| {
             b.set_block(
@@ -398,19 +400,37 @@ impl Game<'_> {
         if self.process_level_events().is_err() || !changed {
             return;
         }
-        if let Some(event) = event {
-            // Level.gameEvent(entity, event, pos) supplies the entity alone.
-            let ctx = match target {
-                Target::Player => self.player_context(None),
-                Target::Mob(id) => self.who_context(Some(Who::Mob(id)), None),
-                Target::Stand(id)
-                | Target::Projectile(id)
-                | Target::Rocket(id)
-                | Target::Trident(id) => self.entity_event_context(id, None),
-                _ => return,
-            };
+        if let Some((event, ctx)) = event {
             self.post_game_event(event, pos.map(|v| f64::from(v) + 0.5), ctx);
         }
+    }
+
+    /// Level.gameEvent(entity, event, pos) supplies the entity alone. For a
+    /// projectile, the vibration records its shooter too.
+    fn enchantment_event_source(&mut self, target: Target) -> Option<sculk::Context> {
+        Some(match target {
+            Target::Player => self.player_context(None),
+            Target::Mob(id) => self.mob_context(id, None),
+            Target::Stand(id) => self.entity_event_context(id, None),
+            Target::Projectile(id) => {
+                let p = self.creatures.projectiles.iter().find(|p| p.id == id)?;
+                self.projectile_event_context(id, p.owner, p.guest)
+            }
+            Target::Rocket(id) => {
+                let r = self.rockets.iter().find(|r| r.id == id)?;
+                self.projectile_event_context(id, r.owner, r.guest)
+            }
+            Target::Trident(id) => {
+                let t = self.tridents.iter().find(|t| t.id == id)?;
+                let owner = t
+                    .guest
+                    .and_then(|conn| self.lan.as_ref()?.hub.guest(conn))
+                    .map(|_| Who::Player)
+                    .or_else(|| t.owner_uuid.and_then(|uuid| self.who_by_uuid(uuid)));
+                self.projectile_event_context(id, owner, t.guest)
+            }
+            _ => return None,
+        })
     }
 
     fn enchantment_particle(

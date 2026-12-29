@@ -2,4 +2,5 @@
 # PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::enchant_world_tests::arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit lib daily resources
 horizon-client game::enchant_world_tests::location_effects_update_one_block_and_post_only_successful_changes lib daily resources
+horizon-client game::enchant_world_tests::projectile_spawned_block_event_keeps_the_arrow_and_shooter lib daily resources
 horizon-client game::enchant_world_tests::tick_function_runs_as_the_wearer_at_its_feet_and_restores_permissions lib daily resources

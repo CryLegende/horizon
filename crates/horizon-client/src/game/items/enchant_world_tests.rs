@@ -178,3 +178,47 @@ fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
         },
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn projectile_spawned_block_event_keeps_the_arrow_and_shooter() {
+    use horizon_client::containers::BlockEntity;
+    use horizon_client_core::who::EventSource;
+    with_pack(
+        json!({"projectile_spawned":[{"effect":{
+            "type":"replace_block","offset":[-1,-1,0],
+            "block_state":{"id":"minecraft:gold_block"},"trigger_game_event":"block_place"
+        }}]}),
+        |game| {
+            game.sculk_prepare();
+            let sensor = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:sculk_sensor")
+                .unwrap();
+            game.world.set(1, 64, 1, sensor).unwrap();
+            game.sculk_sync_index();
+            let mut arrow = Projectile::new(
+                ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                Vec3::new(6.5, 65.0, 1.5),
+                Some(Who::Player),
+            );
+            arrow.arrow.as_mut().unwrap().fired_from_weapon = Some(enchanted("minecraft:bow"));
+            let id = game.spawn_projectile(arrow, &ItemStack::new("minecraft:arrow", 1));
+            assert!(game.run_command("execute if block 5 64 1 gold_block"));
+            let Some(BlockEntity::Sculk(sensor)) = game.world.block_entities.get(&(1, 64, 1))
+            else {
+                panic!("sensor missing");
+            };
+            let (heard, _) = sensor.vibration.selector.current.unwrap();
+            assert_eq!(heard.event, "minecraft:block_place");
+            assert_eq!(heard.source, Some(EventSource::Entity(id)));
+            assert_eq!(heard.owner, Some(Who::Player));
+        },
+    );
+}
