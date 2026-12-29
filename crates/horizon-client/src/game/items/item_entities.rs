@@ -620,6 +620,7 @@ impl Game<'_> {
             }
             if discarded && item.health <= 0 {
                 // Step damage destroyed the moving item before its inside walk.
+                may_remove = true;
                 removed[i] = true;
                 if provenance && !fake_item {
                     gone.push((Destroy::Damage, item.id, item.stack.clone()));
