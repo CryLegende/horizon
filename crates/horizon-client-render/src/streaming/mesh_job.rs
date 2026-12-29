@@ -48,7 +48,7 @@ pub(super) fn mesh_section(
         looks: settings.looks || settings.ray_looks,
         zoom: settings.zoom,
         blend_radius: settings.blend_radius,
-        smooth_lighting: settings.smooth_lighting,
+        smooth_lighting: settings.smooth_lighting && !(merge && settings.flat_distant_light),
         cutout_leaves: settings.cutout_leaves && !settings.distant,
         opaque_ice: settings.opaque_ice,
         translucent_layers: &settings.translucent_layers,
@@ -105,6 +105,7 @@ impl Streaming {
                 && !self.ray_looks
                 && packed::packing()
                 && packed::greedy_decodable(),
+            flat_distant_light: self.distant_detail.flat_light,
         }
     }
 }
@@ -171,6 +172,7 @@ mod tests {
             defer: false,
             distant,
             merge_distant: false,
+            flat_distant_light: false,
         }
     }
 
@@ -287,8 +289,8 @@ mod tests {
         assert_eq!(mesh.solid.len() / 4, 6);
     }
 
-    /// The colours of a distant section's vertices are the full section's: a block on a floor
-    /// shades the corners around it.
+    /// The colours of a distant section's vertices are the full section's (a block on a floor
+    /// shades the corners around it) unless its light is set flat.
     #[test]
     #[ignore = "daily"]
     fn a_distant_section_keeps_smooth_lighting() {
@@ -302,9 +304,10 @@ mod tests {
         let stone = context.assets.registry.default_state("minecraft:stone");
         column.set(5, BASE + 1, 5, stone.unwrap().0);
         let empty = Chunk::empty(1, 0);
-        let shades = |distant| {
+        let shades = |distant, flat_distant_light| {
             let settings = MeshSettings {
                 merge_distant: true,
+                flat_distant_light,
                 ..settings(true, distant)
             };
             let mesh = mesh(&context, &settings, &column, &empty);
@@ -312,7 +315,8 @@ mod tests {
                 .map(|v| v.color)
                 .collect::<std::collections::BTreeSet<_>>()
         };
-        assert_eq!(shades(true), shades(false));
+        assert_eq!(shades(true, false), shades(false, false));
+        assert_ne!(shades(true, true), shades(false, true));
     }
 
     /// A floor of dark stone under the open sky, and what is meshed when a client mod has the

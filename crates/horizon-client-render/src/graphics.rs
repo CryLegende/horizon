@@ -1066,6 +1066,8 @@ pub struct Graphics {
     pub dither_cutout_mips: bool,
     /// Sections past this many chunks mesh with less detail ([`SIMPLE_DISTANT_STEPS`]); 0 is off.
     pub simple_distant_chunks: u32,
+    /// Those sections keep Smooth Lighting; off lights them flat, which merges more faces.
+    pub simple_distant_smooth_lighting: bool,
     /// Signs, banners and item frames past this many blocks draw with less detail
     /// ([`SIMPLE_DECORATION_STEPS`]); 0 is off.
     pub simple_distant_decorations: u32,
@@ -1201,6 +1203,7 @@ impl Default for Graphics {
             animated_textures: true,
             dither_cutout_mips: false,
             simple_distant_chunks: 0,
+            simple_distant_smooth_lighting: true,
             simple_distant_decorations: 0,
             simple_distant_mobs: 0,
             present_mode: PresentMode::Auto,
@@ -1373,6 +1376,9 @@ impl Graphics {
                         g.simple_distant_chunks = chunks;
                     }
                 }
+                "simpleDistantSmoothLighting" => {
+                    g.simple_distant_smooth_lighting = flag(g.simple_distant_smooth_lighting)
+                }
                 "simpleDistantDecorations" => {
                     let blocks = number(g.simple_distant_decorations);
                     if SIMPLE_DECORATION_STEPS.contains(&blocks) {
@@ -1492,7 +1498,7 @@ impl Graphics {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "settingsVersion:1\npreset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nentityCullingPrecheck:{}\nparticleCulling:{}\nleafCulling:{}\nopaqueIce:{}\ngreedyMeshing:{}\nblockEntityCacheShulkerBoxes:{}\nblockEntityCacheSigns:{}\nblockEntityCacheDecoratedPots:{}\nblockEntityCacheBells:{}\nblockEntityCacheChests:{}\nblockEntityCacheBanners:{}\nblockEntityCacheCopperGolemStatues:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\npbrBudgetMiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\nditherCutoutMips:{}\nsimpleDistantChunks:{}\nsimpleDistantDecorations:{}\nsimpleDistantMobs:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\ndynamicResolution:{}\ntargetFps:{}\nfxaa:{}\ntaa:{}\nupscaling:{}\nupscalingSharpness:{}\nscreenshotQuality:{}\nframeGeneration:{}\nhdr:{}\nhdrPaperWhite:{}\nhdrPeak:{}\nhdrBlackLevel:{}\nhdrUiNits:{}\nhdrColorBoost:{}\nhdrLook:{}\nbatteryMode:{}\nshadowCache:{}\nrayTracing:{}\ngraphicsApi:{}\npickedShaderPack:{}\nbatchTranslucent:{}\ngpuCulling:{}\nparallelTick:{}\n",
+            "settingsVersion:1\npreset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nentityCullingPrecheck:{}\nparticleCulling:{}\nleafCulling:{}\nopaqueIce:{}\ngreedyMeshing:{}\nblockEntityCacheShulkerBoxes:{}\nblockEntityCacheSigns:{}\nblockEntityCacheDecoratedPots:{}\nblockEntityCacheBells:{}\nblockEntityCacheChests:{}\nblockEntityCacheBanners:{}\nblockEntityCacheCopperGolemStatues:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\npbrBudgetMiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\nditherCutoutMips:{}\nsimpleDistantChunks:{}\nsimpleDistantSmoothLighting:{}\nsimpleDistantDecorations:{}\nsimpleDistantMobs:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\ndynamicResolution:{}\ntargetFps:{}\nfxaa:{}\ntaa:{}\nupscaling:{}\nupscalingSharpness:{}\nscreenshotQuality:{}\nframeGeneration:{}\nhdr:{}\nhdrPaperWhite:{}\nhdrPeak:{}\nhdrBlackLevel:{}\nhdrUiNits:{}\nhdrColorBoost:{}\nhdrLook:{}\nbatteryMode:{}\nshadowCache:{}\nrayTracing:{}\ngraphicsApi:{}\npickedShaderPack:{}\nbatchTranslucent:{}\ngpuCulling:{}\nparallelTick:{}\n",
             self.preset.name(),
             self.lod_distance,
             self.far_detail.name(),
@@ -1520,6 +1526,7 @@ impl Graphics {
             bool_text(self.animated_textures),
             bool_text(self.dither_cutout_mips),
             self.simple_distant_chunks,
+            bool_text(self.simple_distant_smooth_lighting),
             self.simple_distant_decorations,
             self.simple_distant_mobs,
             self.present_mode.name(),
@@ -1943,6 +1950,7 @@ mod tests {
             animated_textures: false,
             dither_cutout_mips: true,
             simple_distant_chunks: 48,
+            simple_distant_smooth_lighting: false,
             simple_distant_decorations: 16,
             simple_distant_mobs: 32,
             present_mode: PresentMode::Mailbox,

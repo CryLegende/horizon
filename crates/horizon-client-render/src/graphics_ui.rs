@@ -138,6 +138,7 @@ pub enum H {
     AnimatedTextures,
     DitherCutoutMips,
     SimpleDistantChunks,
+    SimpleDistantLighting,
     SimpleDistantDecorations,
     SimpleDistantMobs,
     PresentMode,
@@ -536,7 +537,12 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::SimpleDistantChunks,
                             Medium,
-                            "Farther chunks lose small plants, see-through leaves and soft lighting.",
+                            "Farther chunks lose small plants and see-through leaves.",
+                        ),
+                        h(
+                            H::SimpleDistantLighting,
+                            Medium,
+                            "Simplified chunks keep soft shading. Off lights them flat, for more FPS.",
                         ),
                         h(
                             H::SimpleDistantDecorations,
@@ -1133,17 +1139,21 @@ impl H {
             H::Weather => labelled("Weather", on_off(g.weather)),
             H::AnimatedTextures => labelled("Animated Textures", on_off(g.animated_textures)),
             H::DitherCutoutMips => labelled("Distant Plant Dither", on_off(g.dither_cutout_mips)),
+            H::SimpleDistantLighting => labelled(
+                "Distant Smooth Lighting",
+                on_off(g.simple_distant_smooth_lighting),
+            ),
             H::SimpleDistantChunks => match g.simple_distant_chunks {
-                0 => labelled("Simple Distant Chunks", "Off"),
-                n => labelled("Simple Distant Chunks", lang::tr("%s chunks", &[&n])),
+                0 => labelled("Simplify Chunks Past", "Never"),
+                n => labelled("Simplify Chunks Past", lang::tr("%s chunks", &[&n])),
             },
             H::SimpleDistantDecorations => match g.simple_distant_decorations {
-                0 => labelled("Simple Distant Decorations", "Off"),
-                n => labelled("Simple Distant Decorations", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Decorations Past", "Never"),
+                n => labelled("Simplify Decorations Past", lang::tr("%s blocks", &[&n])),
             },
             H::SimpleDistantMobs => match g.simple_distant_mobs {
-                0 => labelled("Simple Distant Mobs", "Off"),
-                n => labelled("Simple Distant Mobs", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Mobs Past", "Never"),
+                n => labelled("Simplify Mobs Past", lang::tr("%s blocks", &[&n])),
             },
             H::PresentMode => labelled("Present Mode", g.present_mode.label()),
             H::Pacing => labelled(
@@ -1332,6 +1342,9 @@ impl H {
             H::AnimatedTextures => g.animated_textures = !g.animated_textures,
             H::DynamicResolution => g.dynamic_resolution = !g.dynamic_resolution,
             H::DitherCutoutMips => g.dither_cutout_mips = !g.dither_cutout_mips,
+            H::SimpleDistantLighting => {
+                g.simple_distant_smooth_lighting = !g.simple_distant_smooth_lighting
+            }
             H::PresentMode => g.present_mode = step(&PresentMode::ALL, g.present_mode, back),
             // Off, FXAA, TAA, and 4x MSAA where the renderer can draw it.
             H::Antialiasing => {
@@ -1476,6 +1489,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "animatedTextures" => H::AnimatedTextures,
         "ditherCutoutMips" => H::DitherCutoutMips,
         "simpleDistantChunks" => H::SimpleDistantChunks,
+        "simpleDistantSmoothLighting" => H::SimpleDistantLighting,
         "simpleDistantDecorations" => H::SimpleDistantDecorations,
         "simpleDistantMobs" => H::SimpleDistantMobs,
         "presentMode" => H::PresentMode,
@@ -1723,6 +1737,7 @@ impl Item {
             Item::Horizon(H::AnimatedTextures) => g.animated_textures,
             Item::Horizon(H::DynamicResolution) => g.dynamic_resolution,
             Item::Horizon(H::DitherCutoutMips) => g.dither_cutout_mips,
+            Item::Horizon(H::SimpleDistantLighting) => g.simple_distant_smooth_lighting,
             Item::Horizon(H::BatteryMode) => g.battery,
             Item::Horizon(H::ShadowCache) => g.shadow_cache,
             Item::Horizon(H::TranslucentBatching) => {
@@ -1807,6 +1822,7 @@ impl Item {
                         | H::Pacing
                         | H::PresentMode
                         | H::SimpleDistantChunks
+                        | H::SimpleDistantLighting
                         | H::Workers
                         | H::ParallelTick
                         | H::FrameGeneration

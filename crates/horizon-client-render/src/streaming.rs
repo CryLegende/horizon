@@ -366,6 +366,8 @@ struct MeshSettings {
     distant: bool,
     /// Distant sections may be merged: every reader of the mesh takes merged quads.
     merge_distant: bool,
+    /// Light those merged distant sections flat ([`DistantDetail::flat_light`]).
+    flat_distant_light: bool,
 }
 enum Job {
     /// A chunk to read or generate, and the [`Tenure::since`] it is read under.
@@ -1490,7 +1492,7 @@ pub struct Streaming {
     pub block_layers: Arc<crate::mesher::BlockLayerTable>,
     /// What the mesher does with leaf faces inside a canopy (`LeafCullingMode`).
     pub leaf_culling: LeafCullingMode,
-    /// The Simple Distant Chunks setting and the columns it applies to.
+    /// The Simplify Chunks Past setting and the columns it applies to.
     pub distant_detail: DistantDetail,
     /// Incremental relighting of block edits on lit chunks (see `light::relight`).
     light_tables: Arc<LightTables>,
@@ -2465,6 +2467,7 @@ impl Streaming {
         s.opaque_ice = self.opaque_ice;
         s.leaf_culling = self.leaf_culling;
         s.distant_detail.from = self.distant_detail.from;
+        s.distant_detail.flat_light = self.distant_detail.flat_light;
         s.mesh = self.mesh;
         s.remote = self.remote;
         // A region's streamer keeps its columns by the level's alias, as this one does.
@@ -8150,6 +8153,7 @@ mod tests {
             defer: false,
             distant: false,
             merge_distant: false,
+            flat_distant_light: false,
         }
     }
 

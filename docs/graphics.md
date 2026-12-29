@@ -76,7 +76,7 @@ Every preset also turns on the optimizations that leave the picture as it is: as
 | | hide block-break particles, dynamic lights, fullbright, Better Grass ([extras.md](extras.md)) | `horizon-extras.txt` |
 | | sky, fog, weather, animated textures, distant plant dither (`ditherCutoutMips`, off by default: cutouts from 64 texels up) | `horizon-graphics.txt` |
 | Performance | chunk builder | `options.txt` |
-| | battery mode, far detail, LOD disk cache, simple distant chunks ([below](#simple-distant-chunks)), chunk updates and upload budget per frame, worker threads, cave culling, GPU culling, entity and particle culling modes, leaf culling, opaque ice, greedy meshing | `horizon-graphics.txt` |
+| | battery mode, far detail, LOD disk cache, Simplify Chunks Past ([below](#simplify-chunks-past)), chunk updates and upload budget per frame, worker threads, cave culling, GPU culling, entity and particle culling modes, leaf culling, opaque ice, greedy meshing | `horizon-graphics.txt` |
 | Shaders | **Shader Packs...**: the list of shader packs, [Horizon's `.hshader` ones](shaders.md) and classic `shaders/` folder ones, and the picked pack's options; shadow cache; ray tracing (Auto, On, Off) | `horizon-graphics.txt`, the pack's own options file |
 | Advanced | graphics API, terrain pipeline, translucent batching, and the block-entity caches (shulker boxes, signs, decorated pots, bells, chests, banners, copper golem statues) | `horizon-graphics.txt` |
 | HDR | HDR, calibration, black level, peak brightness, paper white, UI brightness, look | `horizon-graphics.txt` |
@@ -150,9 +150,9 @@ Hidden and Hollow also cover the side faces two mangrove roots share. Vanilla sk
 
 A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and a full collision shape. Glass, water, slabs, stairs, chests and unknown or partial models are not opaque neighbours, so they always expose a leaf. Missing chunks, missing sections, the column's Y limits, section boundaries and the mask's outer shell are unknown rather than assumed to continue, so nothing is hidden at an edge the worker cannot see (or that the neighbouring section may not have meshed yet). Replacing vanilla leaf textures or their sampling metadata keeps every mode available. The holes in a texture affect how much of the canopy you see through it, so try **Off** if a pack looks too sparse or dense. A pack that replaces leaf blockstates or models, overrides unknown leaf assets, filters leaf assets, applies connected textures to leaves or cannot be inspected disables leaf culling, mangrove roots included. A pack that changes only the roots keeps the selected mode.
 
-## Simple distant mobs
+## Simplify Mobs Past
 
-**Simple Distant Mobs** (Performance, under Far Detail; a slider from Off to 64 blocks, off by default) draws mobs and other players past that distance with less detail: **past it you don't see what another player or a mob holds, or the armour it wears.** It is stored as `simpleDistantMobs` in `horizon-graphics.txt`, and no preset changes it. It only changes drawing.
+**Simplify Mobs Past** (Performance, under Far Detail; a slider from Never to 64 blocks, Never by default) draws mobs and other players past that distance with less detail: **past it you don't see what another player or a mob holds, or the armour it wears.** It is stored as `simpleDistantMobs` in `horizon-graphics.txt`, and no preset changes it. It only changes drawing.
 
 - A far mob is posed once in four frames, a quarter of them each frame. Its limbs and head hold that pose in between, while it still moves and turns every frame. Light and texture changes can be three frames late.
 - Its armour and held items are not drawn, nor another player's armour, ears, shoulder parrots and stuck arrows. What makes a mob look like itself stays: wool, markings, a slime's outer shell, glowing eyes, clothing, saddles, a horse's or wolf's body armour, a llama's carpet, capes and elytra.
@@ -161,20 +161,22 @@ A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and
 
 A mob is near again once it is four blocks inside the distance.
 
-## Simple distant decorations
+## Simplify Decorations Past
 
-**Simple Distant Decorations** (Performance, under Far Detail; a slider of Off, 8, 16, 24, 32 or 48 blocks, off by default) draws decorations past that distance with less detail: signs without their text, item frames without their items (framed maps stay), armor stands with empty hands, and banners that do not wave. An invisible item frame shows nothing past the distance unless it holds a map. It is stored as `simpleDistantDecorations` in `horizon-graphics.txt`, and no preset changes it. The distance is in blocks because vanilla stops drawing signs and banners at 64. A thing switches 2 blocks past the distance and switches back at it.
+**Simplify Decorations Past** (Performance, under Far Detail; a slider of Never, 8, 16, 24, 32 or 48 blocks, Never by default) draws decorations past that distance with less detail: signs without their text, item frames without their items (framed maps stay), armor stands with empty hands, and banners that do not wave. An invisible item frame shows nothing past the distance unless it holds a map. It is stored as `simpleDistantDecorations` in `horizon-graphics.txt`, and no preset changes it. The distance is in blocks because vanilla stops drawing signs and banners at 64. A thing switches 2 blocks past the distance and switches back at it.
 
-## Simple distant chunks
+## Simplify Chunks Past
 
-**Simple Distant Chunks** (Performance, under Far Detail; a slider from Off to 64 chunks, off by default) meshes full chunks past that distance with less detail. It is stored as `simpleDistantChunks` in `horizon-graphics.txt`, and no preset changes it. It changes only section meshes, not far terrain.
+**Simplify Chunks Past** (Performance, under Far Detail; a slider from Never to 64 chunks, Never by default) meshes full chunks past that distance with less detail. It is stored as `simpleDistantChunks` in `horizon-graphics.txt`, and no preset changes it. It changes only section meshes, not far terrain.
 
 - Small plants are left out: short and tall grass, ferns, flowers, bushes, saplings, mushrooms, and nether roots, sprouts and fungi. Crops, stems, sugar cane, bamboo, vines, kelp, tall flowers, petals, leaf litter and anything with light, fluid or a block entity stay.
 - Leaves draw solid, as with Cutout Leaves off.
 - Each block takes its state's first model, so textures that are turned or mirrored at random (grass tops, stone, sand) repeat.
 - Neighbouring faces with the same texture, light and tint are merged into larger ones, which is where most of the frame time is saved. Single bright or dark pixels can show along the merged edges.
 
-Lighting is the same as for near chunks: Smooth Lighting applies at every distance. Under a shader pack or ray tracing, textures stay varied and nothing is merged.
+Under a shader pack or ray tracing, lighting stays smooth, textures stay varied and nothing is merged.
+
+**Distant Smooth Lighting** (on by default, stored as `simpleDistantSmoothLighting`) lights those chunks as near ones. Off lights them flat, as with Smooth Lighting off: no soft shading in corners and crevices, but more faces merge, for more frame rate and less memory.
 
 A chunk meshes this way once it is more than the distance plus two chunks away, and in full again when it comes within the distance. A chunk that only moves away keeps its full mesh until something else meshes it again, so memory is saved on chunks first meshed far off and never more is used than with the setting off.
 
