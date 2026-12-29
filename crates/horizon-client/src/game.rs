@@ -9426,12 +9426,11 @@ impl Game<'_> {
         // spectator's view and third-person pullback, to identify nearby edits.
         self.flush_immediate_meshes(Some(block));
         // The camera inside an opaque block sees nothing through it: disable.
-        let cave_culling = self.settings.horizon.cave_culling
-            && !self
-                .res
-                .facts()
-                .get(self.world.drawn_block(block[0], block[1], block[2]))
-                .solid_render;
+        let cave_culling = !self
+            .res
+            .facts()
+            .get(self.world.drawn_block(block[0], block[1], block[2]))
+            .solid_render;
         // The cave culling search runs on its worker while the frame is prepared.
         if cave_culling
             && self.title.is_none()

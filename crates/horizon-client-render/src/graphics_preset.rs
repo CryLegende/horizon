@@ -9,8 +9,8 @@ use super::{EntityCullingMode, ParticleCullingMode, Preset};
 use crate::settings::Settings;
 
 /// What differs between the presets. Every one of them also turns on entity and particle
-/// culling on a worker, keeps cave culling, the sky, the fog, the weather and the animated
-/// textures on and uploads meshes unthrottled.
+/// culling on a worker, keeps the sky, the fog, the weather and the animated textures on and
+/// uploads meshes unthrottled.
 struct Table {
     render_distance: i32,
     simulation_distance: i32,
@@ -128,7 +128,6 @@ pub fn apply_preset(preset: Preset, s: &mut Settings) {
     let g = &mut s.horizon;
     g.preset = preset;
     g.lod_distance = t.lod_distance;
-    g.cave_culling = true;
     g.entity_culling = EntityCullingMode::Asynchronous;
     g.particle_culling = ParticleCullingMode::Asynchronous;
     g.opaque_ice = t.opaque_ice;

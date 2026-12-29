@@ -115,7 +115,6 @@ pub enum H {
     LodDistance,
     FarDetail,
     LodDiskCache,
-    CaveCulling,
     EntityCulling,
     EntityCullingPrecheck,
     ParticleCulling,
@@ -581,11 +580,6 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                     "Culling",
                     vec![
                         h(
-                            H::CaveCulling,
-                            Saves,
-                            "Skips terrain hidden behind closed sections. Off costs a lot.",
-                        ),
-                        h(
                             H::EntityCulling,
                             None,
                             "Hides entities behind opaque blocks.",
@@ -1014,7 +1008,6 @@ impl H {
             H::LodDiskCache => {
                 labelled("LOD Disk Cache", lod_disk_cache_label(g.lod_disk_cache_mib))
             }
-            H::CaveCulling => labelled("Cave Culling", on_off(g.cave_culling)),
             H::EntityCulling => labelled("Entity Culling", g.entity_culling.label()),
             H::EntityCullingPrecheck => labelled(
                 "Entity Culling Precheck",
@@ -1207,7 +1200,6 @@ impl H {
             H::LodDiskCache => {
                 g.lod_disk_cache_mib = step(&LOD_DISK_CACHE_STEPS, g.lod_disk_cache_mib, back)
             }
-            H::CaveCulling => g.cave_culling = !g.cave_culling,
             H::EntityCulling => {
                 g.entity_culling = step(&EntityCullingMode::ALL, g.entity_culling, back)
             }
@@ -1348,7 +1340,6 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "lodDistance" => H::LodDistance,
         "farDetail" => H::FarDetail,
         "lodDiskCacheMiB" => H::LodDiskCache,
-        "caveCulling" => H::CaveCulling,
         "entityCulling" => H::EntityCulling,
         "entityCullingPrecheck" => H::EntityCullingPrecheck,
         "particleCulling" => H::ParticleCulling,
@@ -1618,7 +1609,6 @@ impl Item {
     pub fn switch(self, s: &Settings) -> Option<bool> {
         let g = &s.horizon;
         Some(match self {
-            Item::Horizon(H::CaveCulling) => g.cave_culling,
             Item::Horizon(H::OpaqueIce) => g.opaque_ice,
             Item::Horizon(H::GreedyMeshing) => g.greedy_meshing,
             Item::Horizon(H::Sky) => g.sky,
@@ -3183,12 +3173,7 @@ mod tests {
             .unwrap();
         assert_eq!(culling.0, Page::Performance);
         let block: Vec<Item> = culling.1.iter().map(|r| r.item).collect();
-        for h in [
-            H::CaveCulling,
-            H::EntityCulling,
-            H::ParticleCulling,
-            H::LeafCulling,
-        ] {
+        for h in [H::EntityCulling, H::ParticleCulling, H::LeafCulling] {
             assert!(block.contains(&Item::Horizon(h)), "{h:?}");
         }
         // The description names what the picked mode does.
