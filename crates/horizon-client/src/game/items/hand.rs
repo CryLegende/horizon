@@ -318,8 +318,12 @@ impl Game<'_> {
         self.clicks.destroying = destroying;
         self.attack_clicks.clear();
         self.use_clicks.clear();
-        self.request_remote_mining_stop();
-        self.mining = None;
+        // The player's mappings still release. A mod already holding the
+        // connected client's dig can carry just that dig into chat or inventory.
+        if !self.keeps_screen_hold(mod_api::ClientHandHold::Mine) {
+            self.request_remote_mining_stop();
+            self.mining = None;
+        }
     }
     /// Mirror the local swing onto the player model, so a frame drawn before
     /// the next `tick_player_model` reads the live swing state: set the moment
