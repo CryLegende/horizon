@@ -979,7 +979,7 @@ pub struct PackResources {
     /// The packs' Polytone custom colours (`polytone/colors.json`).
     polytone_colors: Arc<horizon_client::pack_palette::PackColors>,
     /// Whether any active local or server resource pack prevents leaf culling.
-    pub(crate) packs_override_leaves: bool,
+    pub(crate) leaf_culling: horizon_assets::resource_source::LeafCullingSupport,
 }
 
 /// A quick craft drag as the screen draws it: each dragged slot's count and
