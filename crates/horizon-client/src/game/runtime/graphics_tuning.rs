@@ -78,15 +78,30 @@ fn changes(settings: &Settings) -> Vec<Change> {
         .collect()
 }
 
+/// The player's options and graphics files, read once: every worker of a run measures the same
+/// settings, whatever is changed meanwhile.
+struct Files {
+    options: String,
+    graphics: String,
+}
+
+fn read_settings(options_path: &Path) -> io::Result<Files> {
+    let read = |path: &Path| match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    };
+    let dir = options_path.parent().unwrap_or_else(|| Path::new("."));
+    Ok(Files {
+        options: read(options_path)?,
+        graphics: read(&dir.join(horizon_client::graphics::FILE))?,
+    })
+}
+
 /// The player's settings for a worker: as they are, but for what would hide a gain (VSync, a
 /// frame limit, a resolution that moves to hold a frame rate) or pause it.
-fn prepare_worker(dir: &Path, run: &Run, api: Option<&str>) -> io::Result<()> {
-    let replace = |path: &Path, lines: &[(&str, &str)]| -> io::Result<String> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error),
-        };
+fn prepare_worker(dir: &Path, run: &Run, files: &Files, api: Option<&str>) -> io::Result<()> {
+    let replace = |text: &str, lines: &[(&str, &str)]| {
         let mut out: String = text
             .lines()
             .filter(|line| {
@@ -98,27 +113,26 @@ fn prepare_worker(dir: &Path, run: &Run, api: Option<&str>) -> io::Result<()> {
         for (key, value) in lines {
             out.push_str(&format!("{key}:{value}\n"));
         }
-        Ok(out)
+        out
     };
     fs::write(
         dir.join("options.txt"),
         replace(
-            &run.options_path,
+            &files.options,
             &[
                 ("enableVsync", "false"),
                 ("maxFps", "260"),
                 ("pauseOnLostFocus", "false"),
             ],
-        )?,
+        ),
     )?;
     let mut graphics = vec![("presentMode", "auto"), ("dynamicResolution", "false")];
     if let Some(api) = api {
         graphics.push((API_KEY, api));
     }
-    let options_dir = run.options_path.parent().unwrap_or(&run.dir);
     fs::write(
         dir.join(horizon_client::graphics::FILE),
-        replace(&options_dir.join(horizon_client::graphics::FILE), &graphics)?,
+        replace(&files.graphics, &graphics),
     )?;
     for folder in ["resourcepacks", "shaderpacks"] {
         let from = run.dir.join(folder);
@@ -185,6 +199,7 @@ fn read_progress(dir: &Path) -> Option<f64> {
 /// Runs one worker over `plan` in a scratch folder and returns it with what it measured.
 fn measure(
     run: &Run,
+    files: &Files,
     world: &world::Cache,
     plan: &Plan,
     api: Option<&str>,
@@ -192,7 +207,7 @@ fn measure(
     progress: &mut dyn FnMut(f64),
 ) -> io::Result<(Scratch, Results)> {
     let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
-    prepare_worker(&scratch.0, run, api)?;
+    prepare_worker(&scratch.0, run, files, api)?;
     world.copy_to(&scratch.0.join("saves").join(WORLD), run.render_distance)?;
     write_json(&scratch.0.join(PLAN_FILE), plan)?;
     let worker = spawn_worker(&scratch.0, run, SUGGEST_SCENARIO)?;
@@ -223,7 +238,7 @@ fn generate_world(
     progress: &mut dyn FnMut(f64),
 ) -> io::Result<WorldGeneration> {
     let scratch = Scratch::new(&run.dir.join(STATE_DIR))?;
-    prepare_worker(&scratch.0, run, None)?;
+    prepare_worker(&scratch.0, run, &read_settings(&run.options_path)?, None)?;
     let world = scratch.0.join("saves").join(WORLD);
     fs::create_dir_all(world.parent().unwrap_or(&scratch.0))?;
     if staging.is_dir() {
@@ -375,6 +390,8 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results, Failed> {
     let state = run.dir.join(STATE_DIR);
     let _lock = lock(&state).map_err(Failed::Run)?;
+    // Before the world is made, which can take minutes.
+    let files = read_settings(&run.options_path).map_err(Failed::Run)?;
     let world = world::Cache::new(&state, &run.identity.game_build);
     progress(Stage::World, 0.0);
     world
@@ -388,14 +405,16 @@ fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results,
     let plan = Plan {
         changes: run.changes.clone(),
     };
-    let (scratch, mut results) = measure(run, &world, &plan, None, RUN_LIMIT, &mut |done| {
-        progress(Stage::Settings, done)
-    })
-    .map_err(Failed::Run)?;
+    let (scratch, mut results) =
+        measure(run, &files, &world, &plan, None, RUN_LIMIT, &mut |done| {
+            progress(Stage::Settings, done)
+        })
+        .map_err(Failed::Run)?;
     for (index, api) in run.other_apis.iter().enumerate() {
         progress(Stage::Apis, index as f64 / run.other_apis.len() as f64);
         let other = measure(
             run,
+            &files,
             &world,
             &Plan::default(),
             Some(api),
@@ -587,7 +606,10 @@ impl Tuning {
                     Limit::Unknown => BenchmarkLimit::Unknown,
                 },
             }),
+            // None while a run is going: its end replaces the list, and a click on a row drawn
+            // from the old one would reach another suggestion.
             suggestions: results
+                .filter(|_| self.running.is_none())
                 .into_iter()
                 .flat_map(|r| r.suggestions.iter().map(move |s| (r, s)))
                 .enumerate()
@@ -759,7 +781,10 @@ mod tests {
             api: "auto".into(),
             other_apis: Vec::new(),
         };
-        prepare_worker(&scratch, &run, Some("vulkan")).unwrap();
+        let files = read_settings(&run.options_path).unwrap();
+        // A change made during the run reaches no worker.
+        fs::write(game.join("options.txt"), "renderDistance:2\n").unwrap();
+        prepare_worker(&scratch, &run, &files, Some("vulkan")).unwrap();
         let options = fs::read_to_string(scratch.join("options.txt")).unwrap();
         assert_eq!(
             options,

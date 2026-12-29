@@ -634,6 +634,10 @@ impl Game<'_> {
         handled
     }
     pub(super) fn options_scroll(&mut self, amount: f32) -> Result<()> {
+        // Nothing under the picture comparison moves, the GUI scale included.
+        if self.ui.options.compare.is_some() {
+            return Ok(());
+        }
         let cursor = self.cursor.input();
         if self.pad_stick_scroll() {
             let size = self.gui_size();

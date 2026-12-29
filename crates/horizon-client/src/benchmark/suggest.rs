@@ -173,6 +173,8 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut steady = Vec::new();
     set_scene(control)?;
+    // Before the first sample: every run is measured without the HUD.
+    control.call("key f1 tap")?;
     // Thrown away: pipelines, caches and the first load of the scene's assets.
     sample(control, &mut steady)?;
     let mut last = sample(control, &mut steady)?;
@@ -188,7 +190,6 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
         })
         .collect();
     let mut suggestions = Vec::new();
-    control.call("key f1 tap")?;
     if !changes.is_empty() {
         screenshot(control, &dir.join(BASELINE_SHOT))?;
     }
