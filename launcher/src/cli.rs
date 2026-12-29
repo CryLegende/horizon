@@ -868,6 +868,17 @@ enum Cmd {
             requires = "folder"
         )]
         server_output: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "SOCKET",
+            help = tr("Apply only mixin changes to a game started with --allow-mixin-reload"),
+            requires_all = ["folder", "trust_native_code"],
+            conflicts_with_all = [
+                "server_output", "instance", "version", "update", "profile", "catalog",
+                "sync_internals", "back_up_worlds", "timings"
+            ]
+        )]
+        reload_mixins: Option<PathBuf>,
         /// Allow exact-hash jar downloads into the local cache for the server export;
         /// jar bytes are never included in the exported folder
         #[arg(long, requires = "server_output")]
@@ -1532,6 +1543,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             catalog_output,
             folder,
             server_output,
+            reload_mixins,
             allow_jar_downloads,
             instance,
             version,
@@ -1546,8 +1558,8 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             reject_native_build_json_diagnostics(as_json, timings, verbose)?;
             native_permission(trust_native_code)?;
             native_mods::mixins_from_source(mixins_from_source);
-            // One refreshed snapshot of the lists for the whole command, as the app's builds.
-            let _lists = native_mods::Operation::start();
+            // Reload is pinned to the live SDK and takes its own local snapshot.
+            let _lists = reload_mixins.is_none().then(native_mods::Operation::start);
             if catalog {
                 let discovered =
                     native_mods::pinned_catalog_with_modules(&folder.expect("required by clap"))?;
@@ -1574,6 +1586,23 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                     eprintln!("{label}");
                 }
             };
+            if let Some(socket) = reload_mixins {
+                let send = |request: &str| crate::game_tools::mixin_request(&socket, request);
+                let count = native_mods::reload_mixins(
+                    &folder.expect("required by clap"),
+                    verbose,
+                    steps,
+                    send,
+                )?;
+                println!(
+                    "{}",
+                    trf(
+                        "Reloaded mixins. Patched functions: {count}",
+                        &[("count", &count.to_string())]
+                    )
+                );
+                return Ok(0);
+            }
             if let Some(output) = server_output {
                 // Export mode records approval against the required source folder.
                 // It does not read or change any instance.
@@ -4828,6 +4857,28 @@ mod tests {
         ] {
             assert!(parse(&args).is_err());
         }
+    }
+
+    #[test]
+    fn native_reload_requires_an_explicit_folder_and_trust_each_time() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                [
+                    &[
+                        "horizon-launcher",
+                        "native-build",
+                        "--reload-mixins",
+                        "local.sock",
+                    ],
+                    args,
+                ]
+                .concat(),
+            )
+        };
+        assert!(parse(&["mods", "--trust-native-code"]).is_ok());
+        assert!(parse(&["mods"]).is_err());
+        assert!(parse(&["--trust-native-code"]).is_err());
+        assert!(parse(&["mods", "--trust-native-code", "--server-output", "engine"]).is_err());
     }
 
     #[test]

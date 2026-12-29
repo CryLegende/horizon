@@ -26,7 +26,9 @@ mod diagnostics;
 mod internals;
 mod internals_sync;
 mod recovery;
+mod reload;
 pub use recovery::Recovery;
+pub use reload::reload_mixins;
 mod registry_compile;
 mod registry_generate;
 mod registry_inventory;
@@ -3483,11 +3485,13 @@ fn pipeline(
     progress(Step::Plan(Plan::Prebuilt, profile));
     // The record carries each declaration's hash as the build checked it: an absent one from
     // the pinned catalog (`internals::Catalog::pinned`).
+    let sdk_identity = game.identity_hash()?;
     let about = |route: &str, catalog: &internals::Catalog, renamed: &[String]| {
         serde_json::json!({
             "base": origin,
             "horizon": revision,
             "horizon_mixins": mixins,
+            "reload_sdk": sdk_identity,
             "rust": rust_toolchain::VERSION,
             "profile": profile.name(),
             "route": route,

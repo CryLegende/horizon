@@ -861,6 +861,22 @@ impl Game<'_> {
             return Ok(None);
         }
         match command {
+            "reload-mixins" => {
+                let request = line
+                    .trim()
+                    .split_once(' ')
+                    .ok_or("missing reload request")?
+                    .1
+                    .to_owned();
+                let result = if let Some(server) = &self.integrated {
+                    server
+                        .call(move |_| crate::entry::reload_mixins(&request))
+                        .ok_or(super::integrated::NO_ANSWER)?
+                } else {
+                    crate::entry::reload_mixins(&request)
+                };
+                return Ok(Some(result));
+            }
             "observe" => return self.observe(&words[1..]).map(Some),
             "viewport" => return self.resize_viewport(&words[1..], event_loop).map(Some),
             _ => {}

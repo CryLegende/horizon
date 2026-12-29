@@ -174,6 +174,11 @@ pub fn note_patched(targets: &[&str]) {
     crate::runtime::note_patched(targets.iter().copied());
 }
 
+/// Replace the complete mixin contribution, preserving registered subscribers.
+pub fn replace_patched(targets: &[&str]) {
+    crate::runtime::update_patched(targets.iter().copied(), true);
+}
+
 /// The ids of the installed mods that subscribe to `hook`, in dispatch order: what the game names
 /// when what they wrote together is refused.
 pub fn listening_mods(hook: HookId) -> Vec<&'static str> {

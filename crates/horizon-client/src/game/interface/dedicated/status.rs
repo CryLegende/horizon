@@ -186,6 +186,7 @@ impl Game<'_> {
                 Some(("server-events", since)) => {
                     super::events::since(since.trim().parse().unwrap_or(0))
                 }
+                Some(("reload-mixins", request)) => crate::entry::reload_mixins(request),
                 Some(("management", rest)) => self.management(state, rest),
                 // Run player-specific controls on the region that owns the guest.
                 Some((verb, rest)) if verb == "view-center" || verb.starts_with("player-") => {
