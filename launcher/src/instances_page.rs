@@ -1052,10 +1052,6 @@ impl Launcher {
                 ),
             )
             .children(self.delete_button(&instance, cx));
-        #[cfg(target_os = "linux")]
-        let actions = div()
-            .child(actions)
-            .child(self.steam_shortcuts(&instance, cx));
         Some(index_row(
             n,
             tr("Instance"),
