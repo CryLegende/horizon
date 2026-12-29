@@ -459,7 +459,8 @@ avoid, so they keep the one archive.
 3. `.local/horizon-client/26.4.1` beside the engine or up to four folders above it: a release folder, the
    installer's `game-files` (below), or a checkout.
 
-If none is found, `init` says where it looked. `horizon-server prepare` makes them on the server: once the EULA is
+`run` and `start` make them when none is found, and again when the ones `prepare` writes are out of date;
+`horizon-server prepare` does the same by hand. Once the EULA is
 accepted (`--eula`, `HORIZON_EULA`, or `eula.txt`) it downloads the files research-lock.json pins from Mojang,
 with no Microsoft sign-in and so no ownership check, and runs `horizon-prepare` on them
 (`crates/horizon-server/src/prepare.rs`). Or the owner runs `horizon-prepare --prepare --server-jar

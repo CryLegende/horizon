@@ -114,19 +114,20 @@ from there too.
 
 ## 2. Prepare the game files
 
-The shortest way, on the server itself, in the server folder:
+With an installed release there is nothing to run: once `init` has you accept the
+[Minecraft EULA](https://aka.ms/MinecraftEULA), the first start prepares them. To do it ahead of that, in the
+server folder:
 
 ```sh
 horizon-server prepare --eula
 ```
 
-It accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) for this server (leave `--eula` out if `eula.txt`
-already says `eula=true`), downloads 26.4.1's files from Mojang, checks each against its SHA-1, and prepares them.
+It accepts the EULA for this server (leave `--eula` out if `eula.txt` already says `eula=true`), downloads 26.4.1's files from Mojang, checks each against its SHA-1, and prepares them.
 No Minecraft account is asked for. It downloads the version file, the client and server jars, the libraries and
 the assets without the sounds, plus Mojang's Java runtime when no Java 25 is installed (Linux: x86-64 with glibc;
 on ARM64 install Java 25 first). The downloads go to `.horizon/mojang/` and are deleted afterwards; a run that
-fails keeps them, so the next one continues. It does nothing when the game files are already prepared, so a start
-script can run it every time, and it prepares them again after an update that needs it. Preparing needs 2 GB of
+fails keeps them, so the next one continues. `run` and `start` do the same when
+the game files are missing or an update needs them again; files you put somewhere else are left alone. Preparing needs 2 GB of
 memory (1 GB is too little) and about 1.5 GB of free disk; afterwards the game files and the copy of the jars and
 libraries kept in the release folder take about 600 MB.
 

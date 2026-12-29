@@ -10,6 +10,7 @@ use crate::{import_resources, init};
 use horizon_platform::java_properties::now_millis;
 use horizon_platform::prepare::java;
 use horizon_platform::server_files::eula;
+use horizon_server_launch::{self as launch, config::Config};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::{
@@ -121,6 +122,33 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
     }
     println!("Prepared the game files in {}.", output.display());
     Ok(())
+}
+
+/// What `run` and `start` do before looking for the game files: `prepare`, once the EULA is accepted, when there
+/// are none or the ones it writes are out of date.
+pub fn if_needed(dir: &Path, config: &Config) -> Result<(), String> {
+    // A build from source has no horizon-prepare beside it: the missing files message says what to do.
+    if !eula::agreed(&dir.join("eula.txt")).unwrap_or(false) || !available() {
+        return Ok(());
+    }
+    let program = launch::program(config, dir).ok();
+    let found = launch::resources(config, dir, program.as_deref()).ok();
+    if owners_own(found.as_deref(), &import_resources::destination(dir)) {
+        return Ok(());
+    }
+    command(dir, &[])
+}
+
+/// Whether this install can prepare the game files itself.
+pub fn available() -> bool {
+    preparer().is_ok()
+}
+
+/// Game files found somewhere `prepare` doesn't write are the owner's: it leaves them alone.
+fn owners_own(found: Option<&Path>, destination: &Path) -> bool {
+    // By where they lead: an installed release's .local is a link to the destination.
+    let real = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    found.is_some_and(|found| real(found) != real(destination))
 }
 
 /// Nothing is downloaded until the owner accepts the EULA: here, or already in eula.txt.
@@ -577,6 +605,14 @@ mod tests {
         let (cache, done) = run("unsafe", manifest("../../escape.jar"), "server");
         assert!(done.unwrap_err().contains("unsafe path"));
         std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn starting_leaves_game_files_from_elsewhere_alone() {
+        let ours = Path::new("server/resources");
+        assert!(!owners_own(None, ours));
+        assert!(!owners_own(Some(ours), ours));
+        assert!(owners_own(Some(Path::new("release/.local/26.4.1")), ours));
     }
 
     #[test]

@@ -5,10 +5,6 @@
 # from the panel's HORIZON_* variables (horizon-server init: HORIZON_EULA, WORLD, SEED, WHITELIST, PLAYERS, OP,
 # ONLINE); the port always follows the panel's allocation (SERVER_PORT).
 cd "$(dirname "$0")" || exit 1
-# Releases from before `prepare` don't list it: their game files are uploaded by hand.
-if ./horizon/horizon-server help | grep -q '^  prepare '; then
-  ./horizon/horizon-server prepare || exit 1
-fi
 if [ ! -f server.toml ]; then
   ./horizon/horizon-server init --yes --port "${SERVER_PORT:-25565}" || exit 1
 fi
