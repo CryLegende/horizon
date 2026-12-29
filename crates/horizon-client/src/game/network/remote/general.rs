@@ -538,6 +538,101 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn remote_items_land_on_a_shown_compound_and_fall_through_its_gap() {
+        use horizon_protocol::entity_data::serializer;
+        use mod_api::ColliderBox;
+
+        with_declared_type("wall", || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(client, "ItemTest").unwrap();
+                game.remote.as_mut().unwrap().level_load.finish();
+                game.streaming
+                    .insert_remote(&mut game.world, Chunk::empty(0, 0));
+                let at = [3.5, 64.0, 5.5];
+                let send = |game: &mut Game<'_>, msg| {
+                    game.remote_general_entity(&general_entity::encode(&msg).unwrap());
+                };
+                let mut spawn = spawn_msg(100, "testmod:wall", at);
+                spawn.yaw = 90.0;
+                spawn.pitch = 0.0;
+                send(game, Message::Spawn(spawn));
+                let collider = |parts: &[ColliderBox]| {
+                    let mut writer = mod_api::wire::Writer::new();
+                    writer.put(parts);
+                    Message::Collider {
+                        id: 100,
+                        data: writer.into_bytes(),
+                    }
+                };
+                send(
+                    game,
+                    collider(&[
+                        ColliderBox::new([-2.0, 0.5, 0.0], [1.0, 1.0, 3.0]),
+                        ColliderBox::new([2.0, 0.5, 0.0], [1.0, 1.0, 3.0]),
+                    ]),
+                );
+                game.remote
+                    .as_mut()
+                    .unwrap()
+                    .general_entities
+                    .note_attachment_snapshot(100);
+                // Another entity at the gap is still waiting for its attachments.
+                send(game, Message::Spawn(spawn_msg(103, "testmod:wall", at)));
+                let registry = &game.remote.as_ref().unwrap().builtin.registries;
+                let kind = registry
+                    .get("minecraft:entity_type")
+                    .unwrap()
+                    .id("minecraft:item")
+                    .unwrap();
+                let stone = registry
+                    .get("minecraft:item")
+                    .unwrap()
+                    .id("minecraft:stone")
+                    .unwrap();
+                for (id, z) in [(101, 7.5), (102, 5.5)] {
+                    game.handle_packet(C::AddEntity(play::AddEntity {
+                        id,
+                        uuid: id as u128,
+                        kind,
+                        position: [3.5, 66.0, z],
+                        velocity: [0.0; 3],
+                        pitch: 0,
+                        yaw: 0,
+                        head_yaw: 0,
+                        data: 0,
+                    }))
+                    .unwrap();
+                    game.handle_packet(C::SetEntityData(play::SetEntityData {
+                        id,
+                        values: vec![(
+                            ITEM_ENTITY_ITEM,
+                            serializer::ITEM_STACK,
+                            Value::Item(Some(Stack::new(stone, 1))),
+                        )],
+                    }))
+                    .unwrap();
+                }
+                // No further position packets. The client predicts the entire fall.
+                let height = |game: &Game<'_>, id| {
+                    game.dropped.iter().find(|d| d.id == id).unwrap().position.y
+                };
+                for _ in 0..24 {
+                    game.tick_remote_entities(true);
+                }
+                assert!((height(game, 101) - 65.0).abs() < 1e-6);
+                assert!(height(game, 102) < 64.0);
+                send(game, collider(&[]));
+                for _ in 0..16 {
+                    game.tick_remote_entities(true);
+                }
+                assert!(height(game, 101) < 64.0);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn mod_boxes_push_and_clip_bots_and_the_same_guest_replay() {
         use horizon_client::lan::prediction::record::Record;
         use mod_api::{EntitySpawn, PlayerInput, SpawnBody};
