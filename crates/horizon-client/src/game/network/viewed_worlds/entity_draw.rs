@@ -573,7 +573,7 @@ impl Game<'_> {
                     let Model::Boat(b) = &*model else {
                         return;
                     };
-                    self.boat_drawer(view.camera, partial.into())(
+                    let _ = self.boat_drawer(view.camera, partial.into())(
                         b,
                         &mut String::new(),
                         vertex_light(probe(at.y + 0.3)),

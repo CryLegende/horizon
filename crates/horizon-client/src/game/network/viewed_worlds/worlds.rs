@@ -235,14 +235,15 @@ impl ViewedWorld {
         self.block_entity_data(placed, true, block_name, None);
     }
 
-    /// Decode visual data once on receipt. Other vanilla tags stay packed until travel.
-    /// The modded mesher needs the declared type even before its first update.
-    fn sync_viewed_block_entity(
+    /// Merge a mod block entity's update, creating it when requested. Decode
+    /// vanilla model data on the same pass. Other tags stay packed until travel.
+    pub(super) fn sync_mod_block_entity(
         &mut self,
         pos: [i32; 3],
         block_name: &str,
         kind_name: Option<&str>,
         tag: &horizon_core::nbt::Tag,
+        create: bool,
     ) {
         let Some(declared) = horizon_client::block_entity_types::type_for(block_name) else {
             if let Some(
@@ -254,6 +255,7 @@ impl ViewedWorld {
             ) = kind_name
                 && let horizon_core::nbt::Tag::Compound(fields) = tag
                 && !fields.is_empty()
+                && (create || self.world.block_entities.contains_key(&pos.into()))
                 && let Some(entity) =
                     crate::game::Game::decode_remote_block_entity(pos, name, fields)
                 && entity.fits(block_name)
@@ -296,7 +298,7 @@ impl ViewedWorld {
         if changed {
             self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
         }
-        if same_type {
+        if same_type || !create {
             return;
         }
         let fields = horizon_client::containers::ModBlockEntityFields {
@@ -314,7 +316,7 @@ impl ViewedWorld {
 
     /// Puts a resident column's visual and mod block entities into `self.world.block_entities`, as
     /// the player's level loads them from its chunk packet.
-    pub(super) fn install_chunk_block_entities(
+    pub(super) fn install_chunk_mod_block_entities(
         &mut self,
         column: (i32, i32),
         facts: &horizon_client::blocks::BlockFacts,
@@ -338,7 +340,7 @@ impl ViewedWorld {
             let kind_name = builtin
                 .get("minecraft:block_entity_type")
                 .and_then(|ids| ids.name(info.kind));
-            self.sync_viewed_block_entity(pos, block_name, kind_name, &info.tag);
+            self.sync_mod_block_entity(pos, block_name, kind_name, &info.tag, true);
         }
     }
 
@@ -384,7 +386,7 @@ impl ViewedWorld {
             }
         };
         if accepted {
-            self.sync_viewed_block_entity(p.pos, block_name, kind_name, &p.tag);
+            self.sync_mod_block_entity(p.pos, block_name, kind_name, &p.tag, true);
         }
     }
 }

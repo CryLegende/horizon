@@ -1967,19 +1967,25 @@ impl Game<'_> {
                 return;
             }
             let entity_start = out.len();
-            if !draw(b, sprite, packed, true, out) {
+            let Some(hull_end) = draw(b, sprite, packed, true, out) else {
                 return;
+            };
+            if let Some(rgb) = outline
+                && !culling.rays_only()
+            {
+                self.mark_outline(&out[entity_start..hull_end], rgb);
             }
             self.finish_lit_entity(culling, b, out, entity_start);
             self.lit_entity(entity_start..out.len());
         }
     }
-    /// The hull, paddles and water mask. Only the screen pass records entity materials.
+    /// Return the end of the hull and paddles so the screen pass can outline them
+    /// without outlining the water mask. Only that pass records entity materials.
     pub(super) fn boat_drawer(
         &self,
         camera: glam::DVec3,
         alpha: f64,
-    ) -> impl FnMut(&Boat, &mut String, u32, bool, &mut Vec<Vertex>) -> bool + '_ {
+    ) -> impl FnMut(&Boat, &mut String, u32, bool, &mut Vec<Vertex>) -> Option<usize> + '_ {
         let a = alpha as f32;
         let mut poses = Poses::pooled();
         let mut patch_poses = Option::<horizon_client::mobs::anim::PooledPoses>::None;
@@ -1989,9 +1995,7 @@ impl Game<'_> {
             } else {
                 &self.boat_models.models
             };
-            let Some(model) = models.get(&*b.wood) else {
-                return false;
-            };
+            let model = models.get(&*b.wood)?;
             sprite.clear();
             sprite.push_str(if b.chest {
                 "entity/chest_boat/"
@@ -1999,15 +2003,12 @@ impl Game<'_> {
                 "entity/boat/"
             });
             sprite.push_str(&b.wood);
-            let Some(uv) = self
+            let uv = self
                 .gui
                 .atlas
                 .sprites
                 .get(sprite.as_str())
-                .map(|r| [r.u0, r.v0, r.u1, r.v1])
-            else {
-                return false;
-            };
+                .map(|r| [r.u0, r.v0, r.u1, r.v1])?;
             if screen {
                 sprite.clear();
                 b.write_entity_type(sprite);
@@ -2066,12 +2067,7 @@ impl Game<'_> {
                 0,
                 out,
             );
-            // Only the hull and paddles: the water mask after them has no outline.
-            if let Some(rgb) = outline
-                && !culling.rays_only()
-            {
-                self.mark_outline(&out[entity_start..], rgb);
-            }
+            let hull_end = out.len();
             // BoatRenderer.submitTypeAdditions: the water patch hides the water
             // inside the hull unless the boat is under water (RaftRenderer has none).
             if let Some(patch) = self.boat_models.water_patch.as_ref()
@@ -2101,7 +2097,7 @@ impl Game<'_> {
                     out,
                 );
             }
-            true
+            Some(hull_end)
         }
     }
 }
