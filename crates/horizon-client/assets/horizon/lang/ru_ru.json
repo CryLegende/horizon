@@ -1089,7 +1089,6 @@
   "horizon.multiplayer.build_mismatch.same_build": "Подключитесь со сборкой, на которой работает сервер.",
   "The preset, how far you see, the window and the frame rate.": "Пресет, дальность видимости, окно и частота кадров.",
   "The sky, lighting, plants, water, textures and effects.": "Небо, освещение, растения, вода, текстуры и эффекты.",
-  "Power use, distant terrain, chunk loading and culling.": "Энергопотребление, дальний ландшафт, загрузка чанков и отсечение.",
   "Frame timing, the resolution and the HUD.": "Тайминг кадров, разрешение и HUD.",
   "Sets options on every page together. Changing one makes it Custom.": "Задаёт параметры на всех страницах вместе. Изменение любого делает его Пользовательским.",
   "Screen": "Экран",

@@ -1262,7 +1262,6 @@
   "horizon.multiplayer.build_mismatch.different_mod_version": "Ce serveur a une autre version du mod %s. Utilisez la même version pour rejoindre.",
   "The preset, how far you see, the window and the frame rate.": "Le préréglage, la distance de vue, la fenêtre et les FPS.",
   "The sky, lighting, plants, water, textures and effects.": "Le ciel, la lumière, les plantes, l'eau, les textures et les effets.",
-  "Power use, distant terrain, chunk loading and culling.": "L'énergie, le terrain lointain, le chargement et le masquage des chunks.",
   "Frame timing, the resolution and the HUD.": "Le rythme des images, la résolution et le HUD.",
   "Sets options on every page together. Changing one makes it Custom.": "Règle les options de toutes les pages à la fois. Si vous modifiez une option, le préréglage passe à « Personnalisé ».",
   "Screen": "Écran",

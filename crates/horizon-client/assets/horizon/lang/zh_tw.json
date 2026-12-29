@@ -508,7 +508,6 @@
   "Interface": "介面",
   "The preset, how far you see, the window and the frame rate.": "畫質預設集、視野距離、視窗模式與幀率。",
   "The sky, lighting, plants, water, textures and effects.": "天空、光照、植物、水面、材質與特效。",
-  "Power use, distant terrain, chunk loading and culling.": "耗電控制、遠景地形、區塊載入與剔除設定。",
   "Frame timing, the resolution and the HUD.": "幀時序、解析度與抬頭顯示器（HUD）。",
   "Sets options on every page together. Changing one makes it Custom.": "一次套用所有分頁的設定。修改任一項目會切換為「自訂」。",
   "Screen": "螢幕",

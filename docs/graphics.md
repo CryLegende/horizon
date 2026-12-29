@@ -6,7 +6,7 @@ Horizon's graphics settings are one screen, and **Options → Video Settings...*
 
 The screen holds vanilla's video options and Horizon's own together, built from Minecraft's own screen patterns in the design system's Blocks palette (`docs/design-system.md`), on see-through panels so the world stays in view:
 
-- Down the left, under the Horizon mark: the search field, the pages (General, Display, Quality, Performance, Shaders, Advanced and HDR) as a column of names, and **Done** at the foot.
+- Down the left, under the Horizon mark: the search field, the pages (General, Display, Quality, Performance, Shaders, Advanced and HDR) as a column of names, and **Done** at the foot. Advanced shows how many of its editable settings differ from their defaults.
 - On the right, a plate shows the open page alone, under its name: its settings in titled groups (Distance, Screen, Culling...), each group on a panel of its own. A row has the setting's name on the left and its control on the right: a tick box for on and off, a value between arrows that a press steps through, a slider's thin track with the value beside it, or every choice side by side (the presets, the GUI scales, the window). The strip says a setting's default. A setting that can't be used now is greyed.
 - The search field shows the settings of every page whose name or description has the words typed, under their page's name; picking a page then scrolls to its matches.
 - A strip under the plate holds the hovered or focused setting's name, its cost in frame time (no cost, low, medium, high, or saves time for culling that makes frames faster) and what it does; with none, what the open page holds.
@@ -75,10 +75,11 @@ Every preset also turns on the optimizations that leave the picture as it is: as
 | Quality | clouds, cloud distance, weather radius, smooth lighting, entity shadows, cutout leaves, biome blend, improved transparency, mipmap levels, texture filtering, max anisotropy, particles, chunk fade, vignette | `options.txt` |
 | | hide block-break particles, dynamic lights, fullbright, Better Grass ([extras.md](extras.md)) | `horizon-extras.txt` |
 | | sky, fog, weather, animated textures, distant plant dither (`ditherCutoutMips`, off by default: cutouts from 64 texels up) | `horizon-graphics.txt` |
-| Performance | chunk builder | `options.txt` |
-| | battery mode, far detail, LOD disk cache, simple distant chunks ([below](#simple-distant-chunks)), chunk updates and upload budget per frame, worker threads, entity and particle culling modes, leaf culling, opaque ice, greedy meshing | `horizon-graphics.txt` |
+| Performance | battery mode, far detail, simple distant chunks, decorations and mobs, entity, particle and leaf culling, opaque ice, greedy meshing | `horizon-graphics.txt` |
+| | LOD zoom detail | `horizon-extras.txt` |
 | Shaders | **Shader Packs...**: the list of shader packs, [Horizon's `.hshader` ones](shaders.md) and classic `shaders/` folder ones, and the picked pack's options; shadow cache; ray tracing (Auto, On, Off) | `horizon-graphics.txt`, the pack's own options file |
-| Advanced | graphics API, terrain pipeline | `horizon-graphics.txt` |
+| Advanced | chunk builder | `options.txt` |
+| | chunk updates and upload budget per frame, worker threads, LOD disk cache, entity culling precheck (requires Asynchronous under Performance → Entity Culling), graphics API, terrain pipeline | `horizon-graphics.txt` |
 | HDR | HDR, calibration, black level, peak brightness, paper white, UI brightness, look | `horizon-graphics.txt` |
 
 Classic `shaders/` packs use GLSL. The translator allows up to 64 active nesting steps while parsing
@@ -138,7 +139,7 @@ decodes and is cached with it, so the option costs nothing while it is off.
 
 ## Leaf culling
 
-**Leaf Culling** (Performance, beside Cave and Entity Culling, off by default) changes only terrain section meshes: entities, particles and block entities are untouched, and the work happens on the mesh workers with the section's padded block snapshot, never on the render thread or per frame. Changing the mode remeshes loaded sections, like `cutoutLeaves`. It is stored as `leafCulling` in `horizon-graphics.txt` with the stable values `off`, `hidden`, `solid`, `solid_aggressive` and `hollow`; presets keep the player's choice. From outside a canopy the modes look alike: they change the faces inside it and the layers behind its cutouts, so the effect shows at a canopy's holes, from under a crown, or as the frame time, not in a side-by-side of the same tree.
+**Leaf Culling** (Performance, beside Entity and Particle Culling, off by default) changes only terrain section meshes: entities, particles and block entities are untouched, and the work happens on the mesh workers with the section's padded block snapshot, never on the render thread or per frame. Changing the mode remeshes loaded sections, like `cutoutLeaves`. It is stored as `leafCulling` in `horizon-graphics.txt` with the stable values `off`, `hidden`, `solid`, `solid_aggressive` and `hollow`; presets keep the player's choice. From outside a canopy the modes look alike: they change the faces inside it and the layers behind its cutouts, so the effect shows at a canopy's holes, from under a crown, or as the frame time, not in a side-by-side of the same tree.
 
 - **Off** draws every leaf face as vanilla's fancy leaves do. The section-mesh parity gate runs with Off and compares it byte for byte with the pinned client.
 - **Hidden** removes a quad only when the block on the other side is a known leaf and the leaf behind that one is backed by another leaf or a full opaque cube, so no gap opens in what the canopy's cutouts show. It saves the geometry no player can see through; the layers behind a canopy's holes still draw.

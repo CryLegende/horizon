@@ -1308,7 +1308,6 @@
   "horizon.multiplayer.build_mismatch.different_mod_version": "На цьому сервері встановлено іншу версію мода %s. Використовуйте таку саму версію, щоб приєднатися.",
   "The preset, how far you see, the window and the frame rate.": "Готові налаштування, дальність відображення, режим вікна й частота кадрів.",
   "The sky, lighting, plants, water, textures and effects.": "Небо, освітлення, рослини, вода, текстури й ефекти.",
-  "Power use, distant terrain, chunk loading and culling.": "Енергоспоживання, віддалений рельєф, завантаження чанків і відсікання невидимих об’єктів.",
   "Frame timing, the resolution and the HUD.": "Час кадру, роздільна здатність та ігровий інтерфейс.",
   "Sets options on every page together. Changing one makes it Custom.": "Застосовує готові налаштування на всіх сторінках. Якщо змінити хоча б один параметр, буде вибрано набір «Власний».",
   "Screen": "Екран",
