@@ -9,8 +9,8 @@ pub fn game_rules() -> Lookup<[crate::GameRuleDecl]> {
 /// The immutable category declarations installed by mods.
 // hidden: the game builds engine registries from the installed category snapshot.
 #[doc(hidden)]
-pub fn game_rule_categories() -> Lookup<[String]> {
-    installed_field(&[], |parts| &parts.game_rule_categories)
+pub fn game_rule_categories() -> impl std::ops::Deref<Target = [String]> {
+    installed_field(&[][..], |parts| &parts.game_rule_categories)
 }
 /// Dense position for a validated rule key.
 // hidden: the game resolves load-owned keys to dense positions.

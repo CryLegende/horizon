@@ -40,8 +40,11 @@ pub struct EntityAttributeModification {
 
 /// The attribute additions mods made to existing entity types, in
 /// registration order.
-pub fn entity_attribute_modifications() -> Lookup<[EntityAttributeModification]> {
-    installed_field(&[], |installed| &installed.entity_attribute_modifications)
+pub fn entity_attribute_modifications()
+-> impl std::ops::Deref<Target = [EntityAttributeModification]> {
+    installed_field(&[][..], |installed| {
+        &installed.entity_attribute_modifications
+    })
 }
 
 /// Registrar operations for entity attributes.

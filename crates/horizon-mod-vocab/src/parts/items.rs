@@ -55,8 +55,8 @@ impl crate::TooltipAppender for TooltipAppenderPart {
 }
 
 /// The tooltip appenders the mods registered, in registration order.
-pub fn tooltip_appenders() -> Lookup<[TooltipAppenderPart]> {
-    installed_field(&[], |installed| &installed.keys.tooltip_appenders)
+pub fn tooltip_appenders() -> impl std::ops::Deref<Target = [TooltipAppenderPart]> {
+    installed_field(&[][..], |installed| &installed.keys.tooltip_appenders)
 }
 /// What answers an item capability for one item: given where the stack lives, its handler, or
 /// none to leave it to the next provider. A closure is one.

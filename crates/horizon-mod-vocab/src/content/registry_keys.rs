@@ -248,12 +248,11 @@ pub(crate) fn resolved_entity_types()
 }
 /// Menus live on the installed `Parts` table so parallel fixtures and successive
 /// installations do not leak or reorder each other's menu keys.
-pub(crate) fn resolved_menus()
--> Lookup<std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>> {
+pub(crate) fn resolved_menus() -> impl std::ops::Deref<Target = std::sync::RwLock<Option<Names>>> {
     static FALLBACK: std::sync::LazyLock<
         std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,
     > = std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
-    installed_field(&FALLBACK, |installed| &installed.resolved_menus)
+    installed_field(&*FALLBACK, |installed| &installed.resolved_menus)
 }
 pub(crate) static ENCHANTMENTS: std::sync::LazyLock<
     std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,

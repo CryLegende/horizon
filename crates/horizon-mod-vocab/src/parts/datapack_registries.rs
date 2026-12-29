@@ -4,7 +4,8 @@ use crate::world::datapack_registry::{
 };
 
 /// The datapack registries mods declared.
-pub fn datapack_registry_declarations() -> Lookup<[DatapackRegistryDeclaration]> {
+pub fn datapack_registry_declarations()
+-> impl std::ops::Deref<Target = [DatapackRegistryDeclaration]> {
     // A worker without an inherited fixture sees the process declarations.
     #[cfg(any(test, feature = "testing"))]
     let fallback = PROCESS_DECLARATIONS.get().map_or(&[][..], Vec::as_slice);

@@ -231,18 +231,30 @@ pub(crate) fn ask_providers<O, P: ?Sized + 'static, T: ?Sized>(
 
 // Provider handles can be asked after a reentrant fixture replacement. In a
 // test retain just the selected providers, with their shared disable flags.
-#[cfg(any(test, feature = "testing"))]
-pub(crate) type ProviderList<P> = Vec<CapabilityPart<P>>;
-#[cfg(not(any(test, feature = "testing")))]
-pub(crate) type ProviderList<P> = &'static [CapabilityPart<P>];
+#[repr(transparent)]
+pub(crate) struct ProviderList<P: 'static>(
+    #[cfg(any(test, feature = "testing"))] Vec<CapabilityPart<P>>,
+    #[cfg(not(any(test, feature = "testing")))] &'static [CapabilityPart<P>],
+);
+
+impl<P> std::ops::Deref for ProviderList<P> {
+    type Target = [CapabilityPart<P>];
+
+    fn deref(&self) -> &Self::Target {
+        #[cfg(any(test, feature = "testing"))]
+        return &self.0;
+        #[cfg(not(any(test, feature = "testing")))]
+        self.0
+    }
+}
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn provider_list<P: Clone>(parts: &[CapabilityPart<P>]) -> ProviderList<P> {
-    parts.to_vec()
+    ProviderList(parts.to_vec())
 }
 #[cfg(not(any(test, feature = "testing")))]
-pub(crate) fn provider_list<P>(parts: ProviderList<P>) -> ProviderList<P> {
-    parts
+pub(crate) fn provider_list<P>(parts: &'static [CapabilityPart<P>]) -> ProviderList<P> {
+    ProviderList(parts)
 }
 
 /// Borrow the installed block-entity and block provider slices when `table` is the process's
