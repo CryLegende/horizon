@@ -591,6 +591,7 @@ impl Spares {
         game.release_region_layout();
         if let Some(host) = game.lan.as_mut() {
             host.hub.reset_region_shell();
+            host.region_fakes.clear();
             host.hub.abandoned = None;
             // A shell in the pool holds no level, so its far ring keeps no level's save open.
             if let Some(far) = host.hub.far.as_mut() {
@@ -2510,6 +2511,7 @@ impl Game<'_> {
             // The chunks kept loaded whatever the distance (`/forceload`, a mod's ticket) in the sections this
             // region owns are its streamer's to keep.
             sync_region_forced(&self.streaming, &set.shared, slot.uid, w);
+            sync_region_fakes(self.lan.as_ref(), &set.shared, slot.uid, w);
             hand_portal_tickets(&mut self.tickets, &set.shared, slot.uid, w);
             self.serve_waiting_joins(w, slot.uid, &set.shared, &joins);
             w.copy_distances_from(self);
@@ -2536,6 +2538,7 @@ impl Game<'_> {
                     w.take_save_ask(save);
                 }
                 sync_region_forced(&self.streaming, &set.shared, slot.uid, w);
+                sync_region_fakes(self.lan.as_ref(), &set.shared, slot.uid, w);
                 // What split off with it may be ground a join waits on.
                 self.serve_waiting_joins(w, slot.uid, &set.shared, &joins);
             }
@@ -4381,12 +4384,10 @@ impl Game<'_> {
     }
 }
 
-/// Whether region `uid`, whose game is `w`, actively owns the section of chunk `c`.
-fn region_owns(shared: &SetShared, uid: RegionId, w: &Game<'_>, c: (i32, i32)) -> bool {
+/// Whether region `uid` actively owns the section of chunk `c`.
+fn region_owns(shared: &SetShared, uid: RegionId, area: &Area, c: (i32, i32)) -> bool {
     shared.map.owner_of_chunk(c).is_some_and(|o| o.id == uid)
-        && w.regions
-            .area
-            .contains_key(&(c.0 >> SECTION_SHIFT, c.1 >> SECTION_SHIFT))
+        && area.contains_key(&(c.0 >> SECTION_SHIFT, c.1 >> SECTION_SHIFT))
 }
 
 /// Moves the server's `PORTAL` tickets on ground region `uid` owns into its game `w`: only there do they count
@@ -4397,8 +4398,26 @@ fn hand_portal_tickets(
     uid: RegionId,
     w: &mut Game<'_>,
 ) {
-    let handed = server.take_portal_tickets(|c| region_owns(shared, uid, w, c));
+    let handed = server.take_portal_tickets(|c| region_owns(shared, uid, &w.regions.area, c));
     w.tickets.give_portal_tickets(handed);
+}
+
+/// Give the worker only simulation inputs on ground it owns. The mod can still
+/// find, move or discard the same fake on the server at the next server tick.
+fn sync_region_fakes(
+    server: Option<&super::lan::LanHost>,
+    shared: &SetShared,
+    uid: RegionId,
+    w: &mut Game<'_>,
+) {
+    let Some(shell) = &mut w.lan else { return };
+    shell.region_fakes.clear();
+    if let Some(host) = server {
+        shell.region_fakes.extend(
+            host.present_fakes_in(w.dim.id())
+                .filter(|p| region_owns(shared, uid, &w.regions.area, p.at)),
+        );
+    }
 }
 
 /// Copies the forced chunks whose centre section `uid` actively owns into worker region `w`.
@@ -4418,7 +4437,7 @@ fn sync_region_forced(
     let mine: std::collections::HashSet<(i32, i32)> = server_forced
         .iter()
         .copied()
-        .filter(|&c| region_owns(shared, uid, w, c))
+        .filter(|&c| region_owns(shared, uid, &w.regions.area, c))
         .collect();
     // Footprints can change even if the same centre remains forced.
     w.streaming.compact_forced.clear();
@@ -6919,6 +6938,40 @@ pub(super) mod tests {
                     "final-tick returned raid must be absorbed into server raids on stop_regions"
                 );
             });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_farm_bot_activates_spawners_only_on_the_region_that_owns_its_chunk() {
+        with_worker_region(Dim::Overworld, |worker, _| {
+            let link = worker.regions.link.clone().unwrap();
+            let mut root = worker.lan.as_ref().unwrap().region_shell();
+            let pos = Vec3::new(0.5, 64.0, 0.5);
+            let motion = horizon_client::motion::PlayerMotion::new(worker.motion, pos).unwrap();
+            let mut bot = horizon_client::lan::guest::Guest::connectionless(
+                900,
+                900,
+                "farm".into(),
+                900,
+                pos.components(),
+                motion,
+            );
+            bot.dimension = worker.dim.id().into();
+            bot.fake_presence.spawners = true;
+            bot.fake_presence.natural_spawning = true;
+            root.hub.guests.push(bot);
+            let near = |game: &Game<'_>, x| game.alive_player_near(x, 64.0, 0.5, 1.0);
+            assert!(!near(worker, 0.5));
+            sync_region_fakes(Some(&root), &link.shared, link.id, worker);
+            assert!(near(worker, 0.5));
+            assert!(worker.spawning_players().iter().any(|p| p.uuid == 900));
+            assert!(worker.level_players().iter().all(|p| p.uuid != 900));
+            root.hub.guests.update(0, |g| g.position[0] = 2048.5);
+            sync_region_fakes(Some(&root), &link.shared, link.id, worker);
+            assert!(!near(worker, 0.5));
+            assert!(!near(worker, 2048.5));
+            assert!(worker.spawning_players().iter().all(|p| p.uuid != 900));
         });
     }
 
