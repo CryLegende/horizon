@@ -48,7 +48,7 @@ impl Game<'_> {
             return;
         }
         visible.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let at = |[x, y, z]| world.block_entities.get(&(x, y, z));
+        let at = |[x, y, z]: [i32; 3]| world.block_entities.get(&(x, y, z));
         let scene = Scene {
             camera,
             spyglass_outline: false,

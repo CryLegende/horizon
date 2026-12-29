@@ -29,6 +29,7 @@ pub(in crate::game) struct ViewedWorld {
     /// This world's own id, which its meshed sections go by (`meshing`): a level opened again
     /// has another.
     pub(super) id: u64,
+    pub(super) needles: Arc<horizon_assets::item_model::LevelNeedles>,
     /// The level's key (`minecraft:the_nether`).
     pub(in crate::game) level: String,
     /// Its key as a mod's `LevelRef` names it.
@@ -71,6 +72,7 @@ impl ViewedWorld {
         Self {
             columns,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            needles: Arc::default(),
             key: mod_api::__private::dimension_key(&level),
             level,
             nether_shading: false,
@@ -434,6 +436,7 @@ impl ViewedWorlds {
         self.meshing = None;
         for (_, world) in self.worlds.values_mut().chain(self.left.iter_mut()) {
             world.entities.clear_models();
+            world.needles = Arc::default();
             if let Some(environment) = &mut world.environment {
                 environment.reload_packs(&world.level, packed(&world.level));
             }
@@ -447,6 +450,7 @@ impl ViewedWorlds {
     ) {
         use horizon_client::block_entity_anim::{ShulkerStatus, Ticker};
         for (_, view) in self.worlds.values_mut() {
+            view.entities.ticks = view.entities.ticks.saturating_add(1);
             let mut lids = std::mem::take(&mut view.world.shulkers);
             lids.retain(|&pos, lid| {
                 let [x, y, z] = pos;

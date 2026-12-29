@@ -514,9 +514,12 @@ fn frame_owner(f: &ItemFrame) -> OwnerState {
 /// `ItemFrame.getVisualRotationYInDegrees`: the frame's own yaw, as an item
 /// model's owner reads it (a framed compass's needle turns with it).
 fn visual_rotation_y_degrees(f: &ItemFrame) -> f32 {
+    frame_item_yaw(f.step(), f.rotation)
+}
+
+pub(super) fn frame_item_yaw(s: [i32; 3], rotation: i8) -> f32 {
     // `Direction.get2DDataValue` of a wall frame, and the axis direction's
     // step for the two flat ones.
-    let s = f.step();
     let (two_d, correction) = match (s[0], s[1], s[2]) {
         (0, 0, 1) => (0, 0),
         (-1, 0, 0) => (1, 0),
@@ -526,7 +529,7 @@ fn visual_rotation_y_degrees(f: &ItemFrame) -> f32 {
         _ => (0, 0),
     };
     crate::camera::wrap_degrees(
-        180.0 + (two_d * 90) as f32 + f32::from(f.rotation) * 45.0 + correction as f32,
+        180.0 + (two_d * 90) as f32 + f32::from(rotation) * 45.0 + correction as f32,
     )
 }
 impl Game<'_> {

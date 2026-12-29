@@ -10,7 +10,8 @@ use crate::game::{
     armor_stands::stand_pose,
     boats::{Boat, any_boat_wood},
     entity_culling::at as position,
-    frames::frame_item_pose,
+    frames::{frame_item_pose, frame_item_yaw},
+    item_draw::owner_at,
     minecarts::{CartKind, Minecart},
     orb_draw::orb_vertices,
     remote, remote_mob_data,
@@ -485,10 +486,14 @@ impl Game<'_> {
                     self.viewed_frame_vertices(origin, facing, glow, map, light, out);
                 }
                 if let Some(item) = item {
+                    let step = horizon_core::geometry::Direction::ALL[facing].normal();
+                    let center = DVec3::from_array(e.position).floor() + 0.5
+                        - DVec3::from_array(step.map(f64::from)) * 0.46875;
+                    let owner = owner_at(center.to_array(), frame_item_yaw(step, rotation), kind);
                     let state = self.resolve_item_at(
                         &item,
                         DisplayContext::Fixed,
-                        None,
+                        Some(&owner),
                         id as i32,
                         Hand::Main,
                         Some(items),
@@ -510,10 +515,11 @@ impl Game<'_> {
                 let Some(stack) = self.to_stack(stack) else {
                     return;
                 };
+                let owner = owner_at(e.position, 0.0, kind);
                 let state = self.resolve_item_at(
                     &stack,
                     DisplayContext::Ground,
-                    None,
+                    Some(&owner),
                     id as i32,
                     Hand::Main,
                     Some(items),

@@ -221,6 +221,7 @@ impl Game<'_> {
             f64::from(self.pack.polytone_colors.env.horizon_height)
         };
         let items = horizon_assets::item_model::LevelState {
+            needles: Some(level.needles.clone()),
             dimension: level.level.clone(),
             game_time: world.game_time,
             sun_angle: sky.sun_angle,
