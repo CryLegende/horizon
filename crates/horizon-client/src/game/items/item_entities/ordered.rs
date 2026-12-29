@@ -89,20 +89,23 @@ impl Game<'_> {
         items.late == (cut..self.ordered.born).contains(&key)
     }
 
+    /// Retire masked rows before other entities can observe or rearrange
+    /// the item list. Plain movement leaves the slots and merge cells intact.
+    pub(in crate::game) fn flush_ordered_item_removals(&mut self) {
+        if let Some(mut batch) = self.ordered.items.batch.take() {
+            self.compact_item_removals(&mut batch.work);
+            self.ordered.items.batch = Some(batch);
+        }
+    }
+
     /// The ordered entities strictly before the next other kind. The list
     /// may have changed since we captured their joins, e.g. in an explosion.
     pub(in crate::game) fn tick_items_before(
         &mut self,
         cut: JoinSeq,
         obstacles: &mut Option<ObstacleGrid>,
-        before_orb: bool,
     ) {
         if !self.ordered.items.due_before(cut) {
-            // The final orb in a run can be followed by a non-item turn.
-            if !before_orb && let Some(mut batch) = self.ordered.items.batch.take() {
-                self.compact_item_removals(&mut batch.work);
-                self.ordered.items.batch = Some(batch);
-            }
             return;
         }
         let items = &mut self.ordered.items;
@@ -154,10 +157,10 @@ impl Game<'_> {
                 &mut batch.work,
                 obstacles,
             );
-            // An unmodded orb never reads or changes dropped items. Keep
-            // stable slots across these turns: the mask and merge cells
-            // already exclude discarded items from every later item turn.
-            if !before_orb || modded {
+            // A mod can inspect the items on any intervening turn. In an
+            // unmodded pass the removal mask suffices until a landing,
+            // explosion, gateway or the end of this ordered pass.
+            if modded {
                 self.compact_item_removals(&mut batch.work);
             }
         });

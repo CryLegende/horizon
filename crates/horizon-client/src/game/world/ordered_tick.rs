@@ -355,7 +355,7 @@ impl Game<'_> {
         let mut next_falling = 0;
         for (key, kind, join) in pending.drain(..) {
             if !late {
-                self.tick_items_before(key, &mut obstacles, matches!(kind, Pending::Orb));
+                self.tick_items_before(key, &mut obstacles);
             }
             // The furthest join ticked: the late pass's earlier joins do not
             // move it back over an orb that ticked before them.
@@ -619,7 +619,8 @@ impl Game<'_> {
             }
         }
         if !late {
-            self.tick_items_before(cut, &mut obstacles, false);
+            self.tick_items_before(cut, &mut obstacles);
+            self.flush_ordered_item_removals();
         }
         self.ordered.unsimulated = unsimulated_round;
         if let Some(r) = round {
@@ -918,6 +919,53 @@ mod tests {
             assert_eq!(game.dropped[0].age, 8);
             assert_eq!(game.orbs.len(), 3);
             assert!(game.orbs.iter().all(|orb| orb.age == 1));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn expiring_items_between_falling_sand_and_tnt_are_gone_by_pass_end() {
+        use horizon_client::{entities::ItemEntity, items::ItemStack};
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.tickets.update(None);
+            for (x, age) in [(4, 5999), (8, 7), (12, 5999)] {
+                game.next_entity += 1;
+                let mut item = ItemEntity::new(
+                    game.next_entity,
+                    ItemStack::new("minecraft:apple", 1),
+                    Vec3::new(f64::from(x), 65., 8.),
+                    Vec3::ZERO,
+                    0.,
+                );
+                item.age = age;
+                item.no_gravity = true;
+                game.dropped.push(item);
+                assert!(game.run_command(&format!(
+                    "summon falling_block {x} 70 8 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1}}"
+                )));
+                assert!(game.run_command(&format!("summon tnt {x} 70 4 {{fuse:80}}")));
+            }
+            game.ticked_entities_through = game.next_entity;
+            game.ordered.announced = JoinSeq::MAX;
+            game.begin_ordered_ticks();
+            game.run_ordered_ticks(JoinSeq::MAX, false).unwrap();
+            assert_eq!(game.dropped.len(), 1);
+            assert_eq!(game.dropped[0].age, 8);
+            assert_eq!(
+                game.falling.iter().map(|f| f.age).collect::<Vec<_>>(),
+                [2; 3]
+            );
+            assert_eq!(
+                game.tnts.iter().map(|t| t.fuse).collect::<Vec<_>>(),
+                [79; 3]
+            );
         });
     }
 
