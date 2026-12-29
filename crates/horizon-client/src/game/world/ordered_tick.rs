@@ -688,6 +688,78 @@ mod tests {
     use horizon_core::position::ChunkPos;
     use std::sync::Arc;
 
+    /// In vanilla the first item reaches age 6000 and is discarded, the
+    /// hopper minecart runs, then the second item would reach age 6000.
+    /// The cart has already taken it by then.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_cart_gets_only_the_expiring_item_that_joined_after_it() {
+        use super::super::minecarts::{CartKind, Minecart};
+        use horizon_client::entities::ItemEntity;
+        use horizon_client::items::ItemStack;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world_root = game.save.root.clone();
+            game.build_registries();
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.streaming.forced.insert((0, 0));
+            let rail = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:rail")
+                .unwrap();
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(8, 63, 8, stone).unwrap();
+            game.world.set(8, 64, 8, rail).unwrap();
+            let expiring = |id, name| {
+                let mut item = ItemEntity::new(
+                    id,
+                    ItemStack::new(name, 1),
+                    Vec3::new(8.5, 65.0, 8.5),
+                    Vec3::ZERO,
+                    0.0,
+                );
+                item.age = 5999;
+                item.no_gravity = true;
+                item
+            };
+            game.next_entity += 3;
+            game.dropped
+                .push(expiring(game.next_entity - 2, "minecraft:apple"));
+            let mut cart = Minecart::new(
+                game.next_entity - 1,
+                CartKind::Hopper,
+                Vec3::new(8.5, 64.0625, 8.5),
+            );
+            cart.enabled = true;
+            game.carts.push(cart);
+            game.dropped
+                .push(expiring(game.next_entity, "minecraft:diamond"));
+
+            game.tick_world(true).unwrap();
+
+            let cargo: Vec<_> = game.carts[0]
+                .items
+                .iter()
+                .flatten()
+                .map(|stack| (&*stack.item, stack.count))
+                .collect();
+            assert_eq!(cargo, [("minecraft:diamond", 1)]);
+            assert!(game.dropped.is_empty());
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn dispatch_ticks_both_owners_of_each_located_kind() {
