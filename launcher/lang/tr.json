@@ -1249,5 +1249,7 @@
   "Always latest": "Always latest",
   "Show older versions": "Show older versions",
   "Follows one build a week, an older setting. Select to get each new Nightly.": "Follows one build a week, an older setting. Select to get each new Nightly.",
-  "Show all {count} changes": "Show all {count} changes"
+  "Show all {count} changes": "Show all {count} changes",
+  "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "Raporlar şu anda gönderiliyor, bu yüzden hiçbir şey silinmedi. Biraz sonra tekrar deneyin.",
+  "Nothing was deleted, as the uploads could not be paused: {error}": "Gönderimler duraklatılamadığı için hiçbir şey silinmedi: {error}"
 }
