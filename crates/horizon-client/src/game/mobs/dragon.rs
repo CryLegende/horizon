@@ -1253,9 +1253,8 @@ impl Dragon {
         }
         // `LivingEntity.hurtServer` calls `dealDefaultKnockback` (strength
         // `0.4F`) on a full hit, before `EnderDragon.hurt` adds sitting damage
-        // and maybe takes off. `from` is the attacker's feet for a player's
-        // melee hit. Explosions are `#no_knockback`; their push is
-        // `explosion_knockback`.
+        // and maybe takes off. Damage tagged `#no_knockback` omits `from`.
+        // The blast's own push is separate (`explosion_knockback`).
         if full && let Some(from) = from {
             self.knockback(
                 level,
@@ -2161,7 +2160,25 @@ impl Game<'_> {
                     .as_ref()
                     .is_some_and(|d| d.nearest_crystal == Some(c.join));
                 if healing {
-                    game.hurt_dragon(0, 10.0, player, DamageKind::Explosion);
+                    // EnderDragon.onCrystalDestroyed calls hurt(head, ...) directly.
+                    // A pack can remove this explosion from #no_knockback.
+                    let kind = DamageKind::Explosion;
+                    let source = HurtSource {
+                        direct: c.id as i32,
+                        position: Some(c.position.components()),
+                        ..hurt_source(kind, player.map(|who| game.fight_entity(who)), None)
+                    };
+                    game.hurt_dragon_part_at(
+                        0,
+                        10.0,
+                        player,
+                        kind,
+                        DragonHitOrigin {
+                            source,
+                            from: Some(c.position),
+                            through_part: false,
+                        },
+                    );
                 }
                 let target =
                     player.and_then(|who| game.fight_players().into_iter().find(|p| p.who == who));

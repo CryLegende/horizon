@@ -1044,6 +1044,38 @@ fn dragon_parts_follow_replaced_damage_tags_until_the_next_reload() {
     });
 }
 
+/// EnderDragon.onCrystalDestroyed hurts the head from the healing crystal.
+#[test]
+#[ignore = "daily"]
+fn a_healing_crystal_pushes_the_dragon_when_the_pack_allows_knockback() {
+    use horizon_world::loot::PackOverlay;
+
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.dim = super::super::Dim::End;
+        game.reset_entity_residency();
+        let files = [(
+            "tags/minecraft:damage_type/no_knockback".to_string(),
+            vec![br#"{"replace":true,"values":[]}"#.to_vec()],
+        )];
+        game.health_resources = game
+            .health_resources
+            .with_packs(&game.options.resources, &PackOverlay::new(&files), true)
+            .unwrap();
+
+        let crystal = Crystal::new(9000, Vec3::new(5.0, 70.0, 0.0), false, 0);
+        let mut dragon = dragon_as(15);
+        dragon.nearest_crystal = Some(crystal.join);
+        game.dragon.replace(dragon);
+        game.fight.dragon_uuid = Some(game.uuid_for(15));
+        game.crystal_destroyed(&crystal, Some(FightWho::Host), false);
+
+        let dragon = game.dragon.as_ref().unwrap();
+        assert_eq!(dragon.health, 190.0);
+        assert_eq!(dragon.velocity.x, -f64::from(0.4_f32));
+        assert_eq!(dragon.velocity.z, 0.0);
+    });
+}
+
 #[test]
 fn only_a_player_owned_wither_skull_takes_the_dragons_health() {
     let mut test_level = horizon_client::health::TestLevel::new(0);
