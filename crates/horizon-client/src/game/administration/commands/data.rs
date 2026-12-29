@@ -1632,13 +1632,53 @@ impl Game<'_> {
             },
         }
     }
-    /// `EntityDataAccessor.getData` reads the live record, including each
-    /// passenger's own table. A single entity needs no snapshot of other actors.
+    /// Resolve only riders with a custom field in the final command tree.
+    /// The level index can briefly name two owners during a replacement, or
+    /// miss objects retained outside the level. In those cases use the links.
+    fn indexed_rider_data(&self, tree: &Tag) -> Option<entity_nbt::EntityData> {
+        let mut custom = entity_nbt::EntityData::default();
+        let mut table = self.resident_entities.table.try_borrow_mut().ok()?;
+        let mut riders: Vec<_> = entity_nbt::riders(tree).collect();
+        while let Some(rider) = riders.pop() {
+            riders.extend(entity_nbt::riders(rider));
+            if rider.get("data").is_none() {
+                continue;
+            }
+            let uuid = entity_nbt::uuid(rider)?;
+            let id = table.level_uuid_candidate(self.dim.key(), uuid, None)?;
+            if table
+                .level_uuid_candidate(self.dim.key(), uuid, Some(id))
+                .is_some()
+                || self.persist.uuid_of(id.get()) != Some(uuid)
+            {
+                return None;
+            }
+            if let Some(payload) = self.persist.custom.get(&id.get()) {
+                custom.insert(Some(uuid), payload.clone());
+            }
+        }
+        Some(custom)
+    }
+
+    /// `EntityDataAccessor.getData` reads the live record in its owning level.
+    /// Off-level riders can share a UUID with a different resident.
     fn saved_command_entity(&self, tag: Tag, id: u32) -> SavedTag {
-        let mut custom = if tag.get("Passengers").is_some() {
-            self.persist.custom_snapshot()
-        } else {
+        let mut custom = if self.persist.custom.is_empty() || tag.get("Passengers").is_none() {
             entity_nbt::EntityData::default()
+        } else if self.persist.off_level.is_empty()
+            && let Some(indexed) = self.indexed_rider_data(&tag)
+        {
+            indexed
+        } else {
+            let mut custom = entity_nbt::EntityData::default();
+            for rider in self.passenger_tree(id).into_iter().skip(1) {
+                if let Some(payload) = self.persist.custom.get(&rider)
+                    && let Some(uuid) = self.persist.uuid_of(rider)
+                {
+                    custom.insert(Some(uuid), payload.clone());
+                }
+            }
+            custom
         };
         if let Some(payload) = self.persist.custom.get(&id) {
             custom.insert(entity_nbt::uuid(&tag), payload.clone());
