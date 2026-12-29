@@ -243,7 +243,6 @@ impl Game<'_> {
             e.on_ground = row.on_ground;
             e.general = true;
             e.collider.clone_from(&row.collider);
-            e.on_ground = row.on_ground;
             general_row_meta(row, &mut e.meta, &mut e.defaults);
         }
     }
