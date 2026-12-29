@@ -391,14 +391,7 @@ pub fn can_have_a_leash_attached(m: &Mob, center: Vec3) -> bool {
     if !can_be_leashed(m) || !m.alive() {
         return false;
     }
-    let b = m.bounds();
-    let (lo, hi) = (b.min_position(), b.max_position());
-    let mine = Vec3::new(
-        (lo.x + hi.x) / 2.0,
-        (lo.y + hi.y) / 2.0,
-        (lo.z + hi.z) / 2.0,
-    );
-    mine.distance(center) <= Distances::for_mob(m).snap
+    m.bounds().center().distance(center) <= Distances::for_mob(m).snap
 }
 /// `Leashable.tickLeash` at the end of `Entity.baseTick`.
 pub fn tick(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
@@ -453,13 +446,14 @@ pub fn tick(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     // elastic distance less one.
     let Distances { elastic, snap } = Distances::for_mob(m);
     // A slack of less than one block gives Mob.hasHome its "no home" radius (-1).
+    // Mob.isWithinHome squares the radius in an int. Limit just the home, not the spring.
     m.ai.restore_home(
         [
             state.position.x.floor() as i32,
             state.position.y.floor() as i32,
             state.position.z.floor() as i32,
         ],
-        elastic as i32 - 1,
+        (elastic as i32 - 1).min(i32::MAX.isqrt()),
     );
     // Leashable.whenLeashedTo: `leashHolder.notifyLeashHolder(this)`.
     if let Holder::Mob(id) = holder
@@ -467,17 +461,7 @@ pub fn tick(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     {
         events.push(MobEvent::NotifyLeashHolder { holder: id });
     }
-    let b = m.bounds();
-    let (lo, hi) = (b.min_position(), b.max_position());
-    let center = Vec3::new(
-        (lo.x + hi.x) / 2.0,
-        (lo.y + hi.y) / 2.0,
-        (lo.z + hi.z) / 2.0,
-    );
-    let distance = ((state.center.x - center.x).powi(2)
-        + (state.center.y - center.y).powi(2)
-        + (state.center.z - center.z).powi(2))
-    .sqrt();
+    let distance = m.bounds().center().distance(state.center);
     if distance > snap {
         events.push(MobEvent::LeashBreak {
             mob: m.id,

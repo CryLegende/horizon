@@ -1165,6 +1165,7 @@ fn dismount_location_answers_without_a_ride_or_a_live_handle() {
 #[ignore = "daily"]
 fn a_mod_changes_when_a_mob_and_a_boat_pull_and_snap() {
     use super::super::boats::Boat;
+    use horizon_core::nbt::{Compound, Tag};
     use mod_api::{LeashDistanceError as Error, LeashHolder};
 
     with_game(|game| {
@@ -1184,6 +1185,7 @@ fn a_mod_changes_when_a_mob_and_a_boat_pull_and_snap() {
         let boat = game.entity(111).unwrap();
         let ends = [(cow, [13, 64, 0]), (boat, [13, 64, 3])];
         let tick = |game: &mut Game<'_>| {
+            game.tick_leads();
             game.tick_creature_entities().unwrap();
             game.tick_boats();
         };
@@ -1196,6 +1198,8 @@ fn a_mod_changes_when_a_mob_and_a_boat_pull_and_snap() {
             entity.set_leash_distance(game, Some((14.0, 16.0))).unwrap();
             assert!(entity.leash_to_knot(game, pos));
         }
+        // A live /data merge rebuilds the cow. It keeps the override, though it isn't in saved NBT.
+        assert!(cow.merge_nbt(game, Compound::from([("Silent".into(), Tag::Byte(1))])));
         assert!(game.can_attach_lead(0, holder));
         // Refusal leaves the previous pair in force.
         for (pair, why) in [
@@ -1213,6 +1217,13 @@ fn a_mod_changes_when_a_mob_and_a_boat_pull_and_snap() {
         tick(game);
         assert_eq!(game.mobs[0].velocity.x, 0.0);
         assert_eq!(game.boats[0].velocity.x, 0.0);
+
+        // An unusually long lead allows targets outside the ordinary home radius.
+        assert!(!game.mobs[0].ai.is_within_home([100, 64, 0]));
+        cow.set_leash_distance(game, Some((50_000.0, 50_000.0)))
+            .unwrap();
+        tick(game);
+        assert!(game.mobs[0].ai.is_within_home([100, 64, 0]));
         for (entity, pos) in ends {
             assert_eq!(entity.leash_holder(game), Some(LeashHolder::Knot(pos)));
             entity.set_leash_distance(game, Some((12.0, 16.0))).unwrap();

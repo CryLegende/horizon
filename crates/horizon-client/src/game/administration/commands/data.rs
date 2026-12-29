@@ -707,6 +707,7 @@ impl Game<'_> {
                     // Mob.readAdditionalSaveData updates persistent home fields,
                     // while retaining the rest of the live AI/runtime state.
                     entity_nbt::read_mob_home(slot, &tag);
+                    slot.extra.leash_distances = old.extra.leash_distances;
                     slot.extra.armor_attributes = old.extra.armor_attributes;
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load
                     // keeps: the next tick swaps the archetype modifiers.

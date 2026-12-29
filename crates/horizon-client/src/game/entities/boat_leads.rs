@@ -33,11 +33,7 @@ enum Held {
 }
 
 fn center(b: &Boat) -> Vec3 {
-    Vec3::new(
-        b.position.x,
-        b.position.y + f64::from(HEIGHT) / 2.0,
-        b.position.z,
-    )
+    b.bounds().center()
 }
 /// A boat as a lead's holder (`HolderState`), with its id.
 pub(super) fn boat_state(b: &Boat) -> (u32, HolderState) {
@@ -359,7 +355,7 @@ impl Game<'_> {
             b.leash = Some(holder);
             b.leash_player = player;
             b.leash_pending = None;
-        } else if b.age > 100 {
+        } else if b.age > 100 && !self.far_leash_waits(b.id) {
             b.leash_pending = None;
             self.drop_lead_item([b.position.x, b.position.y, b.position.z]);
         }

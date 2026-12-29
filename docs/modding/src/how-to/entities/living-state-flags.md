@@ -68,7 +68,8 @@ towed. The spring measures between the rope's attachment points. Attaching a pla
 break both measure between the entities' box centres. Changing the distances also affects a lead already attached.
 The setting lasts until the entity unloads, even if the holder changes. Use `None` to restore vanilla's distances
 (6 and 12 blocks, or 10 and 16 for ghasts and happy ghasts). Both values must be finite and satisfy
-`0 <= elastic <= snap`. A `LeashDistanceError` leaves both unchanged.
+`0 <= elastic <= snap`. A `LeashDistanceError` leaves both unchanged. For very long leads, the mob's AI home
+radius stops growing at 46,340 blocks so its square fits in a signed integer. The rope still uses the full distances.
 
 ## Physics
 

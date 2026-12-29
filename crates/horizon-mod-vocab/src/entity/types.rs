@@ -203,6 +203,19 @@ pub enum LeashDistanceError {
     SnapBeforeElastic,
 }
 
+impl std::fmt::Display for LeashDistanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "the handle names no entity in this server level",
+            Self::UnsupportedEntity => "only mobs and boats accept lead distances",
+            Self::InvalidDistance => "lead distances must be finite and nonnegative",
+            Self::SnapBeforeElastic => "the snap distance must be at least the elastic distance",
+        })
+    }
+}
+
+impl std::error::Error for LeashDistanceError {}
+
 impl NoBackend for LeashDistanceError {
     fn no_backend() -> Self {
         Self::Stale
