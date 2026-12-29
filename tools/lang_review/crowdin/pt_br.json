@@ -397,7 +397,6 @@
   "horizon.pages.open.music",
   "horizon.pages.open.split_setup",
   "horizon.pages.settings",
-  "horizon.pages.settings.tooltip",
   "horizon.pages.shader_options",
   "horizon.pages.shader_packs",
   "horizon.pages.shader_packs.tooltip",
@@ -786,5 +785,7 @@
   "horizon.world_request.title",
   "horizon.screenshot.success_hdr",
   "horizon.graphics.os_energy_saver",
-  "horizon.graphics.os_thermal_limit"
+  "horizon.graphics.os_thermal_limit",
+  "horizon.graphics_api.ask_title",
+  "horizon.graphics_api.go_back"
 ]

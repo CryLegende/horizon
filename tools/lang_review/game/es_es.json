@@ -596,7 +596,6 @@
   "horizon.pages.pvp": "PvP y HUD",
   "horizon.pages.pvp.tooltip": "Punto de mira, HUD y ajustes de PvP, todos desactivados por defecto. Nada de aquí muestra lo que vanilla no muestra.",
   "horizon.pages.settings": "Ajustes de Horizon",
-  "horizon.pages.settings.tooltip": "Los ajustes propios de Horizon: gráficos, mandos, extras y mods.",
   "horizon.pages.shader_options": "Opciones de shaders",
   "horizon.pages.shader_packs": "Paquetes de shaders",
   "horizon.pages.shader_packs.tooltip": "Paquetes de shaders de la carpeta shaderpacks: los propios de Horizon y los del formato shaders/. Se ejecuta uno a la vez.",

@@ -615,7 +615,6 @@
   "horizon.pages.pvp": "PvP และ HUD",
   "horizon.pages.pvp.tooltip": "การตั้งค่าเป้าเล็ง HUD และ PvP ทั้งหมดปิดไว้ตามค่าเริ่มต้น ไม่มีตัวเลือกใดแสดงข้อมูลที่เกมดั้งเดิมไม่แสดง",
   "horizon.pages.settings": "การตั้งค่า Horizon",
-  "horizon.pages.settings.tooltip": "การตั้งค่าเฉพาะของ Horizon: กราฟิก คอนโทรลเลอร์ ฟีเจอร์เสริม และม็อด",
   "horizon.pages.shader_options": "ตัวเลือกเชดเดอร์",
   "horizon.pages.shader_packs": "แพ็กเชดเดอร์",
   "horizon.pages.shader_packs.tooltip": "แพ็กเชดเดอร์จากโฟลเดอร์ shaderpacks: รองรับทั้งของ Horizon และรูปแบบ shaders/ ใช้ได้ครั้งละหนึ่งแพ็ก",

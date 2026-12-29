@@ -132,7 +132,6 @@
   "horizon.pages.music.other": "Другая музыка",
   "horizon.pages.music.empty": "Треков нет: звуки игры не загружены.",
   "horizon.pages.music.tooltip": "Встроенные треки по ситуациям: включите любой сейчас или отключите, чтобы игра перестала его выбирать.",
-  "horizon.pages.settings.tooltip": "Собственные настройки Horizon: графика, контроллеры, дополнения и моды.",
   "horizon.pages.graphics.tooltip": "Графика простыми словами: у каждой настройки написано, как она влияет на производительность.",
   "horizon.pages.graphics_advanced.tooltip": "Все графические настройки, включая собственные настройки Horizon, и их цена.",
   "horizon.pages.controller.tooltip": "Контроллеры: кнопки, стики, вибрация и навигация по меню.",

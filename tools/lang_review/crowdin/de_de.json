@@ -132,7 +132,6 @@
   "horizon.pages.settings",
   "horizon.pages.agent",
   "horizon.pages.split_profiles",
-  "horizon.pages.settings.tooltip",
   "horizon.pages.graphics.tooltip",
   "horizon.pages.graphics_advanced.tooltip",
   "horizon.pages.controller.tooltip",

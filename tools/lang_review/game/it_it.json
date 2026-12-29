@@ -574,7 +574,6 @@
   "horizon.pages.pvp": "PvP e HUD",
   "horizon.pages.pvp.tooltip": "Impostazioni di mirino, HUD e PvP, tutte disattivate per impostazione predefinita. Niente qui mostra ciò che vanilla non mostra.",
   "horizon.pages.settings": "Impostazioni di Horizon",
-  "horizon.pages.settings.tooltip": "Impostazioni proprie di Horizon: grafica, controller, extra e mod.",
   "horizon.pages.shader_options": "Opzioni dello shader",
   "horizon.pages.shader_packs": "Pacchetti shader",
   "horizon.pages.shader_packs.tooltip": "Pacchetti shader dalla cartella shaderpacks: quelli di Horizon e quelli nel formato shaders/. Si corre uno alla volta.",

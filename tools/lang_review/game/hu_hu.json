@@ -591,7 +591,6 @@
   "horizon.pages.pvp": "PvP és HUD",
   "horizon.pages.pvp.tooltip": "Célkereszt-, HUD- és PvP-beállítások, alapból mind kikapcsolva. Semmi sem mutat olyat, amit a vanilla nem.",
   "horizon.pages.settings": "Horizon beállításai",
-  "horizon.pages.settings.tooltip": "A Horizon saját beállításai: grafika, kontrollerek, extrák és modok.",
   "horizon.pages.shader_options": "Árnyaló beállításai",
   "horizon.pages.shader_packs": "Árnyalócsomagok",
   "horizon.pages.shader_packs.tooltip": "Árnyalócsomagok a shaderpacks mappából: a Horizon sajátjai és a shaders/ formátumúak. Egyszerre egy fut.",

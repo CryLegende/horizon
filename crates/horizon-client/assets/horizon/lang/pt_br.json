@@ -1240,5 +1240,7 @@
   "horizon.world_request.title": "Abrir mundo para um mod?",
   "horizon.screenshot.success_hdr": "Captura de tela salva em %s e %s",
   "horizon.graphics.os_energy_saver": "A economia de energia do sistema operacional está ativada. Essa opção é controlada pelo próprio sistema e não pelas configurações do jogo.",
-  "horizon.graphics.os_thermal_limit": "O sistema operacional está limitando a velocidade do processador para evitar superaquecimento, o que também deixa o jogo mais lento."
+  "horizon.graphics.os_thermal_limit": "O sistema operacional está limitando a velocidade do processador para evitar superaquecimento, o que também deixa o jogo mais lento.",
+  "horizon.graphics_api.ask_title": "Mantenha %s?",
+  "horizon.graphics_api.go_back": "Voltar para %s"
 }

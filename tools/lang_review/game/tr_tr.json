@@ -595,7 +595,6 @@
   "horizon.pages.pvp": "PvP ve HUD",
   "horizon.pages.pvp.tooltip": "Nişangâh, HUD ve PvP ayarları, hepsi varsayılan olarak kapalı. Burada vanilla'nın göstermediği hiçbir şey gösterilmez.",
   "horizon.pages.settings": "Horizon Ayarları",
-  "horizon.pages.settings.tooltip": "Horizon'un kendi ayarları: grafikler, kontrolcüler, ekstralar ve modlar.",
   "horizon.pages.shader_options": "Gölgelendirici Seçenekleri",
   "horizon.pages.shader_packs": "Gölgelendirici Paketleri",
   "horizon.pages.shader_packs.tooltip": "Shaderpacks klasöründeki gölgelendirici paketleri: Horizon'a özel olanlar ve shaders/ biçimindekiler. Aynı anda sadece bir paket çalışabilir.",
