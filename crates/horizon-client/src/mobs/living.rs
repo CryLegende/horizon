@@ -4,9 +4,11 @@
 //! damage, fire and the walk animation.
 use super::{Mob, MobEvent, MobWorld};
 use crate::block_contact::{FallBreak, FallCell};
-use crate::collisions::EntityObstacle;
 use crate::health::DamageLevel;
-use crate::{blocks::Fluid, collisions::SceneCollisions};
+use crate::{
+    blocks::Fluid,
+    collisions::{EntityObstacle, SceneCollisions},
+};
 use horizon_core::jmath::Floor;
 use horizon_core::{
     geometry::{Aabb, Vec3, trig},
