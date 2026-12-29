@@ -189,6 +189,26 @@ impl EntityRef {
     }
 }
 
+/// Why `EntityRef::set_leash_distance` left the previous distances in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum LeashDistanceError {
+    /// The handle is stale or unavailable in this level.
+    Stale,
+    /// Only mobs and boats have lead distances.
+    UnsupportedEntity,
+    /// Either distance is negative or not finite.
+    InvalidDistance,
+    /// The lead would snap before it starts pulling.
+    SnapBeforeElastic,
+}
+
+impl NoBackend for LeashDistanceError {
+    fn no_backend() -> Self {
+        Self::Stale
+    }
+}
+
 /// The resolved holder of a mob's or a boat's leash, or its absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

@@ -282,7 +282,7 @@ impl Game<'_> {
             horizon_client::mobs::happy_ghast::notify_leash_holder(m);
         }
         let away = distance(state.center, center(b));
-        if away > leash::SNAP {
+        if away > b.leash_distances.snap {
             let p = state.position;
             self.lead_sound("break", [p.x, p.y, p.z]);
             self.release_boat_leash(b, true);
@@ -291,7 +291,8 @@ impl Game<'_> {
         // `Entity.getKnownMovement` of the boat: its driving player's
         // movement when a player rows it, else its own delta movement.
         let own_known = self.controller_movement(b.id).unwrap_or(b.velocity);
-        if away > leash::ELASTIC - state.width - f64::from(WIDTH)
+        let elastic = b.leash_distances.elastic;
+        if away > elastic - state.width - f64::from(WIDTH)
             && let Some((force, torque)) = leash::elastic_pull(
                 b.position,
                 b.yaw,
@@ -299,6 +300,7 @@ impl Game<'_> {
                 &state,
                 own_known,
                 quad,
+                elastic,
             )
         {
             b.leash_spin += 10.0 * torque;
@@ -473,7 +475,7 @@ impl Game<'_> {
     /// whose box centre is `at`.
     fn boat_can_attach(&self, i: usize, at: glam::DVec3) -> bool {
         let c = center(&self.boats[i]);
-        distance(Vec3::new(at.x, at.y, at.z), c) <= leash::SNAP
+        distance(Vec3::new(at.x, at.y, at.z), c) <= self.boats[i].leash_distances.snap
     }
 
     /// The acting player's boats on a lead go to `to` (`Entity.interact` of a

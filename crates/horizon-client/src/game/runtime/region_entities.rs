@@ -25,7 +25,7 @@ use super::{Dim, Game, Mob};
 use horizon_client::fast_hash::{FxHashMap, FxHashSet};
 use horizon_client::join_seq::{JoinList, Joined, ResidentList};
 use horizon_client::mobs::Who;
-use horizon_client::mobs::leash::{Holder, Pending};
+use horizon_client::mobs::leash::{Holder, Pending, SNAP};
 use horizon_core::geometry::Vec3;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -1960,7 +1960,7 @@ impl Game<'_> {
                 FarPoll::There(place) => {
                     let m = &self.mobs[i];
                     let d = distance_sq(m.position, place.position);
-                    let snap = horizon_client::mobs::leash::SNAP;
+                    let snap = m.extra.leash_distances.as_ref().map_or(SNAP, |d| d.snap);
                     if place.dim == self.dim && d <= snap * snap {
                         // Within the lead's reach: the mob goes to its holder's region, where the lead ties again.
                         self.regions
