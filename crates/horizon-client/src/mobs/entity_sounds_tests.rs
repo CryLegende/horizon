@@ -537,8 +537,10 @@ fn a_muted_hurt_resets_the_ambient_clock_and_leaves_pitch_and_death_alone() {
     assert!(ids(&cow.outbox).is_empty());
     // java.util.Random(42).nextFloat()
     assert_eq!(cow.random.next_float(), 0.727_563_7);
-    assert!(cow.damage(&mut level, 100.0, source));
-    assert_eq!(ids(&cow.outbox), ["bird:dead"]);
+    // A fresh target avoids the first hit's damage cooldown.
+    let mut dying = mob(&types, "bird:quiet");
+    assert!(dying.damage(&mut level, 100.0, source));
+    assert_eq!(ids(&dying.outbox), ["bird:dead"]);
 }
 
 #[test]
