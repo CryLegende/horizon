@@ -803,6 +803,7 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(report["jobs"]["catalog"]["uses"], "./.github/workflows/mod-catalog.yml")
         self.assertNotIn("secrets", report["jobs"]["catalog"])
 
+    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
     def test_catalog_request_round_trip_for_builds_and_reruns(self):
         send = yaml.safe_load(self.build)["jobs"]["mod-catalog"]["steps"][0]["run"]
         receive = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())["jobs"]["request"]
@@ -818,7 +819,7 @@ class ConcurrencyTests(unittest.TestCase):
                            GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="horizon-rust/horizon",
                            BUILD=build, VERSION=version, SHA=sha)
                 for script in [send, read]:
-                    subprocess.run(["bash", "-ec", script], cwd=folder, env=env, check=True)
+                    subprocess.run([BASH, "-ec", script], cwd=folder, env=env, check=True)
                 self.assertEqual(output.read_text(), f"candidate={version}\ncommit={sha}\n" if build == "true" else "")
 
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
