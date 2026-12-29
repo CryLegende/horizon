@@ -34,7 +34,8 @@ and mobs, opaque ice, clouds, particles, entity shadows, mipmaps, biome blend, e
 distance, weather radius and leaves. Each is measured between two runs of your own settings,
 and the other graphics APIs are measured after them.
 
-Only changes that gain more than the noise of the machine are listed, each with its gain and
+Each measured flight waits for the chunks and distant terrain to finish loading. A change
+that looks faster is flown a second time against your settings to confirm it. Only changes that gain more than the noise of the machine are listed, each with its gain and
 a switch. **Compare pictures** shows the scene without and with it, taken at twice the
 window's size: drag across the picture or use the slider, and scroll to zoom in. Every gain is measured on its own, so several together may gain less than
 their sum; run the benchmark again to see where you are. A new graphics API takes effect the

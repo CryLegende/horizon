@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::{read_json, write_json};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// Where the benchmark looks, in blocks: the flight and fixtures sit inside this box. A trial's
 /// view reaches its render distance beyond it.

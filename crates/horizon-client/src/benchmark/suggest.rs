@@ -33,7 +33,7 @@ pub const RESULTS_FILE: &str = "results.json";
 pub const WORLD_GENERATION_FILE: &str = "world-generation.json";
 const BASELINE_SHOT: &str = "baseline.png";
 /// Each measured flight.
-const FLIGHT_SECONDS: f64 = 6.0;
+const FLIGHT_SECONDS: f64 = 4.0;
 /// How a worker exits when the player stops it from its window.
 pub const STOPPED_EXIT: i32 = 3;
 
@@ -49,7 +49,43 @@ fn set_step(step: String) {
 }
 
 /// After a change, for meshes and textures it rebuilds to start.
-const APPLY: Duration = Duration::from_secs(2);
+const APPLY: Duration = Duration::from_secs(1);
+/// Distant terrain is drawn once its tiles and quads have held still this long.
+const LOD_QUIET: Duration = Duration::from_secs(2);
+/// And given up on when they hold still this long while still short of its target.
+const LOD_STALLED: Duration = Duration::from_secs(15);
+
+/// [`wait_loaded`], then the distant terrain too: a flight over tiles still being sampled
+/// would measure their generation, and a picture would miss them.
+fn wait_scene(control: &Control, near: impl Fn(&serde_json::Value) -> bool) -> Result<(), String> {
+    wait_loaded(control, near)?;
+    let began = Instant::now();
+    let (mut last, mut changed) = (None, Instant::now());
+    while began.elapsed() < super::LOAD_LIMIT {
+        let status = control.status();
+        let lod = &status["lod"];
+        if lod["effective_distance"].as_u64().unwrap_or(0) == 0 {
+            return Ok(());
+        }
+        let count = |key: &str| lod[key].as_u64().unwrap_or(0);
+        let now = [
+            "target_tiles",
+            "sampled_target_tiles",
+            "refined_target_columns",
+            "resident_quads",
+        ]
+        .map(count);
+        if last != Some(now) {
+            (last, changed) = (Some(now), Instant::now());
+        }
+        let done = now[0] > 0 && now[1] >= now[0];
+        if changed.elapsed() >= if done { LOD_QUIET } else { LOD_STALLED } {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err("distant terrain did not finish".to_owned())
+}
 
 /// What generating the world cost, so a supervisor can project how long a larger one takes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +137,7 @@ pub(super) fn build_world(
             }
         })?;
     }
+    place_fixtures(control)?;
     let result = WorldGeneration {
         radius,
         chunks: generated(control).saturating_sub(before),
@@ -126,28 +163,50 @@ fn set_scene(control: &Control) -> Result<(), String> {
     ] {
         control.call(line)?;
     }
-    let (_, start, end, pitch) = SCENES[1];
-    hold_scene(control, start, end, pitch)?;
-    wait_loaded(control, near(start))?;
+    place_fixtures(control)
+}
+
+/// The scene's mobs and block entities, whichever the loaded world doesn't hold yet.
+fn place_fixtures(control: &Control) -> Result<(), String> {
+    let (_, _, end, pitch) = SCENES[1];
     // Summons and blocks only land in loaded chunks: stand over them while placing.
     let over = [-1100.0, 120.0, -440.0];
     hold_scene(control, over, end, pitch)?;
     wait_loaded(control, near(over))?;
-    for row in 0..10_u16 {
-        for col in 0..20_u16 {
-            let kind = ["pig", "cow", "sheep", "zombie", "armor_stand"][usize::from(row + col) % 5];
-            let (x, z) = (
-                -1119.0 + f64::from(col) * 2.0,
-                -485.0 + f64::from(row) * 5.0,
-            );
-            control.call(&format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"))?;
+    let status = control.status();
+    let has = |key: &str, least: u64| status[key].as_u64().unwrap_or(0) >= least;
+    let mut lines = Vec::new();
+    if !has("mobs", 150) {
+        for row in 0..10_u16 {
+            for col in 0..20_u16 {
+                let kind =
+                    ["pig", "cow", "sheep", "zombie", "armor_stand"][usize::from(row + col) % 5];
+                let (x, z) = (
+                    -1119.0 + f64::from(col) * 2.0,
+                    -485.0 + f64::from(row) * 5.0,
+                );
+                lines.push(format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
+            }
         }
     }
-    for i in 0..300_usize {
-        let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
-        // 120 chests, and 60 each of the other block entities.
-        let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
-        control.call(&format!("command setblock {x} 100 {z} minecraft:{block}"))?;
+    if !has("block_entities", 300) {
+        for i in 0..300_usize {
+            let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
+            // 120 chests, and 60 each of the other block entities.
+            let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
+            lines.push(format!("command setblock {x} 100 {z} minecraft:{block}"));
+        }
+    }
+    // All queued before the first reply: one at a time, each waits for the next tick.
+    let replies = lines
+        .iter()
+        .map(|line| control.send(line))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (line, reply) in lines.iter().zip(replies) {
+        let text = reply
+            .recv_timeout(super::LOAD_LIMIT)
+            .map_err(|_| format!("{line}: no reply"))?;
+        Control::decode(line, &text)?;
     }
     Ok(())
 }
@@ -156,7 +215,7 @@ fn set_scene(control: &Control) -> Result<(), String> {
 fn sample(control: &Control, steady: &mut Vec<(Instant, Instant)>) -> Result<Sample, String> {
     let (name, start, end, pitch) = SCENES[1];
     hold_scene(control, start, end, pitch)?;
-    wait_loaded(control, near(start))?;
+    wait_scene(control, near(start))?;
     control.call("benchmark-fixture particle campfire_signal_smoke -1100.5 108 -450 3 1 4 96")?;
     let frames: Frames = fly(control, name, start, end, FLIGHT_SECONDS, pitch, steady)?;
     Ok(Sample::of(&frames))
@@ -168,7 +227,7 @@ fn screenshot(control: &Control, path: &std::path::Path) -> Result<(), String> {
     let at = [x, 112.0, z + 55.0];
     hold_scene(control, at, end, 14.0)?;
     control.call(&format!("look {:.3} 14", yaw(at, end)))?;
-    wait_loaded(control, near(at))?;
+    wait_scene(control, near(at))?;
     control.call("command tick freeze")?;
     thread::sleep(Duration::from_millis(500));
     let shot = control.call(&format!("screenshot {}", path.display()));
@@ -190,6 +249,7 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
     )
     .map_err(|e| e.to_string())?;
     super::check_world_owned(&setup.game_dir)?;
+    set_step(lang::get("Loading the test world"));
     control.call(&format!("open {WORLD} {SEED} creative"))?;
     mark_world(&setup.game_dir)?;
     wait_loaded(control, |_| true)?;
@@ -232,9 +292,17 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
         ));
         apply(control, &change.key, &change.value)?;
         let with = sample(control, &mut steady)?;
+        // Only a change that looks faster gets its picture and a second run of the
+        // player's settings to confirm it.
+        let faster = with.avg_fps > last.avg_fps * (1.0 + NOISE);
         let shot = format!("{index}.png");
-        screenshot(control, &dir.join(&shot))?;
+        if faster {
+            screenshot(control, &dir.join(&shot))?;
+        }
         apply(control, &change.key, &change.before)?;
+        if !faster {
+            continue;
+        }
         let after = sample(control, &mut steady)?;
         if let Some(gain) = gain(&last, &with, &after, NOISE) {
             suggestions.push(Suggestion {
