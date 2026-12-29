@@ -21,7 +21,7 @@ mod sampler;
 mod suggest;
 pub use suggest::{
     PLAN_FILE, PROGRESS_FILE, RESULTS_DIR, RESULTS_FILE, SCENARIO as SUGGEST_SCENARIO,
-    WORLD_GENERATION_FILE, WORLD_SCENARIO, WorldGeneration,
+    STOPPED_EXIT, WORLD_GENERATION_FILE, WORLD_SCENARIO, WorldGeneration, step,
 };
 
 pub const SEED: i64 = 1234;

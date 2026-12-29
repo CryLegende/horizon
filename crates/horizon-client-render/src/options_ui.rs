@@ -2665,6 +2665,7 @@ impl OptionsUi {
         self.discard_draw();
         self.stack.clear();
         self.compare = None;
+        self.graphics.screen.benchmark_setup = false;
         self.data_pack_dir = None;
         self.push(page);
         self.in_world = in_world;

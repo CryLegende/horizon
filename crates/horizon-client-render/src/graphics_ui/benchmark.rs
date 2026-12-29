@@ -7,7 +7,12 @@ pub(super) const ABOUT: &str = "Find which extra settings make the game faster o
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchmarkAction {
+    /// Lists the settings to check before starting.
     Run,
+    Start,
+    /// Leaves that list.
+    Back,
+    Stop,
     /// Switches a suggestion on, or back to what it was.
     Toggle(usize),
     /// Shows a suggestion's before and after pictures.
@@ -64,10 +69,14 @@ pub struct BenchmarkSuggestion {
 
 /// What switching a suggestion on does, in the player's words.
 pub fn suggestion_name(suggestion: &BenchmarkSuggestion) -> String {
-    let value = suggestion.value.as_str();
+    change_name(&suggestion.key, &suggestion.value)
+}
+
+/// What changing `key` to `value` does, in the player's words.
+pub fn change_name(key: &str, value: &str) -> String {
     let text = |name: &str| lang::get(name);
     let within = |name: &str| lang::tr(name, &[&value]);
-    match suggestion.key.as_str() {
+    match key {
         "simpleDistantChunks" => within("Simple distant chunks past %s chunks"),
         "simpleDistantDecorations" => within("Simple distant decorations past %s blocks"),
         "simpleDistantMobs" => within("Simple distant mobs past %s blocks"),
@@ -100,7 +109,18 @@ fn fps_colour(low: u32) -> u32 {
     }
 }
 
-pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
+fn button(action: BenchmarkAction, name: &str, agent_id: &'static str) -> Row<Item> {
+    let mut row = Row::new(
+        Item::Benchmark(BenchmarkRow::Action(action)),
+        lang::get(name),
+        Value::Press,
+    );
+    row.agent_id = Some(agent_id);
+    row
+}
+
+/// The sheet; with `setup`, the player's settings as rows, to check before starting.
+pub(super) fn sheet(view: &Arc<BenchmarkView>, setup: Option<Vec<Row<Item>>>) -> Sheet<Page, Item> {
     let item = |row| Item::Benchmark(row);
     let status = match view.progress {
         Some(percent) => lang::tr(
@@ -109,16 +129,44 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
         ),
         None => lang::get(view.status),
     };
-    let mut run = Row::new(
-        item(BenchmarkRow::Action(BenchmarkAction::Run)),
-        lang::get("Run benchmark"),
-        Value::Press,
-    )
-    .about(lang::get(
-        "Tests your settings in a test world for a few minutes. Your distances, lighting, anti-aliasing and shaders are never changed.",
-    ))
-    .live(view.can_start);
-    run.agent_id = Some("graphics-benchmark-run");
+    if let Some(rows) = setup {
+        let start = button(
+            BenchmarkAction::Start,
+            "Start benchmark",
+            "graphics-benchmark-start",
+        )
+        .about(lang::get(
+            "Opens a second window and tests for a few minutes. These settings are never changed.",
+        ))
+        .live(view.can_start);
+        let back = button(BenchmarkAction::Back, "Back", "graphics-benchmark-back");
+        return page(vec![
+            Group {
+                name: "Set these how you want to play",
+                rows,
+            },
+            Group {
+                name: "Then start",
+                rows: vec![start, back],
+            },
+        ]);
+    }
+    let run = if view.can_start {
+        button(
+            BenchmarkAction::Run,
+            "Run benchmark",
+            "graphics-benchmark-run",
+        )
+        .about(lang::get(
+            "First shows the settings you choose. The benchmark then finds which extra settings help.",
+        ))
+    } else {
+        button(
+            BenchmarkAction::Stop,
+            "Stop benchmark",
+            "graphics-benchmark-stop",
+        )
+    };
     let mut groups = vec![Group {
         name: "Benchmark controls",
         rows: vec![
@@ -194,6 +242,10 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
             rows,
         });
     }
+    page(groups)
+}
+
+fn page(groups: Vec<Group<Item>>) -> Sheet<Page, Item> {
     Sheet {
         id: Page::Benchmark,
         name: lang::get(NAME),
@@ -225,7 +277,7 @@ mod tests {
             ],
             ..BenchmarkView::default()
         });
-        let sheet = sheet(&view);
+        let sheet = sheet(&view, None);
         let rows = &sheet.groups.last().unwrap().rows;
         let actions: Vec<_> = rows.iter().map(|r| r.id).collect();
         assert_eq!(

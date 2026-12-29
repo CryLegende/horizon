@@ -19,15 +19,15 @@ The launcher does not create firewall rules or change network-profile settings.
 
 ## Find your best graphics settings
 
-Set the game up the way you want it to look, then, from the title screen, open
-**Options → Video Settings → Graphics Benchmark** and press **Run benchmark**. It never
-changes render, simulation or LOD distance, smooth lighting, anti-aliasing, upscaling or
-shaders.
+From the title screen, open **Options → Video Settings → Graphics Benchmark** and press
+**Run benchmark**. The page lists the settings that are yours to choose: render, simulation
+and LOD distance, smooth lighting, anti-aliasing, upscaling and shaders. Set them the way
+you want to play, then press **Start benchmark**; it never changes them.
 
 A second game window of the same size opens with a copy of your settings, resource packs
 and shader packs (mods are left out; VSync, the frame limit and Dynamic Resolution are off
-so they don't hide a gain). It flies one scene with a long view, mobs, block entities, rain
-and smoke, and first reports your FPS, 1% low, stutters and whether the processor or the
+so they don't hide a gain). It flies one scene with a long view, 200 mobs and armor stands, 300
+chests, signs, bells and banners, rain and smoke, and first reports your FPS, 1% low, stutters and whether the processor or the
 graphics card holds you back. Then it tries extra settings one at a time, only those that
 can help that side and would draw less than you do now: simple distant chunks, decorations
 and mobs, opaque ice, clouds, particles, entity shadows, mipmaps, biome blend, entity
@@ -35,14 +35,15 @@ distance, weather radius and leaves. Each is measured between two runs of your o
 and the other graphics APIs are measured after them.
 
 Only changes that gain more than the noise of the machine are listed, each with its gain and
-a switch. **Compare pictures** shows the scene without and with it: drag across the picture
-or use the slider. Every gain is measured on its own, so several together may gain less than
+a switch. **Compare pictures** shows the scene without and with it, taken at twice the
+window's size: drag across the picture or use the slider, and scroll to zoom in. Every gain is measured on its own, so several together may gain less than
 their sum; run the benchmark again to see where you are. A new graphics API takes effect the
 next time you start the game.
 
 The first run generates the benchmark world out to your render distance ("Preparing the
 world") and keeps it under `graphics-benchmark/` in the game folder. A longer render
-distance or a new game build generates it again. Close Horizon to stop a run. Results are
+distance or a new game build generates it again. To stop a run, press **Stop** or Esc in the second window, or **Stop benchmark**
+on the page. Results are
 local to the instance, GPU, driver and game build.
 
 ## musl Linux: manual installation

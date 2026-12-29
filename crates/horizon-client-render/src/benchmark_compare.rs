@@ -10,6 +10,10 @@ use crate::{
     ui,
 };
 
+/// The closest a picture zooms in.
+const MAX_ZOOM: f32 = 8.0;
+/// How much one notch of the wheel zooms.
+const ZOOM_STEP: f32 = 1.25;
 /// How far a Left or Right press moves the line.
 const STEP: f32 = 0.05;
 
@@ -21,6 +25,9 @@ pub struct Compare {
     pub title: String,
     pub split: f32,
     pub dragging: bool,
+    zoom: f32,
+    /// The shown part's top left corner, in fractions of the picture.
+    origin: [f32; 2],
 }
 
 struct Layout {
@@ -38,6 +45,8 @@ impl Compare {
             title,
             split: 0.5,
             dragging: false,
+            zoom: 1.0,
+            origin: [0.0; 2],
         }
     }
 
@@ -53,6 +62,22 @@ impl Compare {
         }
     }
 
+    /// Zooms by `notches` of the wheel, keeping what is under `cursor` where it is.
+    pub fn scroll(&mut self, cursor: (f32, f32), size: (f32, f32), notches: f32) {
+        let [x, y, w, h] = self.layout(size).picture;
+        let at = [(cursor.0 - x) / w, (cursor.1 - y) / h].map(|v| v.clamp(0.0, 1.0));
+        self.zoom_at(at, notches);
+    }
+
+    fn zoom_at(&mut self, at: [f32; 2], notches: f32) {
+        let zoom = (self.zoom * ZOOM_STEP.powf(notches)).clamp(1.0, MAX_ZOOM);
+        for (origin, at) in self.origin.iter_mut().zip(at) {
+            let under = *origin + at / self.zoom;
+            *origin = (under - at / zoom).clamp(0.0, 1.0 - 1.0 / zoom);
+        }
+        self.zoom = zoom;
+    }
+
     pub(crate) fn draw(&self, batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         let (w, h) = (batch.width, batch.height);
         let l = self.layout((w, h));
@@ -65,7 +90,15 @@ impl Compare {
         ] {
             let (left, right) = (x + iw * from, x + iw * to);
             let corners = [[left, y], [right, y], [right, y + ih], [left, y + ih]];
-            let uvs = [[from, 0.0], [to, 0.0], [to, 1.0], [from, 1.0]];
+            let [u0, v0] = self.origin;
+            let span = 1.0 / self.zoom;
+            let (u_left, u_right) = (u0 + from * span, u0 + to * span);
+            let uvs = [
+                [u_left, v0],
+                [u_right, v0],
+                [u_right, v0 + span],
+                [u_left, v0 + span],
+            ];
             let start = batch.vertices.len();
             for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
                 batch.textured_triangle(
@@ -80,7 +113,7 @@ impl Compare {
         ui::centered_text(
             batch,
             atlas,
-            &Text::literal(self.title.clone()),
+            &Text::literal(lang::tr("%s (scroll to zoom)", &[&self.title])),
             0.0,
             5.0,
             w,
@@ -150,6 +183,8 @@ impl Compare {
         match key {
             KeyCode::ArrowLeft => self.split = (self.split - STEP).max(0.0),
             KeyCode::ArrowRight => self.split = (self.split + STEP).min(1.0),
+            KeyCode::ArrowUp => self.zoom_at([0.5; 2], 1.0),
+            KeyCode::ArrowDown => self.zoom_at([0.5; 2], -1.0),
             KeyCode::Escape | KeyCode::Enter => return true,
             _ => {}
         }
@@ -175,5 +210,17 @@ mod tests {
         assert!(!compare.click((240.0, 100.0), size, true));
         assert!((compare.split - 0.75).abs() < 1e-6);
         assert!(compare.click((160.0, 233.0), size, false));
+    }
+
+    #[test]
+    fn the_wheel_zooms_about_the_pointer_and_back_out_to_the_whole_picture() {
+        let mut compare = Compare::new([1, 2], [1280, 720], String::new());
+        let size = (320.0, 246.0);
+        // A quarter across and halfway down: that spot of the picture stays under the pointer.
+        compare.scroll((80.0, 108.0), size, 3.0);
+        let under = [0, 1].map(|i| compare.origin[i] + [0.25, 0.5][i] / compare.zoom);
+        assert!((under[0] - 0.25).abs() < 1e-6 && (under[1] - 0.5).abs() < 1e-6);
+        compare.scroll((300.0, 20.0), size, -20.0);
+        assert_eq!((compare.zoom, compare.origin), (1.0, [0.0; 2]));
     }
 }

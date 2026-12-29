@@ -308,6 +308,9 @@ impl Game<'_> {
             self.unclaimed_modifiers = Some(modifiers);
         }
         let locked = locks_out(origin, self.scripted_run(), &event);
+        if locked && self.benchmark_overlay_input(&event) {
+            return;
+        }
         if locked {
             if !input_release(&event) {
                 return;

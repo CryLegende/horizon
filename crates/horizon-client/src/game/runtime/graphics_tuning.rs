@@ -6,7 +6,7 @@ use horizon_bench::suggest::{
     Suggestion, gain,
 };
 use horizon_client::benchmark::{
-    PLAN_FILE, PROGRESS_FILE, RESULTS_DIR, RESULTS_FILE, SUGGEST_SCENARIO, WORLD,
+    PLAN_FILE, PROGRESS_FILE, RESULTS_DIR, RESULTS_FILE, STOPPED_EXIT, SUGGEST_SCENARIO, WORLD,
     WORLD_GENERATION_FILE, WORLD_SCENARIO, WorldGeneration,
 };
 use horizon_client::graphics::GraphicsApi;
@@ -19,6 +19,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -32,6 +33,12 @@ const GENERATION_LIMIT: Duration = Duration::from_secs(20 * 60);
 const RUN_LIMIT: Duration = Duration::from_secs(20 * 60);
 const API_LIMIT: Duration = Duration::from_secs(5 * 60);
 const WORKER_ENV: &str = "HORIZON_GRAPHICS_BENCHMARK_WORKER";
+/// The player stopped the run, from this window or a worker's.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn stopped() -> io::Error {
+    io::Error::other("stopped")
+}
 
 /// What a run is made from: the player's setup as it was when they started it.
 struct Run {
@@ -127,7 +134,12 @@ fn prepare_worker(dir: &Path, run: &Run, api: Option<&str>) -> io::Result<()> {
             ],
         ),
     )?;
-    let mut graphics = vec![("presentMode", "auto"), ("dynamicResolution", "false")];
+    // Pictures at twice the window's size, to zoom into.
+    let mut graphics = vec![
+        ("presentMode", "auto"),
+        ("dynamicResolution", "false"),
+        ("screenshotQuality", "2"),
+    ];
     if let Some(api) = api {
         graphics.push((API_KEY, api));
     }
@@ -181,8 +193,15 @@ fn wait_for_worker(mut worker: Worker, limit: Duration, tick: &mut dyn FnMut()) 
     let start = Instant::now();
     loop {
         tick();
+        if STOP.load(Ordering::Relaxed) {
+            return Err(stopped());
+        }
         match worker.0.try_wait()? {
             Some(status) if status.success() => return Ok(()),
+            Some(status) if status.code() == Some(STOPPED_EXIT) => {
+                STOP.store(true, Ordering::Relaxed);
+                return Err(stopped());
+            }
             Some(status) => return Err(io::Error::other(format!("the worker ended: {status}"))),
             None if start.elapsed() >= limit => {
                 return Err(io::Error::other("the worker took too long"));
@@ -417,6 +436,9 @@ fn benchmark(run: &Run, progress: &mut dyn FnMut(Stage, f64)) -> Result<Results,
             API_LIMIT,
             &mut |_| {},
         );
+        if STOP.load(Ordering::Relaxed) {
+            return Err(Failed::Run(stopped()));
+        }
         match other {
             // An API this computer can't run is just not suggested.
             Err(error) => log::info!("Horizon graphics benchmark: {api} didn't run: {error}"),
@@ -473,8 +495,8 @@ impl Stage {
     fn status(self) -> &'static str {
         match self {
             Self::World => "Preparing the world (one time)",
-            Self::Settings => "Testing settings. Close Horizon to stop.",
-            Self::Apis => "Testing graphics APIs. Close Horizon to stop.",
+            Self::Settings => "Testing settings in the second window",
+            Self::Apis => "Testing graphics APIs in the second window",
         }
     }
 }
@@ -697,6 +719,10 @@ pub(super) fn toggle(settings: &Settings, index: usize) -> Option<(String, Strin
     Some((change.key.clone(), value.clone()))
 }
 
+pub(super) fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
 /// Only the title may start a benchmark: a loaded world would compete with the worker.
 pub(super) fn start(settings: &Settings, window: [u32; 2]) {
     let Some(state) = TUNING.get() else {
@@ -732,6 +758,7 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
             .filter(|&name| name != api && name != tuning.backend)
             .collect(),
     };
+    STOP.store(false, Ordering::Relaxed);
     tuning.running = Some((Stage::World, 0));
     tuning.error = None;
     tuning.previous_hardware = false;
@@ -747,6 +774,7 @@ pub(super) fn start(settings: &Settings, window: [u32; 2]) {
             let mut tuning = TUNING.get().unwrap().lock().unwrap();
             tuning.running = None;
             match outcome {
+                Err(_) if STOP.load(Ordering::Relaxed) => tuning.error = Some("Stopped."),
                 Ok(results) => {
                     tuning.results = Some(results);
                     tuning.current.clear();

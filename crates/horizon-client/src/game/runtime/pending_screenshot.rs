@@ -23,6 +23,7 @@ pub(super) fn begin(
     pending: &mut Option<Pending>,
     request: &mut Option<ScreenshotRequest>,
     path: PathBuf,
+    scaled: bool,
     reply: &Sender<String>,
     now: Instant,
 ) -> Result<(), &'static str> {
@@ -32,7 +33,7 @@ pub(super) fn begin(
     *request = Some(ScreenshotRequest {
         path: path.clone(),
         size: None,
-        scaled: false,
+        scaled,
         background: false,
     });
     *pending = Some(Pending {
@@ -85,9 +86,24 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (mut pending, mut request) = (None, None);
         let start = Instant::now();
-        begin(&mut pending, &mut request, "a.png".into(), &tx, start).unwrap();
+        begin(
+            &mut pending,
+            &mut request,
+            "a.png".into(),
+            false,
+            &tx,
+            start,
+        )
+        .unwrap();
         assert_eq!(
-            begin(&mut pending, &mut request, "b.png".into(), &tx, start),
+            begin(
+                &mut pending,
+                &mut request,
+                "b.png".into(),
+                false,
+                &tx,
+                start
+            ),
             Err("a screenshot is already pending")
         );
 
@@ -105,7 +121,15 @@ mod tests {
         assert!(pending.is_none() && request.is_none());
 
         let later = start + WAIT * 2;
-        begin(&mut pending, &mut request, "c.png".into(), &tx, later).unwrap();
+        begin(
+            &mut pending,
+            &mut request,
+            "c.png".into(),
+            false,
+            &tx,
+            later,
+        )
+        .unwrap();
         assert_eq!(request.as_ref().unwrap().path, PathBuf::from("c.png"));
     }
 
@@ -114,7 +138,15 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let (mut pending, mut request) = (None, None);
         let start = Instant::now();
-        begin(&mut pending, &mut request, "a.png".into(), &tx, start).unwrap();
+        begin(
+            &mut pending,
+            &mut request,
+            "a.png".into(),
+            false,
+            &tx,
+            start,
+        )
+        .unwrap();
         // A background request (F2's, the world icon's) to the same path took the slot meanwhile.
         request = Some(ScreenshotRequest {
             path: "a.png".into(),

@@ -88,6 +88,7 @@ impl Game<'_> {
         self.draw_touch_controls(size, batch);
         #[cfg(target_os = "ios")]
         self.draw_touch_over_hud(batch);
+        self.draw_benchmark_overlay(batch);
     }
     #[cfg(test)]
     pub(super) fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {

@@ -2,12 +2,16 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_bench::Frames;
 use horizon_bench::suggest::{CANDIDATES, NOISE, Plan, Results, Sample, Suggestion, gain};
 use serde::{Deserialize, Serialize};
+
+use crate::graphics_ui::change_name;
+use crate::lang;
 
 use super::{
     Control, SCENES, SEED, Setup, WORLD, fly, hold_scene, mark_world, near, poll, view_chunks,
@@ -30,6 +34,20 @@ pub const WORLD_GENERATION_FILE: &str = "world-generation.json";
 const BASELINE_SHOT: &str = "baseline.png";
 /// Each measured flight.
 const FLIGHT_SECONDS: f64 = 6.0;
+/// How a worker exits when the player stops it from its window.
+pub const STOPPED_EXIT: i32 = 3;
+
+static STEP: Mutex<Option<String>> = Mutex::new(None);
+
+/// What a worker is doing, for the panel over its window.
+pub fn step() -> Option<String> {
+    STEP.lock().unwrap().clone()
+}
+
+fn set_step(step: String) {
+    *STEP.lock().unwrap() = Some(step);
+}
+
 /// After a change, for meshes and textures it rebuilds to start.
 const APPLY: Duration = Duration::from_secs(2);
 
@@ -51,6 +69,7 @@ pub(super) fn build_world(
 ) -> Result<PathBuf, String> {
     let generated = |control: &Control| control.status()["generated_chunks"].as_u64().unwrap_or(0);
     let before = generated(control);
+    set_step(lang::get("Preparing the test world (one time)"));
     super::check_world_owned(&setup.game_dir)?;
     control.call(&format!("open {WORLD} {SEED} creative"))?;
     mark_world(&setup.game_dir)?;
@@ -110,19 +129,24 @@ fn set_scene(control: &Control) -> Result<(), String> {
     let (_, start, end, pitch) = SCENES[1];
     hold_scene(control, start, end, pitch)?;
     wait_loaded(control, near(start))?;
-    for row in 0..6_u8 {
-        for col in 0..12_u8 {
-            let kind = ["pig", "cow", "sheep", "zombie"][usize::from(row + col) % 4];
+    // Summons and blocks only land in loaded chunks: stand over them while placing.
+    let over = [-1100.0, 120.0, -440.0];
+    hold_scene(control, over, end, pitch)?;
+    wait_loaded(control, near(over))?;
+    for row in 0..10_u16 {
+        for col in 0..20_u16 {
+            let kind = ["pig", "cow", "sheep", "zombie", "armor_stand"][usize::from(row + col) % 5];
             let (x, z) = (
-                -1108.5 + f64::from(col) * 1.5,
-                -470.5 + f64::from(row) * 6.0,
+                -1119.0 + f64::from(col) * 2.0,
+                -485.0 + f64::from(row) * 5.0,
             );
             control.call(&format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"))?;
         }
     }
-    for i in 0..24_i32 {
-        let (x, z) = (-1112 + i % 12 * 2, -430 + i / 12 * 3);
-        let block = ["chest", "oak_sign", "bell", "red_banner"][(i % 4) as usize];
+    for i in 0..300_usize {
+        let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
+        // 120 chests, and 60 each of the other block entities.
+        let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
         control.call(&format!("command setblock {x} 100 {z} minecraft:{block}"))?;
     }
     Ok(())
@@ -141,9 +165,9 @@ fn sample(control: &Control, steady: &mut Vec<(Instant, Instant)>) -> Result<Sam
 /// A frozen picture from one place, so two differ only by the setting between them.
 fn screenshot(control: &Control, path: &std::path::Path) -> Result<(), String> {
     let (_, [x, _, z], end, _) = SCENES[1];
-    let at = [x, 120.0, z + 60.0];
-    hold_scene(control, at, end, 12.0)?;
-    control.call(&format!("look {:.3} 12", yaw(at, end)))?;
+    let at = [x, 112.0, z + 55.0];
+    hold_scene(control, at, end, 14.0)?;
+    control.call(&format!("look {:.3} 14", yaw(at, end)))?;
     wait_loaded(control, near(at))?;
     control.call("command tick freeze")?;
     thread::sleep(Duration::from_millis(500));
@@ -172,9 +196,11 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
     let dir = setup.game_dir.join(RESULTS_DIR);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut steady = Vec::new();
+    set_step(lang::get("Building the test scene"));
     set_scene(control)?;
     // Before the first sample: every run is measured without the HUD.
     control.call("key f1 tap")?;
+    set_step(lang::get("Measuring your settings"));
     // Thrown away: pipelines, caches and the first load of the scene's assets.
     sample(control, &mut steady)?;
     let mut last = sample(control, &mut steady)?;
@@ -196,6 +222,14 @@ pub(super) fn measure(control: &Control, setup: &Setup) -> Result<PathBuf, Strin
     for (index, change) in changes.iter().enumerate() {
         let done = index as f64 / changes.len() as f64;
         let _ = fs::write(setup.game_dir.join(PROGRESS_FILE), format!("{done:.3}"));
+        set_step(lang::tr(
+            "Testing: %s (%s of %s)",
+            &[
+                &change_name(&change.key, &change.value),
+                &(index + 1).to_string(),
+                &changes.len().to_string(),
+            ],
+        ));
         apply(control, &change.key, &change.value)?;
         let with = sample(control, &mut steady)?;
         let shot = format!("{index}.png");

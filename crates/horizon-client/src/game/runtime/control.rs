@@ -1651,6 +1651,8 @@ impl Game<'_> {
                     &mut self.pending_screenshot,
                     &mut renderer.screenshot,
                     path.trim().into(),
+                    // The graphics benchmark's pictures are zoomed into.
+                    self.options.benchmark.as_deref() == Some("suggest"),
                     reply,
                     Instant::now(),
                 )?;

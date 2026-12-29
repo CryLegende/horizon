@@ -24,7 +24,7 @@ use crate::{
 mod benchmark;
 pub use benchmark::{
     BenchmarkAction, BenchmarkLimit, BenchmarkRow, BenchmarkSuggestion, BenchmarkSummary,
-    BenchmarkView, suggestion_name,
+    BenchmarkView, change_name, suggestion_name,
 };
 
 /// The language key of the screen's name.
@@ -2092,7 +2092,20 @@ pub struct GraphicsScreen {
     /// each time the screen is reached.
     pub(crate) output: EffectiveOutput,
     pub(crate) benchmark: Option<std::sync::Arc<BenchmarkView>>,
+    /// The benchmark's page lists the player's settings, waiting for Start.
+    pub(crate) benchmark_setup: bool,
 }
+
+/// The settings the benchmark measures with and never changes.
+const BENCHMARK_MAIN: [Item; 7] = [
+    Item::Vanilla(Opt::RenderDistance),
+    Item::Vanilla(Opt::SimulationDistance),
+    Item::Horizon(H::LodDistance),
+    Item::Vanilla(Opt::SmoothLighting),
+    Item::Horizon(H::Antialiasing),
+    Item::Horizon(H::Upscaling),
+    Item::Horizon(H::ShaderPacks),
+];
 
 impl Screen for GraphicsScreen {
     type Page = Page;
@@ -2121,9 +2134,14 @@ impl Screen for GraphicsScreen {
             offers,
             self.framebuffer,
             self.benchmark.as_ref().map(std::sync::Arc::as_ptr),
+            self.benchmark_setup,
         ))
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<Page, Item>> {
+        let built = |r: Setting| Row {
+            segments: segments(r.item, s, self.framebuffer, &self.output),
+            ..row(r, s, &self.output)
+        };
         let sheet = |(page, groups): (Page, Vec<(&'static str, Vec<Setting>)>)| Sheet {
             id: page,
             name: lang::get(page.name()),
@@ -2142,25 +2160,45 @@ impl Screen for GraphicsScreen {
                     rows: settings
                         .into_iter()
                         .filter(|r| shown(r.item, s))
-                        .map(|r| Row {
-                            segments: segments(r.item, s, self.framebuffer, &self.output),
-                            ..row(r, s, &self.output)
-                        })
+                        .map(built)
                         .collect(),
                 })
                 .collect(),
             listed: true,
             heading: None,
         };
-        rows()
-            .into_iter()
-            .map(sheet)
-            .chain(self.benchmark.iter().map(benchmark::sheet))
-            .collect()
+        let setup = self.benchmark_setup.then(|| {
+            let mut all: Vec<Setting> = rows()
+                .into_iter()
+                .flat_map(|(_, groups)| groups)
+                .flat_map(|(_, settings)| settings)
+                .collect();
+            BENCHMARK_MAIN
+                .iter()
+                .filter_map(|&item| {
+                    let i = all.iter().position(|r| r.item == item)?;
+                    Some(all.swap_remove(i))
+                })
+                .filter(|r| shown(r.item, s))
+                .map(built)
+                .collect::<Vec<_>>()
+        });
+        let measured = self
+            .benchmark
+            .as_ref()
+            .map(|view| benchmark::sheet(view, setup));
+        rows().into_iter().map(sheet).chain(measured).collect()
     }
     fn press(&mut self, s: &mut Settings, item: Item, back: bool) -> Vec<Output> {
         match item {
+            Item::Benchmark(BenchmarkRow::Action(
+                action @ (BenchmarkAction::Run | BenchmarkAction::Back),
+            )) => {
+                self.benchmark_setup = action == BenchmarkAction::Run;
+                Vec::new()
+            }
             Item::Benchmark(BenchmarkRow::Action(action)) => {
+                self.benchmark_setup = false;
                 vec![Output::Event(Event::GraphicsBenchmark(action))]
             }
             Item::Benchmark(_) => Vec::new(),
@@ -2891,6 +2929,7 @@ mod tests {
             framebuffer: FB,
             output: NONE,
             benchmark: None,
+            benchmark_setup: false,
         };
         let default = Settings::default();
         for (_, item) in items() {

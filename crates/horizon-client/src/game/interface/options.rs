@@ -11,12 +11,12 @@ use horizon_client::{
     screen_narrator::InputType,
     window::{FrameContext, InactivityFpsLimit, framerate_limit},
 };
-use mod_api::Identifier;
+use mod_api::{DynamicTextureAddress, DynamicTextureFilter, DynamicTextureSampler, Identifier};
 use serde_json::{Value, json};
 use winit::{event::MouseButton, keyboard::KeyCode, window::Fullscreen};
 
 /// The widest a benchmark picture is kept for the comparison.
-const PICTURE_WIDTH: u32 = 1280;
+const PICTURE_WIDTH: u32 = 4096;
 
 /// A screenshot's size and RGBA pixels, every nth of them where it is wider than the comparison
 /// keeps, to stay within the dynamic textures' budget.
@@ -269,7 +269,7 @@ impl Game<'_> {
     /// (`graphics_ui::set_key`) and `Event::Changed`.
     fn graphics_benchmark(&mut self, action: BenchmarkAction) -> Result<()> {
         match action {
-            BenchmarkAction::Run => {
+            BenchmarkAction::Start => {
                 let window = self.window.as_ref().map_or(self.options.window_size, |w| {
                     w.inner_size().to_logical::<u32>(w.scale_factor()).into()
                 });
@@ -286,6 +286,9 @@ impl Game<'_> {
                     self.set_graphics_option(&key, &value)?;
                 }
             }
+            BenchmarkAction::Stop => super::graphics_tuning::stop(),
+            // Handled by the screen itself.
+            BenchmarkAction::Back | BenchmarkAction::Run => {}
             BenchmarkAction::Compare(index) => {
                 if let Err(error) = self.compare_benchmark_pictures(index) {
                     log::warn!("Horizon graphics benchmark: couldn't show the pictures: {error}");
@@ -312,8 +315,19 @@ impl Game<'_> {
             if self.dynamic_textures.lookup(&id.to_string()).is_some() {
                 self.dynamic_textures.update(owner, &id, size, &picture)?;
             } else {
-                self.dynamic_textures
-                    .create(&self.gui.atlas, owner, &id, size, &picture)?;
+                // Linear, so a picture finer than the screen isn't shimmering.
+                let sampler = DynamicTextureSampler::new(
+                    DynamicTextureFilter::Linear,
+                    DynamicTextureAddress::ClampToEdge,
+                );
+                self.dynamic_textures.create_with_sampler(
+                    &self.gui.atlas,
+                    owner,
+                    &id,
+                    size,
+                    &picture,
+                    sampler,
+                )?;
             }
             textures[side] = self
                 .dynamic_textures
@@ -635,7 +649,10 @@ impl Game<'_> {
     }
     pub(super) fn options_scroll(&mut self, amount: f32) -> Result<()> {
         // Nothing under the picture comparison moves, the GUI scale included.
-        if self.ui.options.compare.is_some() {
+        let size = self.gui_size();
+        let cursor = self.cursor.input();
+        if let Some(compare) = &mut self.ui.options.compare {
+            compare.scroll(cursor, size, amount);
             return Ok(());
         }
         let cursor = self.cursor.input();
