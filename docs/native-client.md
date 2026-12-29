@@ -19,53 +19,31 @@ The launcher does not create firewall rules or change network-profile settings.
 
 ## Find your best graphics settings
 
-From the title screen, open **Options → Video Settings → Graphics Benchmark**.
-The benchmark changes only two settings: render distance and graphics API. GPU culling
-stays on Auto during every trial and is never changed, and so do far terrain, shaders,
-render resolution, simulation distance, present mode, workers and budgets.
+Set the game up the way you want it to look, then, from the title screen, open
+**Options → Video Settings → Graphics Benchmark** and press **Run benchmark**. It never
+changes render, simulation or LOD distance, smooth lighting, anti-aliasing, upscaling or
+shaders.
 
-**Find my best settings** compares every graphics API this system offers (Vulkan and
-OpenGL on Linux, DirectX 12, Vulkan and OpenGL on Windows, Metal on macOS) at one
-render distance, then measures the best API at a second distance. It fits frame time
-against render distance to predict where each preset's target is met and checks that
-distance with a real trial. **Run thorough benchmark** measures up to render distance 64
-and repeats every measurement. Render distances it tries are multiples of 4 from 8 up.
-Each trial is its own game process, so a crash in one API only skips that trial. An API the
-GPU has no adapter for is shown as "Not supported by this GPU" and skipped next time.
+A second game window of the same size opens with a copy of your settings, resource packs
+and shader packs (mods are left out; VSync, the frame limit and Dynamic Resolution are off
+so they don't hide a gain). It flies one scene with a long view, mobs, block entities, rain
+and smoke, and first reports your FPS, 1% low, stutters and whether the processor or the
+graphics card holds you back. Then it tries extra settings one at a time, only those that
+can help that side and would draw less than you do now: simple distant chunks, decorations
+and mobs, opaque ice, clouds, particles, entity shadows, mipmaps, biome blend, entity
+distance, weather radius and leaves. Each is measured between two runs of your own settings,
+and the other graphics APIs are measured after them.
 
-The first run generates a benchmark world once ("Preparing benchmark world") and keeps
-it under `graphics-benchmark/` in the game folder; every trial gets a copy. A new game
-build generates it again. Quick generates out to render distance 32 and times it: if
-the extra chunks to reach 64 would take under a minute at that speed, it goes on to
-64, so quick can measure real trials up to 64. Otherwise it stays at 32 and labels
-anything higher as an estimate. Quick also stops at 32 when an RD 32 trial loaded
-slowly. Thorough always goes to 64.
+Only changes that gain more than the noise of the machine are listed, each with its gain and
+a switch. **Compare pictures** shows the scene without and with it: drag across the picture
+or use the slider. Every gain is measured on its own, so several together may gain less than
+their sum; run the benchmark again to see where you are. A new graphics API takes effect the
+next time you start the game.
 
-Three presets come out of it, shown side by side with the render distance and a few
-words each, and the full reason when you point at one:
-
-- **Performance**: the highest frame rate, at render distance 8 unless even that
-  cannot hold 60 FPS.
-- **Balanced**: the highest render distance where the 1% low holds 60 FPS and the
-  average holds your display's refresh rate.
-- **Quality**: the highest render distance (up to 64) where the 1% low holds 60 FPS.
-
-If no render distance reaches 60 FPS, the page says so and offers the fastest option.
-Two APIs whose speeds differ by less than the measurement noise are not ranked: the
-one Horizon already uses stays. Each trial is listed below the presets as "average FPS |
-1% low FPS", green when the 1% low holds 60, orange from 30 and red below; point at
-one for its range, stutters and whether the CPU or GPU holds it back. Leave Horizon at the title while it measures: another
-world or game can distort the comparison.
-
-The benchmark opens separate worker windows with their own settings. If a trial
-crashes or times out, Horizon skips that combination. If you close Horizon or it
-crashes, the next title screen resumes where it stopped. Saved results are local to
-the instance, GPU, driver and game build. After an update, run again to get a current
-recommendation.
-
-Nothing changes until you press a preset. A new graphics API takes effect the next
-time you start the game. **Undo benchmark settings** restores the previous settings
-if they have not been manually changed since applying.
+The first run generates the benchmark world out to your render distance ("Preparing the
+world") and keeps it under `graphics-benchmark/` in the game folder. A longer render
+distance or a new game build generates it again. Close Horizon to stop a run. Results are
+local to the instance, GPU, driver and game build.
 
 ## musl Linux: manual installation
 

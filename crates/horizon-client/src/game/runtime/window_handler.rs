@@ -682,7 +682,7 @@ impl Game<'_> {
             && self.options.benchmark.is_none()
             && !self.options.offscreen
         {
-            super::graphics_tuning::ready_at_title(&self.options.resources, &self.settings);
+            super::graphics_tuning::ready_at_title(&self.options.resources);
         }
         horizon_client::spans::time("control", || self.poll_control(event_loop));
         if self.pending_save.is_some() {

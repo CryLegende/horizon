@@ -1,22 +1,15 @@
 //! The benchmark world: generated once, then copied into each trial's scratch folder.
-use horizon_client::benchmark::{WORLD, WorldGeneration, view_chunks};
+use horizon_client::benchmark::{WORLD, WorldGeneration};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{read_json, write_json};
-use horizon_bench::autotune::Mode;
 
-/// Quick generates this far; the trials it runs reach no farther unless the world is extended.
-pub(super) const QUICK_RADIUS: u32 = 32;
-pub(super) const FULL_RADIUS: u32 = 64;
-/// Quick extends the world to [`FULL_RADIUS`] when the generation rate it saw projects the
-/// extra chunks to take no longer than this.
-pub(super) const EXTEND_LIMIT_SECONDS: f64 = 60.0;
 const FORMAT: u32 = 1;
 
-/// Where the trials look, in blocks: the flights and fixtures sit inside this box. A trial's
+/// Where the benchmark looks, in blocks: the flight and fixtures sit inside this box. A trial's
 /// view reaches its render distance beyond it.
 const SPOTS_X: [i32; 2] = [-1112, -1086];
 const SPOTS_Z: [i32; 2] = [-564, -356];
@@ -27,20 +20,6 @@ struct Meta {
     build: String,
     /// The render distance the world was generated out to.
     radius: u32,
-    chunks_per_second: Option<f64>,
-}
-
-impl Meta {
-    /// Whether the generation rate it was made at projects the rest of the way to
-    /// [`FULL_RADIUS`] within [`EXTEND_LIMIT_SECONDS`].
-    fn extension_fits(&self) -> bool {
-        let more =
-            view_chunks(u64::from(FULL_RADIUS)).saturating_sub(view_chunks(u64::from(self.radius)));
-        self.radius < FULL_RADIUS
-            && self
-                .chunks_per_second
-                .is_some_and(|rate| rate > 0.0 && more as f64 / rate <= EXTEND_LIMIT_SECONDS)
-    }
 }
 
 pub(super) struct Cache {
@@ -70,48 +49,35 @@ impl Cache {
         (meta.format == FORMAT && meta.build == self.build && self.world().is_dir()).then_some(meta)
     }
 
-    /// Makes sure a world exists that the mode can use and returns the render distance it reaches.
-    /// `generate` fills the folder it is given (holding the previous world when extending) out
-    /// to the radius and says what that cost. Thorough always goes to [`FULL_RADIUS`]; quick stops
-    /// at [`QUICK_RADIUS`] unless the generation was fast enough to extend.
+    /// Makes sure a world exists that reaches `radius`. `generate` fills the folder it is given
+    /// (holding the previous world when extending) out to the radius.
     pub(super) fn ensure(
         &self,
-        mode: Mode,
+        radius: u32,
         generate: &mut dyn FnMut(u32, &Path) -> io::Result<WorldGeneration>,
-    ) -> io::Result<u32> {
-        loop {
-            let meta = self.meta();
-            let have = meta.as_ref().map_or(0, |m| m.radius);
-            let want = match (mode, &meta) {
-                (Mode::Thorough, _) => FULL_RADIUS,
-                (Mode::Quick, None) => QUICK_RADIUS,
-                (Mode::Quick, Some(m)) if m.extension_fits() => FULL_RADIUS,
-                (Mode::Quick, Some(_)) => have,
-            };
-            if have >= want {
-                return Ok(have);
-            }
-            let staging = self.dir.join("staging");
-            fs::create_dir_all(&self.dir)?;
-            remove_dir(&staging)?;
-            if meta.is_some() {
-                copy_tree(&self.world(), &staging, &|_, _| true)?;
-            }
-            let generation = generate(want, &staging)?;
-            let _ = fs::remove_file(self.meta_path());
-            remove_dir(&self.world())?;
-            fs::rename(&staging, self.world())?;
-            write_json(
-                &self.meta_path(),
-                &Meta {
-                    format: FORMAT,
-                    build: self.build.clone(),
-                    radius: generation.radius,
-                    chunks_per_second: (generation.chunks > 0 && generation.seconds > 0.0)
-                        .then_some(generation.chunks as f64 / generation.seconds),
-                },
-            )?;
+    ) -> io::Result<()> {
+        let meta = self.meta();
+        if meta.as_ref().is_some_and(|m| m.radius >= radius) {
+            return Ok(());
         }
+        let staging = self.dir.join("staging");
+        fs::create_dir_all(&self.dir)?;
+        remove_dir(&staging)?;
+        if meta.is_some() {
+            copy_tree(&self.world(), &staging, &|_, _| true)?;
+        }
+        let generation = generate(radius, &staging)?;
+        let _ = fs::remove_file(self.meta_path());
+        remove_dir(&self.world())?;
+        fs::rename(&staging, self.world())?;
+        write_json(
+            &self.meta_path(),
+            &Meta {
+                format: FORMAT,
+                build: self.build.clone(),
+                radius: generation.radius,
+            },
+        )
     }
 
     /// Copies the world to `dest` with the region files a trial at `render_distance` can reach.
@@ -153,7 +119,11 @@ fn region_of(name: &str) -> Option<(i32, i32)> {
 }
 
 /// Copies a folder, leaving out the region files `keep` refuses.
-fn copy_tree(src: &Path, dest: &Path, keep: &dyn Fn(i32, i32) -> bool) -> io::Result<()> {
+pub(super) fn copy_tree(
+    src: &Path,
+    dest: &Path,
+    keep: &dyn Fn(i32, i32) -> bool,
+) -> io::Result<()> {
     fs::create_dir_all(dest)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -181,65 +151,27 @@ mod tests {
         tempfile::tempdir().unwrap()
     }
 
-    /// Generates a fake world, taking `seconds` for the `chunks` it makes, recording each radius.
-    fn generator<'a>(
-        calls: &'a RefCell<Vec<u32>>,
-        chunks: u64,
-        seconds: f64,
-    ) -> impl FnMut(u32, &Path) -> io::Result<WorldGeneration> + 'a {
-        move |radius, staging| {
-            calls.borrow_mut().push(radius);
-            fs::create_dir_all(staging)?;
-            fs::write(staging.join("level.dat"), radius.to_string())?;
-            Ok(WorldGeneration {
-                radius,
-                chunks,
-                seconds,
-            })
-        }
-    }
-
     #[test]
-    fn a_fast_machine_extends_quick_to_64_once_and_later_runs_reuse_it() {
-        let root = dir();
-        let (cache, calls) = (Cache::new(root.path(), "build"), RefCell::new(Vec::new()));
-        // 2573 chunks in 10 s: 257 chunks a second, so the 7721 more take 30 s.
-        let mut generate = generator(&calls, 2573, 10.0);
-        assert_eq!(cache.ensure(Mode::Quick, &mut generate).unwrap(), 64);
-        assert_eq!(cache.ensure(Mode::Quick, &mut generate).unwrap(), 64);
-        assert_eq!(cache.ensure(Mode::Thorough, &mut generate).unwrap(), 64);
-        assert_eq!(*calls.borrow(), [32, 64]);
-        assert_eq!(
-            fs::read_to_string(cache.world().join("level.dat")).unwrap(),
-            "64"
-        );
-    }
-
-    #[test]
-    fn a_slow_machine_stays_at_32_for_quick_and_thorough_goes_on_to_64() {
-        let root = dir();
-        let (cache, calls) = (Cache::new(root.path(), "build"), RefCell::new(Vec::new()));
-        // 2573 chunks in 100 s: the 7721 more would take 300 s.
-        let mut generate = generator(&calls, 2573, 100.0);
-        assert_eq!(cache.ensure(Mode::Quick, &mut generate).unwrap(), 32);
-        assert_eq!(cache.ensure(Mode::Quick, &mut generate).unwrap(), 32);
-        assert_eq!(*calls.borrow(), [32]);
-        assert_eq!(cache.ensure(Mode::Thorough, &mut generate).unwrap(), 64);
-        assert_eq!(*calls.borrow(), [32, 64]);
-    }
-
-    #[test]
-    fn another_game_build_does_not_reuse_the_world() {
+    fn a_world_is_generated_again_only_to_reach_farther_or_for_another_build() {
         let root = dir();
         let calls = RefCell::new(Vec::new());
-        let mut generate = generator(&calls, 2573, 100.0);
-        Cache::new(root.path(), "one")
-            .ensure(Mode::Quick, &mut generate)
-            .unwrap();
+        let mut generate = |radius: u32, staging: &Path| {
+            calls.borrow_mut().push(radius);
+            fs::create_dir_all(staging)?;
+            Ok(WorldGeneration {
+                radius,
+                chunks: 0,
+                seconds: 0.0,
+            })
+        };
+        let cache = Cache::new(root.path(), "one");
+        cache.ensure(16, &mut generate).unwrap();
+        cache.ensure(12, &mut generate).unwrap();
+        cache.ensure(32, &mut generate).unwrap();
         Cache::new(root.path(), "two")
-            .ensure(Mode::Quick, &mut generate)
+            .ensure(16, &mut generate)
             .unwrap();
-        assert_eq!(*calls.borrow(), [32, 32]);
+        assert_eq!(*calls.borrow(), [16, 32, 16]);
     }
 
     #[test]

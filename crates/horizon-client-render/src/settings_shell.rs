@@ -39,8 +39,6 @@ pub(crate) struct Columns {
     /// The lines the strip has for a description (`with_note_lines`).
     note_lines: usize,
 }
-/// Between rows side by side on one line.
-const SLOT_GAP: f32 = 4.0;
 /// The lines of description a strip has unless its screen asks for more.
 const NOTE_LINES: usize = 2;
 /// The height of a line of description.
@@ -179,17 +177,6 @@ impl Columns {
     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
         [self.list_x, y, self.list_w, style::ROW]
     }
-    /// The `index`th of `count` rows side by side on the line at `y`.
-    pub(crate) fn slot(&self, y: f32, (index, count): (usize, usize)) -> [f32; 4] {
-        let count = count.max(1) as f32;
-        let width = (self.list_w - SLOT_GAP * (count - 1.0)) / count;
-        [
-            self.list_x + index as f32 * (width + SLOT_GAP),
-            y,
-            width,
-            style::ROW,
-        ]
-    }
 }
 
 /// A line of the list at `y` in its content: a page's name (only while
@@ -201,8 +188,6 @@ pub(crate) struct Line<P, S> {
     pub(crate) page: P,
     pub(crate) group: Option<(&'static str, f32)>,
     pub(crate) setting: Option<S>,
-    /// Shares the line of the row before it.
-    pub(crate) beside: bool,
 }
 impl<P, S> Line<P, S> {
     pub(crate) fn h(&self) -> f32 {
@@ -236,31 +221,24 @@ impl<P: Copy, S: Copy> Lines<P, S> {
             page,
             group: None,
             setting: None,
-            beside: false,
         });
         self.y += style::PAGE_ROW;
     }
-    /// A named group of rows; `true` puts a row on the line of the one before it.
-    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<(S, bool)>) {
-        let lines = rows.iter().filter(|(_, beside)| !beside).count();
+    /// A named group of rows.
+    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<S>) {
         self.lines.push(Line {
             y: self.y,
             page,
-            group: Some((name, lines as f32 * style::ROW)),
+            group: Some((name, rows.len() as f32 * style::ROW)),
             setting: None,
-            beside: false,
         });
         self.y += style::GROUP_ROW;
-        for (setting, beside) in rows {
-            if beside {
-                self.y -= style::ROW;
-            }
+        for setting in rows {
             self.lines.push(Line {
                 y: self.y,
                 page,
                 group: None,
                 setting: Some(setting),
-                beside,
             });
             self.y += style::ROW;
         }
@@ -443,7 +421,7 @@ pub(crate) fn list<P: Copy, S: Copy>(
             batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
             continue;
         };
-        if !after_name && !line.beside {
+        if !after_name {
             let rule = [cols.list_x + 8.0, y, cols.list_w - 16.0, 1.0];
             style::rule(batch, atlas, rule);
         }
@@ -730,9 +708,6 @@ fn segment_rects<R>(
 
 /// What a row takes a press on: all of it but a binding's reset.
 fn row_rect<R>(row: &Row<R>, cols: &Columns, y: f32) -> [f32; 4] {
-    if let Some(slot) = row.slot {
-        return cols.slot(y, slot);
-    }
     let resets = row.binding().is_some_and(|b| b.reset.shown());
     short_of_reset(cols, y, resets)
 }
@@ -793,57 +768,6 @@ fn read_row(
             [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
             style::WHITE,
         );
-    }
-}
-
-/// A row sharing its line with others: a button across its share of the width (underlined in its
-/// tint), or a note's text centred in it.
-fn slot_row<R>(
-    batch: &mut HudBatch,
-    atlas: &HudAtlas,
-    row: &Row<R>,
-    rect: [f32; 4],
-    (hover, focused): (bool, bool),
-) {
-    let [x, y, w, h] = rect;
-    if row.value == Value::Note {
-        crate::widgets::record(&row.name, rect, false);
-        crate::widgets::narratable(|| crate::widgets::Narratable::text(row.name.clone(), rect));
-        let shown = style::fit(atlas, &row.name, w - 4.0);
-        let tx = x + ((w - atlas.font.width(&shown)) / 2.0).floor();
-        let ty = y + ((h - 8.0) / 2.0).floor();
-        let colour = row.tint.unwrap_or_else(style::muted);
-        batch.text_styled(atlas, &Text::literal(shown), tx, ty, colour, true);
-        return;
-    }
-    crate::widgets::record_with_id(
-        row.agent_id,
-        &row.name,
-        rect,
-        row.live,
-        crate::widgets::Kind::Button,
-    );
-    crate::widgets::narratable(|| {
-        crate::widgets::Narratable::button(row.name.clone(), rect, row.live)
-            .hovered(hover)
-            .focused(focused)
-    });
-    crate::widgets::widget_cursor(hover, row.live);
-    crate::widgets::target(rect);
-    let lit = (hover || focused) && row.live;
-    style::button_with_room(
-        batch,
-        atlas,
-        rect,
-        &Text::literal(row.name.clone()),
-        (lit, row.live, false),
-        0.0,
-    );
-    if let Some(tint) = row.tint {
-        style::fill(batch, atlas, [x + 1.0, y + h - 3.0, w - 2.0, 2.0], tint);
-    }
-    if focused {
-        style::ring(batch, atlas, rect, style::WHITE);
     }
 }
 
@@ -1448,10 +1372,7 @@ pub(crate) struct Row<R> {
     /// A short tag beside its control, in the warning colour (for example why it needs a
     /// restart).
     pub(crate) tag: Option<String>,
-    /// Which of the rows side by side on one line this is (`index`, `count`); each takes its share
-    /// of the width. Every row of a line but the first goes after it in the group.
-    pub(crate) slot: Option<(usize, usize)>,
-    /// A colour for its value (or a note's text, or a button's underline).
+    /// A colour for its value.
     pub(crate) tint: Option<u32>,
     /// Its default as it would read, for a row that has one: the strip says it.
     pub(crate) default: Option<String>,
@@ -1472,16 +1393,10 @@ impl<R> Row<R> {
             cost: None,
             warning: None,
             tag: None,
-            slot: None,
             tint: None,
             default: None,
             segments: None,
         }
-    }
-    /// Side by side with the rest of its line.
-    pub(crate) fn slot(mut self, index: usize, count: usize) -> Self {
-        self.slot = Some((index, count));
-        self
     }
     pub(crate) fn tint(mut self, colour: u32) -> Self {
         self.tint = Some(colour);
@@ -2114,7 +2029,7 @@ impl<S: Screen> Shell<S> {
                         || row.name.to_lowercase().contains(&query)
                         || row.about.to_lowercase().contains(&query)
                     {
-                        indices.push((rows.len(), row.slot.is_some_and(|(i, _)| i > 0)));
+                        indices.push(rows.len());
                         rows.push(row);
                     }
                 }
@@ -2383,11 +2298,9 @@ impl<S: Screen> Shell<S> {
             return None;
         }
         let mut placed = self.placed(view);
-        placed.find(|&(row, ry)| {
+        placed.find(|&(_, ry)| {
             // Find an ordinary binding's reset button with the row that owns it.
-            let [rx, ry, rw, rh] = row
-                .slot
-                .map_or_else(|| cols.row(ry), |slot| cols.slot(ry, slot));
+            let [rx, ry, rw, rh] = cols.row(ry);
             ui::hovered((x, y), rx, ry, rw, rh)
         })
     }
@@ -2556,14 +2469,6 @@ impl<S: Screen> Shell<S> {
         pointer: Option<(f32, f32)>,
         segments: Option<&[[f32; 4]]>,
     ) {
-        if let Some(slot) = row.slot {
-            let rect = cols.slot(y, slot);
-            let over =
-                pointer.is_some_and(|at| ui::hovered(at, rect[0], rect[1], rect[2], rect[3]));
-            let focused = self.shows_focus(Target::Row(row.id));
-            slot_row(batch, atlas, row, rect, (over, focused));
-            return;
-        }
         if row.value == Value::Note {
             let rect = cols.row(y);
             crate::widgets::record(&row.name, rect, false);

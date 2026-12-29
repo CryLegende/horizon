@@ -1986,6 +1986,8 @@ pub struct OptionsUi {
     pub calibration: Option<crate::hdr_calibration::Calibration>,
     /// The window as calibration found it before making it fullscreen (the game keeps it).
     pub calibration_window: Option<crate::hdr_calibration::WindowState>,
+    /// A benchmark suggestion's pictures, shown over the page until closed.
+    pub compare: Option<crate::benchmark_compare::Compare>,
     pub split_setup: crate::split_ui::SplitUi,
     /// The AI Agent page's status lines (set by the game while it shows).
     pub agent_status: Vec<String>,
@@ -2094,6 +2096,7 @@ impl Default for OptionsUi {
             split_profiles: Default::default(),
             calibration: None,
             calibration_window: None,
+            compare: None,
             split_setup: Default::default(),
             agent_status: Vec::new(),
             agent_recording: false,
@@ -2661,6 +2664,7 @@ impl OptionsUi {
     pub fn open_at(&mut self, in_world: bool, page: Page) {
         self.discard_draw();
         self.stack.clear();
+        self.compare = None;
         self.data_pack_dir = None;
         self.push(page);
         self.in_world = in_world;
@@ -3551,6 +3555,16 @@ impl OptionsUi {
                 }
             };
         }
+        if let Some(compare) = &mut self.compare {
+            if right {
+                return Vec::new();
+            }
+            if compare.click((x, y), size, drag) {
+                self.compare = None;
+                return vec![Event::ButtonClick];
+            }
+            return Vec::new();
+        }
         let touch_relative = self.touch_relative_drag;
         if self.page() == Page::HdrCalibration
             && let Some(c) = &mut self.calibration
@@ -3975,6 +3989,9 @@ impl OptionsUi {
         // release, even if the pointer has left the widget or its value stayed.
         let slider = self.dragging.take().is_some();
         self.touch_slider_grab = None;
+        if let Some(compare) = &mut self.compare {
+            compare.dragging = false;
+        }
         let shell_slider = self.shell_mut().and_then(|shell| shell.release());
         let calibration_slider = self.calibration.as_mut().is_some_and(|c| c.release());
         let split_drop = self.split_setup.release();
@@ -4297,6 +4314,9 @@ impl OptionsUi {
     pub fn back(&mut self, s: &mut Settings) -> Vec<Event> {
         self.relayout();
         let mut events = Vec::new();
+        if self.compare.take().is_some() {
+            return events;
+        }
         // A pack's screen goes back to the one that opened it.
         if self.page() == Page::ShaderOptions
             && let Some(options) = &mut s.shader_options
@@ -4563,6 +4583,12 @@ impl OptionsUi {
         shift: bool,
     ) -> Vec<Event> {
         use winit::keyboard::KeyCode as K;
+        if let Some(compare) = &mut self.compare {
+            if compare.key(key) {
+                self.compare = None;
+            }
+            return Vec::new();
+        }
         if self.page() == Page::HdrCalibration
             && let Some(c) = &mut self.calibration
         {

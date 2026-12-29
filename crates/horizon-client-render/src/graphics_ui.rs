@@ -23,8 +23,8 @@ use crate::{
 
 mod benchmark;
 pub use benchmark::{
-    BenchmarkAction, BenchmarkChange, BenchmarkLimit, BenchmarkOutcome, BenchmarkPreset,
-    BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkRow, BenchmarkView,
+    BenchmarkAction, BenchmarkLimit, BenchmarkRow, BenchmarkSuggestion, BenchmarkSummary,
+    BenchmarkView, suggestion_name,
 };
 
 /// The language key of the screen's name.
@@ -2354,7 +2354,7 @@ mod tests {
         assert_eq!(ui.current_page(&s, size), Some(Page::Benchmark));
         assert!(ui.listed(&s, size).contains(&(
             Page::Benchmark,
-            Item::Benchmark(BenchmarkRow::Action(BenchmarkAction::Quick)),
+            Item::Benchmark(BenchmarkRow::Action(BenchmarkAction::Run)),
         )));
     }
 

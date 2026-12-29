@@ -3,6 +3,7 @@
 use super::{Game, ResizeState, Screen};
 use horizon_client::{
     Result,
+    graphics_ui::BenchmarkAction,
     hdr_calibration::WindowState,
     hud::HudBatch,
     lang,
@@ -10,8 +11,38 @@ use horizon_client::{
     screen_narrator::InputType,
     window::{FrameContext, InactivityFpsLimit, framerate_limit},
 };
+use mod_api::Identifier;
 use serde_json::{Value, json};
 use winit::{event::MouseButton, keyboard::KeyCode, window::Fullscreen};
+
+/// The widest a benchmark picture is kept for the comparison.
+const PICTURE_WIDTH: u32 = 1280;
+
+/// A screenshot's size and RGBA pixels, every nth of them where it is wider than the comparison
+/// keeps, to stay within the dynamic textures' budget.
+fn read_picture(path: &std::path::Path) -> Result<([u32; 2], Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path)?));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let mut data = vec![0; reader.output_buffer_size().ok_or("picture too large")?];
+    let info = reader.next_frame(&mut data)?;
+    let channels = info.color_type.samples();
+    if channels < 3 {
+        return Err("not a colour picture".into());
+    }
+    let (width, height) = (info.width as usize, info.height as usize);
+    let step = info.width.div_ceil(PICTURE_WIDTH).max(1) as usize;
+    let mut rgba = Vec::new();
+    for y in (0..height).step_by(step) {
+        for x in (0..width).step_by(step) {
+            let at = (y * width + x) * channels;
+            rgba.extend_from_slice(&data[at..at + 3]);
+            rgba.push(255);
+        }
+    }
+    let size = [width.div_ceil(step), height.div_ceil(step)].map(|v| v as u32);
+    Ok((size, rgba))
+}
 
 /// `CommonLinks.ACCESSIBILITY_HELP`, the Accessibility page's footer link.
 pub(super) const ACCESSIBILITY_HELP_LINK: &str = "https://aka.ms/MinecraftJavaAccessibility";
@@ -236,6 +267,68 @@ impl Game<'_> {
     /// `options-set` for a key options.txt doesn't have: Horizon's own graphics settings
     /// (`horizon-graphics.txt`), routed through the Graphics settings screen's side effects
     /// (`graphics_ui::set_key`) and `Event::Changed`.
+    fn graphics_benchmark(&mut self, action: BenchmarkAction) -> Result<()> {
+        match action {
+            BenchmarkAction::Run => {
+                let window = self.window.as_ref().map_or(self.options.window_size, |w| {
+                    w.inner_size().to_logical::<u32>(w.scale_factor()).into()
+                });
+                super::graphics_tuning::start(&self.settings, window);
+            }
+            BenchmarkAction::Toggle(index) => {
+                let Some((key, value)) = super::graphics_tuning::toggle(&self.settings, index)
+                else {
+                    return Ok(());
+                };
+                if horizon_client::options_file::keys().contains(&key.as_str()) {
+                    self.apply_client_option(&key, &value)?;
+                } else {
+                    self.set_graphics_option(&key, &value)?;
+                }
+            }
+            BenchmarkAction::Compare(index) => {
+                if let Err(error) = self.compare_benchmark_pictures(index) {
+                    log::warn!("Horizon graphics benchmark: couldn't show the pictures: {error}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads a suggestion's two pictures into textures of their own and shows them.
+    fn compare_benchmark_pictures(&mut self, index: usize) -> Result<()> {
+        let view = super::graphics_tuning::view(&self.settings).ok_or("no benchmark")?;
+        let suggestion = view.suggestions.get(index).ok_or("no such suggestion")?;
+        let pictures = suggestion.pictures.as_ref().ok_or("no pictures")?;
+        let mut textures = [0; 2];
+        let mut size = [0; 2];
+        for (side, path) in pictures.iter().enumerate() {
+            let (picture_size, picture) = read_picture(path)?;
+            size = picture_size;
+            let id =
+                Identifier::parse(["horizon:benchmark_before", "horizon:benchmark_after"][side])
+                    .map_err(|_| "bad texture id")?;
+            let owner = Some("horizon");
+            if self.dynamic_textures.lookup(&id.to_string()).is_some() {
+                self.dynamic_textures.update(owner, &id, size, &picture)?;
+            } else {
+                self.dynamic_textures
+                    .create(&self.gui.atlas, owner, &id, size, &picture)?;
+            }
+            textures[side] = self
+                .dynamic_textures
+                .lookup(&id.to_string())
+                .ok_or("texture not kept")?
+                .0;
+        }
+        self.ui.options.compare = Some(horizon_client::benchmark_compare::Compare::new(
+            textures,
+            size,
+            horizon_client::graphics_ui::suggestion_name(suggestion),
+        ));
+        Ok(())
+    }
+
     fn set_graphics_option(&mut self, key: &str, value: &str) -> Result<Value> {
         horizon_client::graphics_ui::set_key(&mut self.settings, key, value)?;
         self.handle_option_events(vec![Event::Changed])?;
@@ -595,11 +688,8 @@ impl Game<'_> {
                 Event::ButtonClick => self.audio.play_button_click(),
                 Event::GraphicsBenchmark(action) => {
                     // The title remains interactive after resource loading hands it off to Game.
-                    if self.title.is_some()
-                        && super::graphics_tuning::action(action, &mut self.settings)
-                    {
-                        self.settings.save(&Self::options_path());
-                        self.apply_settings();
+                    if self.title.is_some() {
+                        self.graphics_benchmark(action)?;
                     }
                 }
                 Event::DebugEntriesChanged => self.debug_entries.invalidate(),

@@ -31,6 +31,7 @@ fn button_id(page: Page, act: &Act) -> Option<&'static str> {
 pub(super) enum FrameDraw {
     Error,
     Calibration(crate::hdr_calibration::Layout),
+    Compare,
     Shell(Page),
     RadialName,
     SplitSetup,
@@ -89,7 +90,9 @@ impl OptionsUi {
         let waiting = self.waiting();
         let in_world = self.in_world;
         self.radial.screen.glyphs = self.pad_glyphs;
-        let frame = if page == Page::HdrCalibration
+        let frame = if self.compare.is_some() {
+            FrameDraw::Compare
+        } else if page == Page::HdrCalibration
             && let Some(calibration) = self.calibration.as_ref()
         {
             FrameDraw::Calibration(calibration.draw_background(batch, atlas))
@@ -154,6 +157,12 @@ impl OptionsUi {
         let next = match frame {
             FrameDraw::Error => {
                 self.draw_resource_error(batch, atlas, cursor);
+                FrameDraw::Complete
+            }
+            FrameDraw::Compare => {
+                if let Some(compare) = &self.compare {
+                    compare.draw(batch, atlas, cursor);
+                }
                 FrameDraw::Complete
             }
             FrameDraw::Calibration(layout) => {

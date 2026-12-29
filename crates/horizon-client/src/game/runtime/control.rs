@@ -935,10 +935,7 @@ impl Game<'_> {
                 .collect::<Vec<_>>() }))),
             "setblock" | "fill" | "particle" | "signedit" => self.render_command(&words, reply),
             "benchmark-fixture"
-                if matches!(
-                    self.options.benchmark.as_deref(),
-                    Some("autotune-quick" | "autotune-thorough")
-                ) =>
+                if self.options.benchmark.as_deref() == Some("suggest") =>
             {
                 match words.get(1).copied() {
                     Some("weather") => Ok(Some(
@@ -2601,7 +2598,7 @@ mod tests {
     #[ignore = "daily"]
     fn benchmark_smoke_counts_each_burst_before_the_particle_tick() {
         crate::game::native_entity_refs::tests::with_client_game(|game| {
-            game.options.benchmark = Some("autotune-quick".into());
+            game.options.benchmark = Some("suggest".into());
             game.particles.clear();
             let (reply, _) = std::sync::mpsc::channel();
             let command =

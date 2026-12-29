@@ -709,12 +709,8 @@ impl Loading {
             match event {
                 // No world debug list exists before Game construction.
                 Event::DebugEntriesChanged => {}
-                Event::GraphicsBenchmark(action) => {
-                    if super::graphics_tuning::action(action, &mut self.settings) {
-                        self.save_menu_settings();
-                        self.apply_menu_settings();
-                    }
-                }
+                // Its page is listed once the game, which runs it, has the title.
+                Event::GraphicsBenchmark(_) => {}
                 Event::Changed => {
                     self.save_menu_settings();
                     self.settings.keys.sync_action_bindings();
@@ -1558,9 +1554,6 @@ impl Loading {
                 self.menu.win = None;
             }
         } else if self.menu.options_open {
-            self.menu
-                .options
-                .set_graphics_benchmark(super::graphics_tuning::view(&self.settings));
             let pack = (self.renderer.as_ref()).and_then(|r| r.native_pack_name());
             if self.settings.running_pack.as_deref() != pack {
                 self.settings.running_pack = pack.map(str::to_owned);
