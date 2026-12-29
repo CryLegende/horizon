@@ -104,15 +104,42 @@ fn unchanged(current: Option<&Stack>, expected: Option<&Stack>) -> bool {
     }
 }
 
+/// A handle read on the server. The ItemStack wire format carries the public value only,
+/// so use the live holder as the source of physical identities even on a wasm call.
+struct LoadedSlot {
+    value: Option<Stack>,
+    slots: usize,
+    limit: Option<u32>,
+}
+
+impl LoadedSlot {
+    fn bind(&self, change: &mut BlockSlotChange) -> Result<(), Error> {
+        let expected = change.expected.as_ref();
+        if self.value != change.expected {
+            return Err(Error::Changed);
+        }
+        // Native reads may also have retained private metadata. Never ignore a conflict.
+        if expected.is_some_and(|stack| {
+            item_stack_origin(stack).is_tracked()
+                || !item_stack_nested(stack).is_empty()
+                || stack.bundle_selected() != -1
+        }) && !unchanged(self.value.as_ref(), expected)
+        {
+            return Err(Error::Changed);
+        }
+        change.expected.clone_from(&self.value);
+        Ok(())
+    }
+}
+
 impl Game<'_> {
     /// Resolve both live generation and declared layout. Reads neither open levels nor
-    /// unpack a pending loot table. Check the effective item and container limits.
-    fn checked_transfer_slot(
+    /// unpack a pending loot table.
+    fn loaded_transfer_slot(
         &self,
         change: &BlockSlotChange,
-        expected: Option<&Stack>,
         side: fn(SlotError) -> Error,
-    ) -> Result<(usize, Option<ItemStack>), Error> {
+    ) -> Result<LoadedSlot, Error> {
         let (world, BlockEntity::Mod(holder)) = self
             .native_block_entity_target(change.holder)
             .ok_or_else(|| side(SlotError::Stale))?
@@ -135,22 +162,30 @@ impl Game<'_> {
         if current.is_some_and(|stack| self.quarantine_holds(stack)) {
             return Err(side(SlotError::Unavailable));
         }
-        let snapshot = current
+        let value = current
             .map(TryIntoApi::try_into_api)
             .transpose()
             .map_err(|error| side(error.into_write_error().into()))?;
-        if !unchanged(snapshot.as_ref(), expected) {
-            return Err(Error::Changed);
-        }
+        Ok(LoadedSlot {
+            value,
+            slots,
+            limit: world.container_stack_limit(key),
+        })
+    }
+
+    fn checked_transfer_stack(
+        &self,
+        change: &BlockSlotChange,
+        slot: &LoadedSlot,
+        side: fn(SlotError) -> Error,
+    ) -> Result<Option<ItemStack>, Error> {
         let stack = change
             .replacement
             .try_into_engine(self.items())
             .map_err(|error| side(error.into()))?;
         if let Some(stack) = &stack {
             let limit = self.stack_max_size(stack);
-            let limit = world
-                .container_stack_limit(key)
-                .map_or(limit, |max| max.min(limit));
+            let limit = slot.limit.map_or(limit, |max| max.min(limit));
             if stack.count > limit {
                 return Err(side(SlotError::StackTooLarge {
                     count: stack.count,
@@ -166,7 +201,7 @@ impl Game<'_> {
                 return Err(side(SlotError::InvalidStack));
             }
         }
-        Ok((slots, stack))
+        Ok(stack)
     }
 
     pub(in crate::game) fn commit_block_item_transfer(
@@ -184,10 +219,13 @@ impl Game<'_> {
         {
             return Err(Error::WrongLevels);
         }
+        let here = self.loaded_transfer_slot(&local, Error::Local)?;
+        let there = self.loaded_transfer_slot(&remote, Error::Remote)?;
+        here.bind(&mut local)?;
+        there.bind(&mut remote)?;
         prepare_pair(&mut local, &mut remote)?;
-        let (_, stack) =
-            self.checked_transfer_slot(&local, local.expected.as_ref(), Error::Local)?;
-        self.checked_transfer_slot(&remote, remote.expected.as_ref(), Error::Remote)?;
+        let stack = self.checked_transfer_stack(&local, &here, Error::Local)?;
+        self.checked_transfer_stack(&remote, &there, Error::Remote)?;
         if !self
             .block_entity_set_item_slot(local.holder, seal.transaction(), local.slot, stack)
             .map_err(Error::Local)?
@@ -197,9 +235,15 @@ impl Game<'_> {
         self.commit_transfer_root(seal, |game| {
             // Local menu handlers may have written to either holder. Check them both one
             // last time, with no callback, command, level swap or load after these reads.
-            game.checked_transfer_slot(&local, local.replacement.as_ref(), Error::Local)?;
-            let (slots, stack) =
-                game.checked_transfer_slot(&remote, remote.expected.as_ref(), Error::Remote)?;
+            let here = game.loaded_transfer_slot(&local, Error::Local)?;
+            let there = game.loaded_transfer_slot(&remote, Error::Remote)?;
+            if !unchanged(here.value.as_ref(), local.replacement.as_ref())
+                || !unchanged(there.value.as_ref(), remote.expected.as_ref())
+            {
+                return Err(Error::Changed);
+            }
+            game.checked_transfer_stack(&local, &here, Error::Local)?;
+            let stack = game.checked_transfer_stack(&remote, &there, Error::Remote)?;
             let fields = remote.holder.fields();
             let [x, y, z] = fields.position;
             let world = game
@@ -209,8 +253,8 @@ impl Game<'_> {
             let Some(BlockEntity::Mod(holder)) = world.block_entities.get_mut(&(x, y, z)) else {
                 return Err(Error::Remote(SlotError::Stale));
             };
-            if holder.items.len() < slots {
-                holder.items.resize(slots, None);
+            if holder.items.len() < there.slots {
+                holder.items.resize(there.slots, None);
             }
             holder.items[remote.slot as usize] = stack;
             world.mark_dirty((x >> 4, z >> 4));

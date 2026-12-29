@@ -99,7 +99,10 @@ Both slots must change. Physical moves preserve the item, components and combine
 count. For a drive with encoded stock, either slot can instead keep one cell of
 the same item and change only its `minecraft:custom_data`. The mod must check its
 own stock format and balance the deposit or withdrawal. Use the original slot
-snapshots even when you construct new replacement values.
+snapshots even when you construct new replacement values. The server takes physical
+stack identities from those holders, including when a WebAssembly mod sends only
+the public item value. A stack with tracked contents can move whole into an empty
+slot. Splitting or merging those identities is refused.
 
 The callback runs before final validation, so use only journaled writes there.
 Returning `false` after a partial charge restores what the handler took.

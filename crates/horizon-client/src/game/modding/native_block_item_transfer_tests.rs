@@ -86,6 +86,12 @@ fn held(game: &mut Game<'_>) -> u32 {
         .amount(game)
 }
 
+fn through_wire(change: Change) -> Change {
+    let mut out = mod_api::wire::Writer::new();
+    out.put(&change);
+    mod_api::wire::Reader::decode(out.bytes()).unwrap()
+}
+
 fn diamonds(count: u32) -> Option<Stack> {
     Some(
         ItemStack::new("minecraft:diamond", count)
@@ -103,8 +109,8 @@ fn split_and_return_preserve_identity_and_charge_only_committed_moves() {
         let split = start.clone().unwrap().split(2);
         transfer(
             game,
-            Change::new(local, 0, None, split.taken),
-            Change::new(remote, 0, start, split.remainder),
+            through_wire(Change::new(local, 0, None, split.taken)),
+            through_wire(Change::new(remote, 0, start, split.remainder)),
             charge,
         )
         .unwrap();
@@ -164,8 +170,8 @@ fn split_and_return_preserve_identity_and_charge_only_committed_moves() {
         );
         transfer(
             game,
-            Change::new(local, 0, None, whole.clone()),
-            Change::new(remote, 0, whole, None),
+            through_wire(Change::new(local, 0, None, whole.clone())),
+            through_wire(Change::new(remote, 0, whole, None)),
             |_, _| true,
         )
         .unwrap();
@@ -237,7 +243,10 @@ fn changed_replaced_and_unloaded_targets_refuse_without_loading() {
         let left = Change::new(local, 0, None, diamonds(5));
         let right = Change::new(remote, 0, remote.item_slot(game, 0).unwrap(), None);
         let mut wrong_id = right.clone();
-        wrong_id.expected = diamonds(5);
+        mod_api::__private::set_item_stack_origin(
+            wrong_id.expected.as_mut().unwrap(),
+            StackId::from_raw(41),
+        );
         assert_eq!(
             transfer(game, left.clone(), wrong_id, charge),
             Err(Error::Changed)
