@@ -15,7 +15,7 @@ pub(super) struct Turn {
 
 #[derive(Default, Clone)]
 pub(in crate::game) struct ItemTurns {
-    turns: Vec<Turn>,
+    pub(super) turns: Vec<Turn>,
     next: usize,
     /// The first key still waiting at the ordinary item pickup phase.
     late_cut: Option<JoinSeq>,
@@ -164,19 +164,5 @@ impl Game<'_> {
             items.late_cut = None;
         }
         items.late = items.late_cut.is_some();
-    }
-
-    /// Standalone item pass for fixtures and the tick benchmark. It uses
-    /// the very same movement, merge, discard and pickup paths as the world.
-    pub(in crate::game) fn tick_dropped_items(
-        &mut self,
-        round: &mut native_ticks::TickRound,
-    ) -> FxHashMap<u32, Option<Vec3>> {
-        let mut items = ItemTurns::default();
-        items.start(self, JoinSeq::MAX, JoinSeq::MAX);
-        let mut work = ItemWork::default();
-        self.tick_item_run(&items.turns, round, &mut work, &mut None);
-        self.finish_item_moves(&mut work);
-        work.moves
     }
 }

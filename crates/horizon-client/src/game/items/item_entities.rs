@@ -327,6 +327,22 @@ impl Game<'_> {
     pub(super) fn joined_during_entity_pass(&self, id: u32) -> bool {
         self.entity_joined_this_pass(id) || self.contact_drops.contains(&id)
     }
+
+    /// Standalone item pass for fixtures and the tick benchmark. It uses
+    /// the very same movement, merge, discard and pickup paths as the world.
+    pub(super) fn tick_dropped_items(
+        &mut self,
+        round: &mut native_ticks::TickRound,
+    ) -> FxHashMap<u32, Option<Vec3>> {
+        use horizon_client::join_seq::JoinSeq;
+        let mut items = ItemTurns::default();
+        items.start(self, JoinSeq::MAX, JoinSeq::MAX);
+        let mut work = ordered::ItemWork::default();
+        self.tick_item_run(&items.turns, round, &mut work, &mut None);
+        self.finish_item_moves(&mut work);
+        work.moves
+    }
+
     /// One contiguous run in the join-order walk. Merges still see all
     /// dropped items, including those whose own turn is in a later run.
     fn tick_item_run(
