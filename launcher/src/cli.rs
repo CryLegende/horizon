@@ -1766,7 +1766,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 &instance.launch,
                 horizon_launcher::jars::Permission::headless(allow_jar_downloads),
             )
-            .map_err(|error| explain(error.to_string()))?;
+            .map_err(|error| error.to_string())?;
             let played = play(cmd, recheck);
             if let Err(e) = instances::record_play(&instance.id, started.elapsed()) {
                 eprintln!("Play time not saved: {e}");
