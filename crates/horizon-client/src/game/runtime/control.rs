@@ -22,7 +22,7 @@ use winit::{event::MouseButton, keyboard::KeyCode};
 
 /// The control protocol's version (`docs/api/stability.md`): before 1.0 an
 /// addition makes the next patch and a breaking change the next line.
-const PROTOCOL: &str = "0.1.4";
+const PROTOCOL: &str = "0.1.5";
 
 /// The command groups the game serves, as `help` chains them: what `hello` reports as its features.
 const FEATURES: &[&str] = &[
@@ -597,7 +597,10 @@ impl Game<'_> {
     }
 
     fn answer(&mut self, request: horizon_client::control::Request, event_loop: &dyn EventLoopCtl) {
-        let reply = match self.control_command_with_cancel(
+        if request.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut reply = match self.control_command_with_cancel(
             &request.line,
             &request.reply,
             &request.cancelled,
@@ -608,6 +611,9 @@ impl Game<'_> {
             Ok(None) => return,
             Err(e) => json!({ "error": e.to_string() }),
         };
+        if self.options.agent_session.is_some() && reply.get("ok").is_some() {
+            reply["action"] = self.action_stamp();
+        }
         let _ = request.reply.send(reply.to_string());
     }
 
@@ -701,7 +707,7 @@ impl Game<'_> {
         self.control_command_with_cancel(line, reply, &cancelled, event_loop)
     }
 
-    fn control_command_with_cancel(
+    pub(super) fn control_command_with_cancel(
         &mut self,
         line: &str,
         reply: &Sender<String>,
@@ -782,6 +788,12 @@ impl Game<'_> {
         event_loop: &dyn EventLoopCtl,
     ) -> Result<Option<Value>> {
         let words: Vec<&str> = line.split_whitespace().collect();
+        let Some(&command) = words.first() else {
+            return Err("empty command".into());
+        };
+        if let Some(reason) = self.session_restriction(&words)? {
+            return Ok(Some(json!({"kind":"unsupported","error":reason})));
+        }
         self.export_gate(&words)?;
         self.screenshot_sequence_gate(words.first().copied())?;
         if words.first() == Some(&"screenshot-sequence") {
@@ -832,21 +844,32 @@ impl Game<'_> {
         // player's; `getblock` and `container` read what this client has of it.
         if self.integrated.is_none()
             && self.remote.is_some()
-            && matches!(words.first(), Some(&("setblock" | "fill")))
+            && matches!(command, "setblock" | "fill")
         {
             let command = format!("/{}", words.join(" "));
-            self.chat_as_typed(command, json!({ "ok": true, "sent": true }), true, reply);
+            self.chat_as_typed(
+                command,
+                json!({ "ok": true, "sent": true }),
+                true,
+                reply,
+                cancelled,
+            );
             return Ok(None);
+        }
+        match command {
+            "observe" => return self.observe(&words[1..]).map(Some),
+            "viewport" => return self.resize_viewport(&words[1..], event_loop).map(Some),
+            _ => {}
         }
         if let Some(value) = self.block_command(&words)? {
             return Ok(Some(value));
         }
-        match self.ui_command(&words, line, reply, event_loop)? {
+        match self.ui_command(&words, line, reply, cancelled, event_loop)? {
             super::agent::Handled::Reply(value) => return Ok(Some(value)),
             super::agent::Handled::Deferred => return Ok(None),
             super::agent::Handled::No => {}
         }
-        if let Some(value) = self.events_command(&words, reply)? {
+        if let Some(value) = self.events_command(&words, reply, cancelled)? {
             return Ok(value);
         }
         if let Some(value) = self.input_trace.command(&words)? {
@@ -882,7 +905,7 @@ impl Game<'_> {
         if let Some(value) = self.studio_control(&words)? {
             return Ok(Some(value));
         }
-        match self.agent_command(&words, line, reply, event_loop)? {
+        match self.agent_command(&words, line, reply, cancelled, event_loop)? {
             super::agent::Handled::Reply(value) => return Ok(Some(value)),
             super::agent::Handled::Deferred => return Ok(None),
             super::agent::Handled::No => {}
@@ -1085,7 +1108,7 @@ impl Game<'_> {
                 })))
             }
             "sculk" => Ok(Some(self.sculk_command(&words)?)),
-            "hello" => Ok(Some(hello())),
+            "hello" => Ok(Some(self.session_hello(hello()))),
             "status" => Ok(Some(self.control_status())),
             "memory" => Ok(Some(self.memory_value())),
             "stall" => {
@@ -1186,6 +1209,10 @@ impl Game<'_> {
                     )
                     .into());
                 }
+                if self.options.agent_rendered() {
+                    // A key can also change a page without replacing the screen.
+                    self.ui_wait.clicked();
+                }
                 if arg(2)? != "up" {
                     self.input_keyboard_used();
                     // As a window's key press: the radial menu closes, and the key goes on.
@@ -1203,6 +1230,23 @@ impl Game<'_> {
                     if arg(2)? != "up" {
                         self.dialog_key(key, None, None)?;
                     }
+                    return ok();
+                }
+                if self.options.agent_session.is_some() && action != "up" && self.screenshot_shortcut(key, action=="repeat") {
+                    return ok();
+                }
+                if self.options.agent_session.is_some() && self.title_input_active() {
+                    self.press_modifier_key(key, action != "up");
+                    let result = if action != "up" && !self.screen_key_pressed(key, action == "repeat") {
+                        self.dispatch_title_press(event_loop, winit::keyboard::PhysicalKey::Code(key), None)
+                    } else {
+                        Ok(())
+                    };
+                    if matches!(action, "up" | "tap") {
+                        self.press_modifier_key(key, false);
+                        self.screen_key_released(key);
+                    }
+                    result?;
                     return ok();
                 }
                 self.require_world()?;
@@ -1266,6 +1310,29 @@ impl Game<'_> {
                 if action != "up" && self.screen_key_pressed(physical, action == "repeat") {
                     if action == "tap" {
                         self.physical_keys.remove(&physical);
+                    }
+                    return ok();
+                }
+                if self.options.agent_session.is_some() && !matches!(self.screen,
+                    Screen::Chat | Screen::Options | Screen::CommandBlock | Screen::BlockEditor) {
+                    // The common dispatch translates every binding and runs KeyMappingPre.
+                    // Only the source of the physical events differs from a window.
+                    use winit::{event::ElementState,keyboard::PhysicalKey};
+                    let code = PhysicalKey::Code(physical);
+                    if action != "up" {
+                        self.dispatch_window_key(code, ElementState::Pressed, action == "repeat")?;
+                    }
+                    if matches!(action,"tap"|"up") {
+                        self.physical_keys.remove(&physical);
+                        if self.screen_key_released(physical) {
+                            self.keys.remove(&physical);
+                            self.mapped_key_event(physical,false,false)?;
+                        } else {
+                            self.dispatch_window_key(code,ElementState::Released,false)?;
+                        }
+                        if action == "tap" {
+                            self.debug_key(physical, horizon_client::debug_keys::KeyAction::Release);
+                        }
                     }
                     return ok();
                 }
@@ -1345,29 +1412,7 @@ impl Game<'_> {
                 ok()
             }
             "release" => {
-                self.keys.clear();
-                self.physical_keys.clear();
-                self.native_input.mappings.set_all_up();
-                self.modifiers = winit::keyboard::ModifiersState::empty();
-                // Sneak and sprint pressed through `key` live in the toggle
-                // mappings: release them as their key's release would (a
-                // toggled one stays on), or the next sync puts them back. A
-                // controller still holding one keeps it.
-                let options = [self.settings.toggle_crouch, self.settings.toggle_sprint];
-                for (slot, name) in [(0, "key.sneak"), (1, "key.sprint")] {
-                    if !self.input_holds(name) {
-                        self.toggles.key(
-                            slot,
-                            horizon_client::keymapping::KeyAction::Release,
-                            false,
-                            options[slot],
-                        );
-                    }
-                    self.sync_toggle(slot);
-                }
-                self.left = false;
-                self.right = false;
-                self.agent_mouse_holds = [false; 2];
+                self.release_control_input();
                 ok()
             }
             "mouse" => {
@@ -1390,6 +1435,10 @@ impl Game<'_> {
                     self.pad_radial_cancel();
                 }
                 let action = arg(2)?;
+                if self.options.agent_session.is_some() {
+                    self.agent_mouse_event(event_loop, button, action)?;
+                    return ok();
+                }
                 if matches!(action, "down" | "click") {
                     self.mod_mappings_button(button, true);
                 }
@@ -1599,11 +1648,10 @@ impl Game<'_> {
             "screenshot" => {
                 // Reconcile any newly picked pack, saved options, or in-flight async native build
                 // before arming the screenshot so the captured frame uses the requested pack.
+                arg(1)?;
+                let path = self.control_screenshot_path(line)?;
                 self.settle_native_shader_pack();
                 let renderer = self.renderer.as_mut().ok_or("no renderer yet")?;
-                arg(1)?;
-                // The rest of the line: a path may hold spaces.
-                let path = line.trim_start().strip_prefix("screenshot").unwrap_or("");
                 super::pending_screenshot::begin(
                     &mut self.pending_screenshot,
                     &mut renderer.screenshot,
@@ -1622,7 +1670,7 @@ impl Game<'_> {
                 let text = line.trim_start().strip_prefix("chat").unwrap_or("").trim();
                 if self.remote.is_some() {
                     // As typed into the chat screen: history, then the client chat event.
-                    self.chat_as_typed(text.to_owned(), json!({ "ok": true }), false, reply);
+                    self.chat_as_typed(text.to_owned(), json!({ "ok": true }), false, reply, cancelled);
                     return Ok(None);
                 }
                 self.require_world()?;
@@ -1704,7 +1752,7 @@ impl Game<'_> {
                 self.ui.options.show(page);
                 if page == Page::ShaderPacks {
                     self.settings.shader_packs =
-                        horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
+                        horizon_client::shader_pack_list::list(&Self::shader_packs_dir());
                     self.open_shader_options();
                 }
                 ok()
@@ -1971,6 +2019,38 @@ impl Game<'_> {
             return Err("no world open; use: open WORLD [SEED] [creative]".into());
         }
         Ok(())
+    }
+
+    pub(super) fn release_control_input(&mut self) {
+        self.keys.clear();
+        self.physical_keys.clear();
+        self.native_input.mappings.set_all_up();
+        self.modifiers = winit::keyboard::ModifiersState::empty();
+        // Sneak and sprint pressed through `key` live in the toggle
+        // mappings: release them as their key's release would (a
+        // toggled one stays on), or the next sync puts them back. A
+        // controller still holding one keeps it.
+        let options = [self.settings.toggle_crouch, self.settings.toggle_sprint];
+        for (slot, name) in [(0, "key.sneak"), (1, "key.sprint")] {
+            if !self.input_holds(name) {
+                self.toggles.key(
+                    slot,
+                    horizon_client::keymapping::KeyAction::Release,
+                    false,
+                    options[slot],
+                );
+            }
+            self.sync_toggle(slot);
+        }
+        self.left = false;
+        self.right = false;
+        self.agent_mouse_holds = [false; 2];
+        if self.options.agent_session.is_some() {
+            self.physical_buttons.clear();
+            self.raw_physical_buttons.clear();
+            self.rejected_keys.clear();
+            self.drag_button = None;
+        }
     }
 
     fn control_key_down(&mut self, key: KeyCode, raw: KeyCode) -> Result<()> {
@@ -2499,16 +2579,11 @@ pub(super) fn title_owns_text(screen: &Screen, title_up: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::event_loop::NoEventLoop;
 
     #[test]
     #[ignore = "daily"]
     fn benchmark_smoke_counts_each_burst_before_the_particle_tick() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             game.options.benchmark = Some("autotune-quick".into());
             game.particles.clear();
@@ -2516,7 +2591,7 @@ mod tests {
             let command =
                 "benchmark-fixture particle campfire_signal_smoke -1100.5 117 -373 3 1 4 96";
             for _ in 0..2 {
-                let response = game.control_command(command, &reply, &NoLoop).unwrap();
+                let response = game.control_command(command, &reply, &NoEventLoop).unwrap();
                 assert_eq!(response, Some(json!({ "queued": 96 })));
                 assert!(game.particles.is_empty(), "nothing has drained the queue");
             }
@@ -2807,16 +2882,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn camera_commands_pose_status_and_turn_off_the_control_camera() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             let (reply, _) = std::sync::mpsc::channel();
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["active"], false);
@@ -2830,7 +2899,7 @@ mod tests {
                 .control_command(
                     "camera pose 12 70 -8 42 -12 --roll 15 --fov 80",
                     &reply,
-                    &NoLoop,
+                    &NoEventLoop,
                 )
                 .unwrap();
             assert_eq!(response, Some(json!({ "ok": true })));
@@ -2842,7 +2911,7 @@ mod tests {
             assert_eq!(camera.fov, Some(80.0));
 
             let error = game
-                .control_command("camera pose NaN 70 -8 42 -12", &reply, &NoLoop)
+                .control_command("camera pose NaN 70 -8 42 -12", &reply, &NoEventLoop)
                 .unwrap_err();
             assert!(error.to_string().contains("finite"), "{error}");
             let after = game.control_camera.unwrap();
@@ -2853,7 +2922,7 @@ mod tests {
             );
 
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["active"], true);
@@ -2863,7 +2932,9 @@ mod tests {
             assert_eq!(status["roll"], json!(15.0));
             assert_eq!(status["fov"], json!(80.0));
 
-            let response = game.control_command("camera off", &reply, &NoLoop).unwrap();
+            let response = game
+                .control_command("camera off", &reply, &NoEventLoop)
+                .unwrap();
             assert_eq!(response, Some(json!({ "ok": true })));
             assert!(game.control_camera.is_none());
         });
@@ -2872,16 +2943,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn camera_path_playback_interpolates_and_finishes_at_the_last_keyframe() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             let (reply, finished) = std::sync::mpsc::channel();
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .is_err()
             );
             for line in [
@@ -2889,12 +2954,12 @@ mod tests {
                 "camera path add 1000 10 70 0 90 -10 --roll 20 --fov 90",
             ] {
                 assert_eq!(
-                    game.control_command(line, &reply, &NoLoop).unwrap(),
+                    game.control_command(line, &reply, &NoEventLoop).unwrap(),
                     Some(json!({ "ok": true }))
                 );
             }
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .unwrap()
                     .is_none()
             );
@@ -2905,13 +2970,13 @@ mod tests {
                 (0.0, -10.0, Some(0.0), Some(70.0))
             );
             assert!(
-                game.control_command("camera pose NaN 70 0 0 0", &reply, &NoLoop)
+                game.control_command("camera pose NaN 70 0 0 0", &reply, &NoEventLoop)
                     .is_err()
             );
             assert!(game.control_camera_path.started.is_some());
             assert!(finished.try_recv().is_err());
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["path"]["playing"], true);
@@ -2950,12 +3015,13 @@ mod tests {
             );
 
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .unwrap()
                     .is_none()
             );
             assert_eq!(
-                game.control_command("camera off", &reply, &NoLoop).unwrap(),
+                game.control_command("camera off", &reply, &NoEventLoop)
+                    .unwrap(),
                 Some(json!({ "ok": true }))
             );
             let cancelled: Value = serde_json::from_str(&finished.try_recv().unwrap()).unwrap();

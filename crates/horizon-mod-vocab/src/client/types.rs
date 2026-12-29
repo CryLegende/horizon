@@ -1276,6 +1276,7 @@ pub enum PanelStyle {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = crate::published_events::PanelEvent)]
 pub enum PanelEvent {
     /// A click on an item of the panel, by its index in
     /// `panel_items`' list.
@@ -1773,7 +1774,8 @@ mod panel_event_wire_tests {
             slot: 7,
             fluid: sample_fluid(),
         };
-        let now = bytes(&event, REVISION).expect("revision 6 writes KeyOverFluid");
+        let now = bytes(&event, 6).expect("revision 6 writes KeyOverFluid");
+        assert_eq!(read::<PanelEvent>(&now, 6).unwrap(), event);
         assert_eq!(read::<PanelEvent>(&now, REVISION).unwrap(), event);
 
         assert_eq!(

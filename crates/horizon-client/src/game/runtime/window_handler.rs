@@ -126,6 +126,7 @@ fn is_input(event: &WindowEvent) -> bool {
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::CursorMoved { .. }
+            | WindowEvent::Touch(_)
             | WindowEvent::Ime(_)
     )
 }
@@ -134,6 +135,10 @@ fn input_release(event: &WindowEvent) -> bool {
     match event {
         WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Released,
         WindowEvent::MouseInput { state, .. } => *state == ElementState::Released,
+        WindowEvent::Touch(touch) => matches!(
+            touch.phase,
+            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+        ),
         _ => false,
     }
 }
@@ -203,6 +208,9 @@ fn at_unclaimed(
             state: ElementState::Pressed,
             ..
         } => Unclaimed::Claims,
+        WindowEvent::Touch(touch) if touch.phase == winit::event::TouchPhase::Started => {
+            Unclaimed::Claims
+        }
         WindowEvent::CursorMoved { .. } => Unclaimed::Passes,
         WindowEvent::Focused(_) => Unclaimed::Dropped,
         _ if is_input(event) => Unclaimed::Dropped,
@@ -282,9 +290,11 @@ impl Game<'_> {
         // carry `WindowId::dummy()`.
         let ours = match &self.window {
             Some(w) => w.id() == id,
-            None => self.options.headless,
+            None => self.options.windowless(),
         };
-        if !ours {
+        if !ours
+            || (self.options.agent_session.is_some() && origin == input_trace::InputOrigin::User)
+        {
             return;
         }
         if let Some(modifiers) = held_modifiers(origin, self.unclaimed_window, &event) {
@@ -363,6 +373,71 @@ impl Game<'_> {
             }
             return;
         }
+        // Last device wins: a real key or mouse press puts the touch
+        // controls away. Synthetic pad pointer events are not the mouse.
+        if origin == input_trace::InputOrigin::User
+            && !self.pad_synthetic_input()
+            && matches!(
+                &event,
+                WindowEvent::KeyboardInput {
+                    event: winit::event::KeyEvent {
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                    ..
+                } | WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                }
+            )
+        {
+            self.touch_yield();
+        }
+        // Android only: part 11a promises no desktop change, so a
+        // desktop touchscreen does not get the play controls.
+        #[cfg(target_os = "android")]
+        if let WindowEvent::Touch(touch) = event {
+            // Touch is input for the idle frame limit, as the inner
+            // handler's timestamp update had it before this branch
+            // returned ahead of it; a scripted run's touch does not lift
+            // the cap.
+            if !self.scripted_run() {
+                self.last_input = Instant::now();
+            }
+            if touch.phase == winit::event::TouchPhase::Started {
+                self.touch_seen();
+            }
+            // The pack reload's overlay takes no input, as the inner
+            // handler's gate has it: a new finger or a drag behind it
+            // does nothing, while a release still lifts its finger so
+            // nothing stays held. The poll clears held touch under the
+            // overlay the same way.
+            let release = matches!(
+                touch.phase,
+                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+            );
+            if self.pad_in_menu() {
+                if release || !self.reload_overlay_shown() {
+                    let overlay = self.reload_overlay_shown();
+                    self.menu_touch(event_loop, touch);
+                    // The overlay gate drops the synthetic release, so let
+                    // an options slider go here or it stays dragging.
+                    if release && overlay && self.screen == Screen::Options {
+                        let _ = self.options_mouse(false, false);
+                    }
+                }
+            } else {
+                // The menu closed under a finger: lift its press before
+                // play touch takes the event.
+                self.clear_menu_touch(event_loop);
+                if release || !self.reload_overlay_shown() {
+                    self.play_touch(touch);
+                }
+            }
+            self.settle_title_mode();
+            return;
+        }
         if matches!(
             &event,
             WindowEvent::MouseInput {
@@ -395,6 +470,7 @@ impl Game<'_> {
             let mut canceled = false;
             self.native_mouse_button_pre(button, pressed, modifiers, &mut canceled);
             if canceled {
+                self.note_button_cancel(origin, "mouse_button_pre", button, pressed);
                 return;
             }
         }
@@ -404,7 +480,11 @@ impl Game<'_> {
             self.mod_mappings_button(*button, *state == ElementState::Pressed);
         }
         let resized = matches!(event, WindowEvent::Resized(_));
-        self.handle_window_event_inner(event_loop, event);
+        if origin == input_trace::InputOrigin::User {
+            self.handle_window_event_inner(event_loop, event);
+        } else {
+            self.dispatch_window_event(event_loop, event, origin);
+        }
         if resized {
             self.notify_window_resize();
         }
@@ -554,7 +634,7 @@ impl Game<'_> {
             return;
         }
         #[cfg(target_os = "android")]
-        if self.window.is_none() && !self.options.headless {
+        if self.window.is_none() && !self.options.windowless() {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
@@ -638,7 +718,7 @@ impl Game<'_> {
             } else {
                 w.request_redraw();
             }
-        } else if self.options.headless {
+        } else if self.options.windowless() {
             // The headless loop paces the frames itself (`run_headless`).
             self.handle_window_event(
                 event_loop,
@@ -661,6 +741,19 @@ impl Game<'_> {
             self.options.offscreen,
             Instant::now(),
         ));
+    }
+
+    /// MouseHandler.onMove with the pointer grabbed, applied once per frame.
+    pub(super) fn play_mouse_motion(&mut self, event_loop: &dyn EventLoopCtl, x: f64, y: f64) {
+        if x != 0.0 || y != 0.0 {
+            self.pad_yield_to_desktop(event_loop);
+        }
+        self.note_input(
+            input_trace::InputOrigin::User,
+            input_trace::TraceKind::Motion { x, y },
+        );
+        self.mouse.on_move(0.0, 0.0, x, y, true, true);
+        self.last_input = Instant::now();
     }
 
     #[cfg(target_os = "android")]
@@ -694,10 +787,12 @@ impl ApplicationHandler for Game<'_> {
             return;
         }
         debug_keys::warm_debug_cpu();
-        self.hidden_cursor = Some(event_loop.create_custom_cursor(
-            winit::window::CustomCursor::from_rgba(vec![0, 0, 0, 0], 1, 1, 0, 0)
-                .expect("the transparent cursor is a valid one-pixel image"),
-        ));
+        self.hidden_cursor = Some(
+            event_loop.create_custom_cursor(
+                winit::window::CustomCursor::from_rgba(vec![0, 0, 0, 0], 1, 1, 0, 0)
+                    .expect("the transparent cursor is a valid one-pixel image"),
+            ),
+        );
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
         let fullscreen = self.settings.fullscreen || self.options.fullscreen;
         let size = self.options.window_size.map(f64::from);
@@ -884,16 +979,7 @@ impl ApplicationHandler for Game<'_> {
             if self.replay.playing() {
                 return;
             }
-            if x != 0.0 || y != 0.0 {
-                self.pad_yield_input(event_loop);
-            }
-            // MouseHandler.onMove with the pointer grabbed; applied once per frame.
-            self.note_input(
-                input_trace::InputOrigin::User,
-                input_trace::TraceKind::Motion { x, y },
-            );
-            self.mouse.on_move(0.0, 0.0, x, y, true, true);
-            self.last_input = Instant::now();
+            self.play_mouse_motion(event_loop, x, y);
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

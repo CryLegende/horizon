@@ -18,6 +18,14 @@ pub(crate) enum RowPhase {
     Starting,
 }
 
+/// The instances whose games run: the one `client_run` names, while its game (`client`) runs.
+pub(crate) fn running_ids(client: bool, run: Option<&(String, Instant)>) -> Vec<&str> {
+    run.filter(|_| client)
+        .map(|(id, _)| id.as_str())
+        .into_iter()
+        .collect()
+}
+
 /// The room around the sidebar, and over every page.
 pub const MARGIN: f32 = 14.;
 /// The sidebar's width, and in a small window ([`Launcher::narrow`]).

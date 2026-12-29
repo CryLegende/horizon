@@ -44,12 +44,15 @@ impl Launcher {
             .list
             .iter()
             .filter(|i| {
-                i.java.is_none()
-                    && matches!(
-                        i.kind,
-                        horizon_launcher::instances::Kind::Default
-                            | horizon_launcher::instances::Kind::Own
-                    )
+                use horizon_launcher::instances::Kind;
+                match i.kind {
+                    Kind::Default | Kind::Own => i.java.is_none(),
+                    Kind::Pack => {
+                        instances_page::registry_pack_on_home(&self.instances.list, &i.work)
+                            .is_some()
+                    }
+                    Kind::Port => false,
+                }
             })
             .cloned()
             .collect();
@@ -296,7 +299,7 @@ impl Launcher {
                     } else if stop_pre_launch {
                         this.stop_pre_launch();
                     } else {
-                        this.stop_client();
+                        this.stop_selected();
                     }
                     cx.notify();
                 }))
@@ -361,7 +364,7 @@ impl Launcher {
                     .rounded(px(PLAY_RADIUS))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.stop_client();
+                        this.stop_selected();
                         cx.notify();
                     })),
                 glyph,

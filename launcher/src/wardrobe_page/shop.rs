@@ -222,6 +222,7 @@ impl Launcher {
                 "Try cosmetics on here. You pay on playhorizon.dev.",
                 &self.theme,
             ));
+        self.follow_selected_player();
         if self.wardrobe.is_none() && self.wardrobe_account().is_none() {
             return page.child(title).child(self.wardrobe_sign_in(cx));
         }

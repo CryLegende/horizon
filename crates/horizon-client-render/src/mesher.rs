@@ -569,7 +569,8 @@ impl TerrainSource {
 
 /// What a shader pack's terrain inputs need beside the vertex, whose colour holds vanilla's
 /// product of them: one per quad while the running pack takes them (`Mesher::looks`), and in the
-/// arena one per slot (a compact record's, or each of a quad's four vertices).
+/// arena either one per slot (a compact record's, or each of a quad's four vertices) or
+/// shared by narrow records (`narrow::with_looks`).
 ///
 /// - word 0: the tint (0xBBGGRR, as the vertex colour holds it), bits 24..27 the face's shade
 ///   (`SHADES`' index + 1; 0: no look), bits 27..30 the face (`Direction` order);
@@ -644,13 +645,16 @@ pub struct SectionMesh {
     pub narrow: bool,
     /// The narrow records carry each quad's source (`narrow::source_quads`).
     pub narrow_sourced: bool,
+    /// The solid quads' looks in the narrow records' palette (`narrow::with_looks`).
+    pub(crate) narrow_looks: Vec<QuadLook>,
     /// The translucent quads as records (`fluid_records`), where they are smaller.
+    /// These carry their sources whenever `translucent_sources` is nonempty.
     pub translucent_packed: Vec<[u32; 6]>,
     /// Pre-built sub-section meshlets (`meshlet`) when hardware mesh shaders are enabled
     /// (`meshlet::packing_meshlets()`), built on the meshing worker thread in `sort_solid`.
     pub meshlets: Vec<meshlet::MeshletDesc>,
-    /// The tint of each solid quad as the mesher multiplied it (`packed::UNKNOWN_TINT` where
-    /// it does not say), for `packed`; dropped once that is made.
+    /// Each solid quad's RGB tint and, in the high byte, its baked corner order
+    /// (`packed::CubeHint`), or `packed::UNKNOWN_TINT` where unknown. Dropped after packing.
     pub(crate) solid_tints: Vec<u32>,
     /// Per-quad `[size_u, size_w]` dimensions for greedy-merged solid quads; empty when no
     /// quads were merged.
@@ -695,6 +699,7 @@ impl Default for SectionMesh {
             packed_far: false,
             narrow: false,
             narrow_sourced: false,
+            narrow_looks: Vec::new(),
             translucent_packed: Vec::new(),
             solid_tints: Vec::new(),
             solid_greedy: Vec::new(),
@@ -816,6 +821,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         self.translucent_packed.clear();
         self.solid_tints.clear();
         self.solid_greedy.clear();
@@ -834,7 +840,9 @@ impl SectionMesh {
             + self.translucent.capacity() * std::mem::size_of::<TerrainVertex>()
             + (self.solid_sources.capacity() + self.translucent_sources.capacity())
                 * std::mem::size_of::<TerrainSource>()
-            + (self.solid_looks.capacity() + self.translucent_looks.capacity())
+            + (self.solid_looks.capacity()
+                + self.translucent_looks.capacity()
+                + self.narrow_looks.capacity())
                 * std::mem::size_of::<QuadLook>()
             + (self.packed.capacity() + self.translucent_packed.capacity())
                 * std::mem::size_of::<[u32; 6]>()
@@ -849,9 +857,21 @@ impl SectionMesh {
     /// leave out those facing away from the eye (`sides`).
     /// Then lays them out compactly (`packed`) while the renderer reads that.
     pub fn sort_solid(&mut self) {
+        self.sort_solid_for_frame(!self.solid_looks.is_empty());
+    }
+    /// Only the raster passes use the look palette. A ray scene takes its looks
+    /// directly from `solid_looks` and needs no room for them on the arena page.
+    pub(crate) fn sort_solid_for_frame(&mut self, raster_looks: bool) {
         self.solid_greedy.clear();
         if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
-            self.greedy_merge_solid_inner(narrow::narrowing());
+            // A pack here leaves all terrain to Horizon. Block layer routing has
+            // already used the sources, and merged faces have no single owner.
+            if narrow::sourcing() {
+                self.solid_sources.clear();
+            }
+            // Keep the same merged faces a pack's vertex and material stages saw before
+            // narrow records could carry their separate shading inputs.
+            self.greedy_merge_solid_inner(narrow::narrowing() && !raster_looks);
         }
         let quads = self.solid.len() / 4;
         // Quads past the last block's have none; the sort needs one a quad.
@@ -872,6 +892,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         if packed::packing() && quads > 0 && self.solid_tints.len() == quads {
             packed::layout_into_with_greedy(
                 &self.solid,
@@ -904,13 +925,25 @@ impl SectionMesh {
             } else {
                 &[]
             };
-            self.narrow = narrow::narrow(&mut self.packed, quads, sources);
+            self.narrow = if sources.is_empty() && raster_looks {
+                narrow::with_looks(
+                    &mut self.packed,
+                    quads,
+                    &self.solid_looks,
+                    &mut self.narrow_looks,
+                )
+            } else {
+                narrow::narrow(&mut self.packed, quads, sources)
+            };
             self.narrow_sourced = self.narrow && !sources.is_empty();
         }
         self.translucent_packed.clear();
-        // A shader pack draws translucent vertices.
-        if narrow::narrowing() && !narrow::sourcing() {
-            fluid_records::pack(&self.translucent, &mut self.translucent_packed);
+        if narrow::narrowing() {
+            fluid_records::pack_sourced(
+                &self.translucent,
+                &self.translucent_sources,
+                &mut self.translucent_packed,
+            );
         }
     }
 
@@ -949,6 +982,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         self.translucent_packed.clear();
     }
 
@@ -1917,6 +1951,9 @@ pub struct MeshTables {
     lava_flow: u16,
     /// Each mod fluid's sprites, in registration order; none draws it as water.
     mod_fluids: Vec<Option<ModFluidLayers>>,
+    /// Vanilla's water and lava, where a mod restyles them.
+    vanilla_water: Option<ModFluidLayers>,
+    vanilla_lava: Option<ModFluidLayers>,
     animated_layers: Vec<bool>,
     /// The layers of the states mods colour (`register_block_tint_sources`).
     mod_tints: mod_tint::ModTints,
@@ -1928,7 +1965,7 @@ pub struct MeshTables {
     colormaps: Vec<Arc<crate::environment::Colormap>>,
     water_colormap: Option<u16>,
 }
-/// What a mod's fluid draws with ([`crate::fluid_models`]).
+/// What a mod's fluid, or a vanilla fluid a mod restyles, draws with ([`crate::fluid_models`]).
 #[derive(Clone, Copy)]
 struct ModFluidLayers {
     still: u16,
@@ -1936,6 +1973,8 @@ struct ModFluidLayers {
     overlay: Option<u16>,
     /// `0xRRGGBB`, or none for the biome's water colour.
     tint: Option<u32>,
+    /// Whether its quads go with the translucent ones, as water's always do.
+    translucent: bool,
 }
 /// Vanilla's four biome colour functions (`BiomeColors`) with what the packs replace them by:
 /// `biome_colors` (a colormap or a flat colour), else the colormap a block modifier gives
@@ -2095,9 +2134,46 @@ impl MeshTables {
                         crate::fluid_models::FluidTint::Biome => None,
                         crate::fluid_models::FluidTint::Fixed(tint) => Some(tint),
                     },
+                    translucent: true,
                 })
             })
             .collect();
+        // Vanilla's fluid with a mod's changes: each sprite the mod leaves out, or no pack has,
+        // stays vanilla's.
+        let restyled = |ids, still: u16, flow: u16, overlay: Option<u16>| {
+            let over = crate::fluid_models::vanilla_override(ids)?;
+            // (a name can hold a layer that is only the missing texture's)
+            let sprite = |name: Option<String>| {
+                name.filter(|name| !render.missing_sprites.contains(name))
+                    .and_then(|name| layer(&name).ok())
+            };
+            let still = sprite(over.still).unwrap_or(still);
+            let flow = sprite(over.flowing).unwrap_or(flow);
+            let overlay = sprite(over.overlay).or(overlay);
+            let translucent = [Some(still), Some(flow), overlay]
+                .into_iter()
+                .flatten()
+                .any(|layer| render.translucent_layers.get(usize::from(layer)) == Some(&true));
+            Some(ModFluidLayers {
+                still,
+                flow,
+                overlay,
+                tint: over.tint,
+                translucent,
+            })
+        };
+        let vanilla_water = restyled(
+            crate::fluid_models::VANILLA_WATER,
+            layer("minecraft:block/water_still")?,
+            layer("minecraft:block/water_flow")?,
+            Some(layer("minecraft:block/water_overlay")?),
+        );
+        let vanilla_lava = restyled(
+            crate::fluid_models::VANILLA_LAVA,
+            layer("minecraft:block/lava_still")?,
+            layer("minecraft:block/lava_flow")?,
+            None,
+        );
         let max_animated = render.animations.iter().map(|a| a.layer).max().unwrap_or(0);
         let mut animated_layers = vec![false; max_animated as usize + 1];
         for animation in &render.animations {
@@ -2234,6 +2310,8 @@ impl MeshTables {
             lava_still: layer("minecraft:block/lava_still")?,
             lava_flow: layer("minecraft:block/lava_flow")?,
             mod_fluids,
+            vanilla_water,
+            vanilla_lava,
             animated_layers,
             colormaps: Vec::new(),
             water_colormap: None,
@@ -3519,6 +3597,45 @@ impl<'a> Tints<'a> {
         if was_empty {
             cells.resize(dim * dim, UNSET);
         }
+        let mut cell_color = |cell: usize, wx: i32, wz: i32| {
+            let mut biome = layer.zoomed[cell];
+            if biome == NO_BIOME
+                && let Some(id) =
+                    Self::block_biome(sampling, self.region, self.plains, [cx, cz], [wx, by, wz])
+            {
+                biome = id;
+                layer.zoomed[cell] = biome;
+            }
+            if biome == NO_BIOME {
+                // BiomeManager.getBiome over the loaded chunks (plains
+                // where there is none): `quart_at_block`, its cell's
+                // corner jitter mixed once per layer.
+                let block = BlockPos::new(wx, by, wz);
+                let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
+                let at = (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
+                if layer.jitter.is_empty() {
+                    layer.jitter.resize(span * span, None);
+                }
+                let jitter = layer.jitter[at].get_or_insert_with(|| self.zoom.corner_jitter(base));
+                let corner = BiomeZoom::select_corner(block, jitter);
+                let q = [
+                    base[0].wrapping_add((corner >> 2 & 1) as i32),
+                    base[1].wrapping_add((corner >> 1 & 1) as i32),
+                    base[2].wrapping_add((corner & 1) as i32),
+                ];
+                biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
+                layer.zoomed[cell] = biome;
+            }
+            match resolver {
+                Resolver::Grass => self.biomes.grass(biome, f64::from(wx), f64::from(wz)),
+                Resolver::Foliage => self.biomes.get(biome).foliage,
+                Resolver::Dry => self.biomes.get(biome).dry_foliage,
+                Resolver::Water => self.biomes.get(biome).water,
+                Resolver::Mod(index) => {
+                    mod_tint::resolve(index, self.biomes.get(biome), f64::from(wx), f64::from(wz))
+                }
+            }
+        };
         if r > 0 && r <= 7 && !was_empty && !matches!(resolver, Resolver::Mod(_)) {
             let diam = (2 * r + 1) as usize;
             let n = (diam * diam) as u32;
@@ -3530,52 +3647,7 @@ impl<'a> Tints<'a> {
                     let cell = row + rx;
                     if cells[cell] == UNSET {
                         let wx = bx + rx as i32 - r;
-                        let mut biome = layer.zoomed[cell];
-                        if biome == NO_BIOME
-                            && let Some(id) = Self::block_biome(
-                                sampling,
-                                self.region,
-                                self.plains,
-                                [cx, cz],
-                                [wx, by, wz],
-                            )
-                        {
-                            biome = id;
-                            layer.zoomed[cell] = biome;
-                        }
-                        if biome == NO_BIOME {
-                            let block = BlockPos::new(wx, by, wz);
-                            let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
-                            let at =
-                                (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
-                            if layer.jitter.is_empty() {
-                                layer.jitter.resize(span * span, None);
-                            }
-                            let jitter = layer.jitter[at]
-                                .get_or_insert_with(|| self.zoom.corner_jitter(base));
-                            let corner = BiomeZoom::select_corner(block, jitter);
-                            let q = [
-                                base[0].wrapping_add((corner >> 2 & 1) as i32),
-                                base[1].wrapping_add((corner >> 1 & 1) as i32),
-                                base[2].wrapping_add((corner & 1) as i32),
-                            ];
-                            biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
-                            layer.zoomed[cell] = biome;
-                        }
-                        cells[cell] = match resolver {
-                            Resolver::Grass => {
-                                self.biomes.grass(biome, f64::from(wx), f64::from(wz))
-                            }
-                            Resolver::Foliage => self.biomes.get(biome).foliage,
-                            Resolver::Dry => self.biomes.get(biome).dry_foliage,
-                            Resolver::Water => self.biomes.get(biome).water,
-                            Resolver::Mod(index) => mod_tint::resolve(
-                                index,
-                                self.biomes.get(biome),
-                                f64::from(wx),
-                                f64::from(wz),
-                            ),
-                        };
+                        cells[cell] = cell_color(cell, wx, wz);
                     }
                 }
                 let mut sum = [0u32; 3];
@@ -3629,52 +3701,7 @@ impl<'a> Tints<'a> {
                     continue;
                 }
                 let wx = bx + x + dx;
-                let mut biome = layer.zoomed[cell];
-                if biome == NO_BIOME
-                    && let Some(id) = Self::block_biome(
-                        sampling,
-                        self.region,
-                        self.plains,
-                        [cx, cz],
-                        [wx, by, wz],
-                    )
-                {
-                    biome = id;
-                    layer.zoomed[cell] = biome;
-                }
-                if biome == NO_BIOME {
-                    // BiomeManager.getBiome over the loaded chunks (plains
-                    // where there is none): `quart_at_block`, its cell's
-                    // corner jitter mixed once per layer.
-                    let block = BlockPos::new(wx, by, wz);
-                    let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
-                    let at = (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
-                    if layer.jitter.is_empty() {
-                        layer.jitter.resize(span * span, None);
-                    }
-                    let jitter =
-                        layer.jitter[at].get_or_insert_with(|| self.zoom.corner_jitter(base));
-                    let corner = BiomeZoom::select_corner(block, jitter);
-                    let q = [
-                        base[0].wrapping_add((corner >> 2 & 1) as i32),
-                        base[1].wrapping_add((corner >> 1 & 1) as i32),
-                        base[2].wrapping_add((corner & 1) as i32),
-                    ];
-                    biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
-                    layer.zoomed[cell] = biome;
-                }
-                let c = match resolver {
-                    Resolver::Grass => self.biomes.grass(biome, f64::from(wx), f64::from(wz)),
-                    Resolver::Foliage => self.biomes.get(biome).foliage,
-                    Resolver::Dry => self.biomes.get(biome).dry_foliage,
-                    Resolver::Water => self.biomes.get(biome).water,
-                    Resolver::Mod(index) => mod_tint::resolve(
-                        index,
-                        self.biomes.get(biome),
-                        f64::from(wx),
-                        f64::from(wz),
-                    ),
-                };
+                let c = cell_color(cell, wx, wz);
                 cells[cell] = c;
                 red += c >> 16 & 255;
                 green += c >> 8 & 255;
@@ -3970,13 +3997,14 @@ impl Mesher<'_> {
                             && blocks[cell + 1] == id;
                         if !submerged_same {
                             let start = [out.solid.len(), out.translucent.len()];
-                            let shade = (
-                                self.nether_shading,
-                                self.shader_pack_lighting,
-                                self.separate_ao,
-                                self.shader_pack,
-                                self.looks,
-                            );
+                            let shade = fluid::Shading {
+                                nether: self.nether_shading,
+                                shader_pack_lighting: self.shader_pack_lighting,
+                                separate_ao: self.separate_ao,
+                                shader_pack: self.shader_pack,
+                                looks: self.looks,
+                                smooth_lighting: self.smooth_lighting,
+                            };
                             fluid::tesselate(
                                 self.tables,
                                 self.part_tables,
@@ -4515,7 +4543,8 @@ impl Mesher<'_> {
         match pick {
             Pick::Keep => {
                 let v = vertices(face_colors, uv_fixed);
-                self.quad(out, force_solid, own, v, tint, look)
+                let tagged = shape.cube.with_tint(tint.unwrap_or(packed::WHITE));
+                self.quad(out, force_solid, own, v, Some(tagged), look)
             }
             Pick::Tile(t) => {
                 let v = vertices(face_colors, uv_fixed);
@@ -4922,40 +4951,25 @@ mod quarter_tests {
         assert_eq!(mesh.sprite_layers, [7, 3, 12]);
     }
 
+    fn terrain_quad([x, y, z]: [f32; 3], layer: u16, color: u32) -> [TerrainVertex; 4] {
+        let vertex = |x, z, uv| TerrainVertex {
+            pos: [x, y, z],
+            uv,
+            layer,
+            light: 0xF000,
+            color,
+        };
+        [
+            vertex(x, z, [0, 0]),
+            vertex(x + 1.0, z, [32768, 0]),
+            vertex(x + 1.0, z + 1.0, [32768, 32768]),
+            vertex(x, z + 1.0, [0, 32768]),
+        ]
+    }
+
     #[test]
     fn greedy_merge_solid_merges_coplanar_opaque_and_preserves_overlay_pairs() {
-        let make_quad = |x: f32, z: f32, layer: u16, color: u32| {
-            [
-                TerrainVertex {
-                    pos: [x, 1.0, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x, 1.0, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-            ]
-        };
+        let make_quad = |x, z, layer, color| terrain_quad([x, 1.0, z], layer, color);
         // Two adjacent opaque faces merge into a single 1x2 (u=z, w=x) greedy quad.
         let mut mesh = SectionMesh::default();
         mesh.solid
@@ -4992,38 +5006,7 @@ mod quarter_tests {
 
     #[test]
     fn greedy_merge_min_area_prevents_narrow_vram_regression_and_merges_2x2() {
-        let make_quad = |x: f32, y: f32, z: f32, layer: u16| {
-            [
-                TerrainVertex {
-                    pos: [x, y, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, y, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, y, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x, y, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-            ]
-        };
+        let make_quad = |x, y, z, layer| terrain_quad([x, y, z], layer, 0xFFFF_FFFF);
         let add_checkerboard_background = |mesh: &mut SectionMesh| {
             for x in 0..8 {
                 for z in 0..8 {
@@ -5166,38 +5149,7 @@ mod quarter_tests {
 
     #[test]
     fn greedy_merge_handles_both_overlay_orders_and_preserves_adjacent_strips() {
-        let make_quad = |x: f32, z: f32, layer: u16, color: u32| {
-            [
-                TerrainVertex {
-                    pos: [x, 1.0, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x, 1.0, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-            ]
-        };
+        let make_quad = |x, z, layer, color| terrain_quad([x, 1.0, z], layer, color);
 
         // Overlay emitted BEFORE base must exclude cell (0, 0) identically to base-before-overlay.
         for overlay_first in [false, true] {

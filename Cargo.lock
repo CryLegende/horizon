@@ -2331,6 +2331,14 @@ name = "horizon-addresses"
 version = "0.1.0"
 
 [[package]]
+name = "horizon-agent-session-game"
+version = "0.1.0"
+dependencies = [
+ "horizon-game",
+ "horizon-mod-api",
+]
+
+[[package]]
 name = "horizon-anticheat"
 version = "0.1.0"
 dependencies = [
@@ -2422,6 +2430,7 @@ dependencies = [
  "horizon-world",
  "rayon",
  "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -2453,6 +2462,7 @@ dependencies = [
  "horizon-bench",
  "horizon-chat-filter",
  "horizon-client-core",
+ "horizon-client-debug",
  "horizon-client-gameplay",
  "horizon-client-input",
  "horizon-client-lib",
@@ -2527,6 +2537,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-client-debug"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "horizon-client-core",
+ "horizon-client-input",
+ "horizon-client-perf",
+ "horizon-client-render",
+ "horizon-core",
+ "horizon-mod-vocab",
+ "horizon-protocol",
+ "horizon-threads",
+ "horizon-world",
+ "log",
+ "serde_json",
+]
+
+[[package]]
 name = "horizon-client-gameplay"
 version = "0.1.0"
 dependencies = [
@@ -2574,12 +2602,12 @@ dependencies = [
  "horizon-assets",
  "horizon-bench",
  "horizon-client-core",
+ "horizon-client-debug",
  "horizon-client-input",
  "horizon-client-perf",
  "horizon-client-render",
  "horizon-command",
  "horizon-core",
- "horizon-engine-slots",
  "horizon-game-discovery",
  "horizon-guest-stack",
  "horizon-hooks",
@@ -2704,6 +2732,7 @@ dependencies = [
  "naga",
  "png",
  "pollster",
+ "pp-rs",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -3141,7 +3170,6 @@ dependencies = [
  "bytemuck",
  "glam",
  "horizon-client-render",
- "horizon-engine-slots",
  "horizon-mod-api",
  "horizon-mod-api-gen",
  "horizon-mod-api-macros",
@@ -3375,6 +3403,7 @@ dependencies = [
  "open",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ureq",
  "url",
 ]
@@ -3396,6 +3425,10 @@ dependencies = [
  "horizon-server-files",
  "horizon-system",
  "horizon-world",
+ "quote",
+ "serde_json",
+ "sha2 0.10.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3539,6 +3572,7 @@ dependencies = [
  "sha1 0.10.7",
  "sha2 0.10.9",
  "toml",
+ "tungstenite",
  "ureq",
  "windows-sys 0.61.2",
  "xxhash-rust",

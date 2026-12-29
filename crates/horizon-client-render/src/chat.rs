@@ -2326,6 +2326,11 @@ impl ChatScreen {
     /// `SuggestionsList.useSuggestion`.
     fn use_suggestion(&mut self, m: &Measure, c: &Commands, l: &mut SuggestionList) {
         let s = l.list[l.current].clone();
+        // A local completion can win the race with a server reply. Its
+        // replacement range belongs to the old input, so keep cycling
+        // this list against its original text until the next edit.
+        self.awaiting = None;
+        self.request = None;
         self.keep_suggestions = true;
         let value = s.apply(&l.original);
         self.suggestions = Some(l.clone());
@@ -2347,6 +2352,22 @@ impl ChatScreen {
             text: s.text,
             input: self.input.value.clone(),
         });
+    }
+    /// After the layout's edit shortcuts have been checked, a physical A
+    /// (Q on French AZERTY) must not get a second chance to select all.
+    pub fn key_after_shortcut(
+        &mut self,
+        m: &Measure,
+        c: &Commands,
+        history: &VecDeque<String>,
+        key: winit::keyboard::KeyCode,
+        shift: bool,
+        ctrl: bool,
+    ) -> ChatAction {
+        if key == winit::keyboard::KeyCode::KeyA {
+            return ChatAction::None;
+        }
+        self.key(m, c, history, key, shift, ctrl)
     }
     /// `ChatScreen.keyPressed`.
     pub fn key(

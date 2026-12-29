@@ -594,8 +594,7 @@ impl Game<'_> {
             renderer.release_surface();
         }
         let renderer = match self
-            .window
-            .clone()
+            .render_target()
             .map(|window| {
                 build_renderer(
                     window,
@@ -1151,6 +1150,12 @@ mod tests {
         struct Models(Arc<AtomicUsize>);
         #[mod_api::horizon_mod]
         impl Hooks for Models {
+            // The fixture publishes only declared fluids, and a reload may add none.
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &RegistrationContext) {
+                r.declare_fluid("oil");
+                r.declare_fluid("flowing_oil");
+            }
+
             fn register_fluid_models(
                 &self,
                 _: &RegistrationContext,

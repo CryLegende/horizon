@@ -132,7 +132,7 @@ impl Launcher {
         if let Some(Err(e)) = self.game_packs.note.clone() {
             body = body.child(danger_line(e));
         }
-        if self.client.is_some() {
+        if self.game_running() {
             body = body.child(ui::list_head(tr(
                 "The game is running: change packs in its own menus, or here once it is closed.",
             )));
@@ -163,7 +163,7 @@ impl Launcher {
         let hovered = self.list_hover.as_ref() == Some(&key);
         let confirm = (pack.kind, pack.file.clone());
         let confirming = self.game_packs.confirm_remove.as_ref() == Some(&confirm);
-        let running = self.client.is_some();
+        let running = self.game_running();
         let hover = self.list_hover_listener(key.clone(), cx);
         // On or off is the toggle's to say, the kind is the tab's.
         let mut note: Vec<String> = Vec::new();

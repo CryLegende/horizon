@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 mod budget;
+mod shadow;
 
 /// naga expressions a stage may hold, over all its functions: a traced material stage holds
 /// about 21 000 with the `[ray_tracing]` prelude counted in.
@@ -411,6 +412,8 @@ pub struct Report {
     pub reflection: Option<crate::manifest::Reflection>,
     /// The manifest's `[shadow]`.
     pub shadow: Option<crate::manifest::Shadow>,
+    /// Validated, self-contained terrain shadow function and input declaration.
+    pub shadow_source: Option<String>,
     /// Whether Horizon fogs the material's colour: not under `[frame] fog = "pack"`.
     pub material_fog: bool,
     /// The manifest's `[[textures]]`, and each PNG decoded, in that order: none for an entry
@@ -564,6 +567,19 @@ fn check_pack(
         .chain(m.tonemap.iter().map(|s| (StageKind::Tonemap, s, None)))
         .chain(m.entity.iter().map(|s| (StageKind::Entity, s, None)));
     let (mut checked, mut problems) = (Vec::new(), Vec::new());
+    let shadow_source = m
+        .shadow
+        .as_ref()
+        .and_then(|s| s.file.as_deref())
+        .and_then(
+            |file| match shadow::checked(pack.source(file).unwrap_or_default()) {
+                Ok(source) => Some(source),
+                Err(why) => {
+                    problems.push(problem(file, why));
+                    None
+                }
+            },
+        );
     for (kind, stage, at) in stages {
         match check_entry(pack, kind, &stage.file, at, warnings.as_deref_mut()) {
             Ok(mut c) => {
@@ -671,6 +687,7 @@ fn check_pack(
             textures,
             reflection: m.reflection.clone(),
             shadow: m.shadow.clone(),
+            shadow_source,
             material_fog: m.fog == crate::Fog::Engine,
             manifest,
         })
@@ -1269,20 +1286,24 @@ fn scalar_name(s: naga::Scalar) -> &'static str {
     }
 }
 
-fn signature(module: &naga::Module, kind: StageKind, file: &str) -> Vec<Problem> {
-    let found = module
+fn signature_types(module: &naga::Module, name: &str) -> Option<(Vec<String>, Option<String>)> {
+    let (_, f) = module
         .functions
         .iter()
-        .find(|(_, f)| f.name.as_deref() == Some(kind.function()));
-    let Some((_, f)) = found else {
-        return vec![problem(file, format!("defines no `{}`", kind.signature()))];
-    };
+        .find(|(_, f)| f.name.as_deref() == Some(name))?;
     let args: Vec<String> = f
         .arguments
         .iter()
         .map(|a| type_name(module, a.ty))
         .collect();
     let result = f.result.as_ref().map(|r| type_name(module, r.ty));
+    Some((args, result))
+}
+
+fn signature(module: &naga::Module, kind: StageKind, file: &str) -> Vec<Problem> {
+    let Some((args, result)) = signature_types(module, kind.function()) else {
+        return vec![problem(file, format!("defines no `{}`", kind.signature()))];
+    };
     // A compute stage's function returns nothing: its output is "".
     if args == [kind.input().name] && result.as_deref().unwrap_or_default() == kind.output() {
         return Vec::new();
@@ -1308,19 +1329,9 @@ fn function_signature(
     expected: &str,
     file: &str,
 ) -> Vec<Problem> {
-    let found = module
-        .functions
-        .iter()
-        .find(|(_, f)| f.name.as_deref() == Some(name));
-    let Some((_, f)) = found else {
+    let Some((args, result)) = signature_types(module, name) else {
         return vec![problem(file, format!("defines no `{expected}`"))];
     };
-    let args: Vec<String> = f
-        .arguments
-        .iter()
-        .map(|a| type_name(module, a.ty))
-        .collect();
-    let result = f.result.as_ref().map(|r| type_name(module, r.ty));
     if args == args_expected && result.as_deref() == Some(output) {
         return Vec::new();
     }
