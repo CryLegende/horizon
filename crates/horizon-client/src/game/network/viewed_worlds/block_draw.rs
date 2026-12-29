@@ -125,6 +125,8 @@ impl Game<'_> {
             dynamic_visible: Some(&|_, _, lo, hi| {
                 frustum.intersects((lo - camera).as_vec3(), (hi - camera).as_vec3())
             }),
+            // Detached views cannot submit draws through the live world’s hook.
+            submission: None,
             simple_from: 0,
         };
         let blocks = visible
