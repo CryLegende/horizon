@@ -1444,7 +1444,8 @@ pub fn set_key(s: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     let parsed = crate::graphics::Graphics::parse(
         &others.chain([line.as_str()]).collect::<Vec<_>>().join("\n"),
     );
-    if !parsed.serialize().lines().any(|l| l == line) {
+    // Auto is the default, which the file leaves out.
+    if line != "forceGpuCulling:auto" && !parsed.serialize().lines().any(|l| l == line) {
         return Err(invalid());
     }
     match key {
@@ -3884,6 +3885,13 @@ mod tests {
                 .any(|s| s.item == Item::Horizon(H::LodDiskCache))
         );
         assert_eq!(graphics_key_item("lodDiskCacheMiB"), Some(H::LodDiskCache));
+        let mut forced = Settings::default();
+        set_key(&mut forced, "forceGpuCulling", "false").unwrap();
+        set_key(&mut forced, "forceGpuCulling", "auto").unwrap();
+        assert_eq!(
+            forced.horizon.gpu_culling,
+            Settings::default().horizon.gpu_culling
+        );
         // `options-set` takes every choice, the default too.
         let mut s = Settings::default();
         for (value, mib) in [

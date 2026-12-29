@@ -2820,6 +2820,7 @@ impl BlockEntityRenderer {
                 let mut pot_sherds = None;
                 if let Some(cache) = cache.as_deref_mut()
                     && let Some(key) = self.static_key(
+                        shapes_ref,
                         scene,
                         pos,
                         state,
@@ -3033,6 +3034,7 @@ impl BlockEntityRenderer {
     /// as `ChestRenderer` does before drawing either half.
     fn static_key(
         &self,
+        shapes: &BlockEntityShapes,
         scene: &Scene,
         pos: [i32; 3],
         state: u32,
@@ -3136,7 +3138,13 @@ impl BlockEntityRenderer {
         // Binary alpha is handled by fs_entity's discard. Fractional alpha
         // needs the ordinary blended entity pipeline, so leave that model
         // dynamic instead of paying for blending on every cached cutout.
-        if has_fractional_alpha {
+        // A `.jem`'s texture is drawn in place of the vanilla one checked above.
+        if has_fractional_alpha
+            || shapes
+                .textures
+                .values()
+                .any(|t| scene.translucent_sprites.contains(t))
+        {
             return None;
         }
         Some(StaticKey {
@@ -5965,6 +5973,25 @@ mod tests {
         };
         let mut out = Vec::new();
         let shapes = renderer.shapes();
+        // A `.jem` texture with fractional alpha needs the blended path, so no cache.
+        let clear = HashSet::from(["minecraft:optifine/cem/chest".to_owned()]);
+        for (translucent_sprites, cached) in [(&HashSet::new(), true), (&clear, false)] {
+            let scene = Scene {
+                translucent_sprites,
+                ..scene_defaults.scene(&world, &sprites)
+            };
+            let key = renderer.static_key(
+                &shapes,
+                &scene,
+                [0; 3],
+                0,
+                &kind,
+                &mut 0xF0,
+                Some((0.0, None)),
+                &mut None,
+            );
+            assert_eq!(key.is_some(), cached);
+        }
         renderer.render_one(
             &shapes,
             &scene,
