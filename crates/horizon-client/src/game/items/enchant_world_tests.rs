@@ -1,0 +1,180 @@
+//! Hand-written enchantment definitions loaded through a world's pack stack.
+use super::{Game, native_entity_refs::tests::with_game, sculk::TEST_POSTED_EVENTS};
+use horizon_client::{
+    chunk::Chunk,
+    items::ItemStack,
+    mobs::Who,
+    motion::PlayerMotion,
+    particles::ParticleType,
+    projectiles::{Projectile, ProjectileKind},
+};
+use horizon_core::{geometry::Vec3, position::ChunkPos};
+use serde_json::{Value, json};
+use std::{fs, sync::Arc};
+
+fn with_pack(effects: Value, run: impl FnOnce(&mut Game<'_>)) {
+    with_game(|game| {
+        let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("datapacks/effects");
+        let data = pack.join("data/fixture");
+        for folder in ["enchantment", "function", "worldgen/block_state_provider"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack":{"description":"test effects"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("datapacks.json"),
+            r#"{"enabled":["file/effects"],"disabled":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            data.join("worldgen/block_state_provider/log.json"),
+            r#"{"id":"minecraft:oak_log"}"#,
+        )
+        .unwrap();
+        fs::write(
+            data.join("function/mark.mcfunction"),
+            "execute if entity @s[type=minecraft:zombie] run setblock ~1 ~ ~ minecraft:gold_block\n\
+             execute if entity @s[type=minecraft:arrow] run setblock ~1 ~ ~ minecraft:iron_block\n",
+        )
+        .unwrap();
+        let definition = json!({
+            "description":"test", "supported_items":["minecraft:iron_boots","minecraft:bow"],
+            "weight":1, "max_level":1, "anvil_cost":1, "slots":["feet","mainhand"],
+            "min_cost":{"base":1,"per_level_above_first":0},
+            "max_cost":{"base":1,"per_level_above_first":0},
+            "effects":effects,
+        });
+        fs::write(
+            data.join("enchantment/world.json"),
+            serde_json::to_vec(&definition).unwrap(),
+        )
+        .unwrap();
+        game.world_root = root.path().to_owned();
+        game.build_registries();
+        game.set_allow_commands(true);
+        let stack = game.reload_datapacks(false, &[]).unwrap();
+        let resources = game.options.resources.clone();
+        game.world_tables = game
+            .stage_world_tables(&stack, false, &resources)
+            .unwrap()
+            .0;
+        assert!(game.stations().enchantments.get("fixture:world").is_some());
+        assert!(game.fns.store.functions.contains_key("fixture:mark"));
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.block_ticks
+            .add_empty_chunk(ChunkPos::new(0, 0))
+            .unwrap();
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(3.5, 65.0, 3.5)).unwrap());
+        run(game);
+    });
+}
+
+fn enchanted(item: &str) -> ItemStack {
+    let mut stack = ItemStack::new(item, 1);
+    stack.data_mut().enchantments = vec![("fixture:world".into(), 1)];
+    stack
+}
+
+#[test]
+#[ignore = "daily"]
+fn location_effects_update_one_block_and_post_only_successful_changes() {
+    with_pack(
+        json!({"location_changed":[{"effect":{"type":"all_of","effects":[
+            {"type":"replace_block","offset":[0,-1,0],"predicate":{"type":"matching_blocks","blocks":"stone"},
+             "block_state":"fixture:log","trigger_game_event":"block_place"},
+            {"type":"set_block_properties","offset":[0,-1,0],"properties":{"axis":"x","unknown":"x"},
+             "trigger_game_event":"block_change"}
+        ]}}]}),
+        |game| {
+            assert!(game.run_command("setblock 3 64 3 stone"));
+            game.armor[3] = Some(enchanted("minecraft:iron_boots"));
+            TEST_POSTED_EVENTS.with(|e| *e.borrow_mut() = Some(Vec::new()));
+            // Newly equipped in the same cell, then a repeat with a failed predicate
+            // and a no-op property change.
+            for force in [false, true] {
+                game.location_changed_effects([3.5, 65.0, 3.5], false, force);
+            }
+            let events = TEST_POSTED_EVENTS.with(|e| e.borrow_mut().take().unwrap());
+            assert!(game.run_command("execute if block 3 64 3 oak_log[axis=x]"));
+            let at = [3.5, 64.5, 3.5];
+            assert_eq!(
+                events,
+                vec![
+                    ("minecraft:block_place", at, Some(Who::Player)),
+                    ("minecraft:block_change", at, Some(Who::Player)),
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn tick_function_runs_as_the_wearer_at_its_feet_and_restores_permissions() {
+    with_pack(
+        json!({"tick":[{"effect":{"type":"run_function","function":"fixture:mark"}}]}),
+        |game| {
+            assert!(game.run_command("difficulty normal"));
+            assert!(game.run_command(r#"summon zombie 8.5 65 8.5 {NoAI:1b,NoGravity:1b,PersistenceRequired:1b,equipment:{feet:{id:"minecraft:iron_boots",components:{"minecraft:enchantments":{"fixture:world":1}}}}}"#));
+            game.chat_capture = Some(Vec::new());
+            game.fns.permission = Some(0);
+            let permission = game.ui.registries.permission;
+            game.tick_creatures().unwrap();
+            assert_eq!(game.fns.permission, Some(0));
+            assert_eq!(game.ui.registries.permission, permission);
+            assert!(game.chat_capture.take().unwrap().is_empty());
+            assert!(game.run_command("execute if block 9 65 8 gold_block"));
+            assert!(game.run_command("execute if block 4 65 3 air"));
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit() {
+    with_pack(
+        json!({"hit_block":[{"effect":{"type":"all_of","effects":[
+            {"type":"run_function","function":"fixture:mark"},
+            {"type":"spawn_particles","particle":{"type":"flame"},
+             "horizontal_position":{"type":"entity_position","offset":0.125},
+             "vertical_position":{"type":"entity_position"},
+             "horizontal_velocity":{"base":0.125},
+             "vertical_velocity":{"movement_scale":-0.5},"speed":2}
+        ]}}]}),
+        |game| {
+            assert!(game.run_command("setblock 5 64 5 stone"));
+            let mut arrow = Projectile::new(
+                ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                Vec3::new(5.5, 65.25, 5.5),
+                None,
+            );
+            arrow.velocity = Vec3::new(0.0, -0.5, 0.0);
+            arrow.arrow.as_mut().unwrap().fired_from_weapon = Some(enchanted("minecraft:bow"));
+            game.add_projectile(arrow);
+            game.particles.created_requests = Some(Vec::new());
+            game.tick_projectiles_now().unwrap();
+            let flames: Vec<_> = game
+                .particles
+                .created_requests
+                .take()
+                .unwrap()
+                .into_iter()
+                .filter(|(p, _, _)| p.ty == ParticleType::Flame)
+                .collect();
+            assert!(game.run_command("execute if block 6 64 5 iron_block"));
+            assert_eq!(flames.len(), 1);
+            assert_eq!(flames[0].1, [5.625, 65.0 - f64::from(1.0e-5_f32), 5.625]);
+            assert_eq!(flames[0].2, [0.25, 0.5, 0.25]);
+        },
+    );
+}
