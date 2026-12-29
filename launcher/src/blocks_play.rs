@@ -429,19 +429,6 @@ impl Launcher {
             .child(banner)
             .children(self.picker_notice(cx))
             .children((!t.glass).then(|| self.prepare_notice(cx)).flatten());
-        // Home's Stable Update failed, its one retry included: its offer is gone until the list
-        // is read again, so Home says why.
-        let stable_failed = self.install_error.as_ref().filter(|(tag, _)| {
-            self.stable_failed
-                .as_ref()
-                .is_some_and(|failed| failed.tag == *tag)
-        });
-        if let Some((_, e)) = stable_failed {
-            page = page.child(notice(
-                format!("{} {e}", tr("Couldn't download Horizon.")),
-                &t,
-            ));
-        }
         // On the instance, before its tabs: what crashed and the way back into the game.
         if let Some(crash) = self.crash.clone() {
             page = page.child(self.crash_notice(crash, cx));
@@ -523,7 +510,7 @@ impl Launcher {
     fn api_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         use backend::api_fallback::{self, Notice};
         let t = self.theme;
-        if self.client.is_some() || self.starting_client.is_some() {
+        if self.game_running() || self.starting_client.is_some() {
             return None;
         }
         let instance = self.selected_instance();
@@ -701,6 +688,7 @@ impl Launcher {
                 ),
             );
         }
+        let logs = crash.home.join("logs");
         if let Some(report) = crash.report.clone() {
             let open = report.clone();
             let home = crash.home;
@@ -740,8 +728,8 @@ impl Launcher {
         actions = actions.child(
             button("crash-logs", "Open logs folder", Kind::Secondary, &t)
                 .bg(t.plate)
-                .on_click(|_, _, cx| {
-                    let dir = backend::logs_dir();
+                .on_click(move |_, _, cx| {
+                    let dir = logs.clone();
                     let _ = std::fs::create_dir_all(&dir);
                     crate::glass_toast::open(cx, &dir);
                 }),
