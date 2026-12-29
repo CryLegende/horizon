@@ -88,6 +88,29 @@ fn enchanted(item: &str) -> ItemStack {
 
 #[test]
 #[ignore = "daily"]
+fn inverted_location_checks_the_block_below_the_wearer() {
+    with_pack(
+        json!({"location_changed":[{
+            "requirements":{"type":"minecraft:inverted","term":{
+                "type":"minecraft:location_check","offsetY":-1,
+                "predicate":{"block":{"blocks":"minecraft:stone"}}
+            }},
+            "effect":{"type":"replace_block","offset":[0,-1,0],"block_state":"fixture:log"}
+        }]}),
+        |game| {
+            game.armor[3] = Some(enchanted("minecraft:iron_boots"));
+            assert!(game.run_command("setblock 3 64 3 stone"));
+            game.location_changed_effects([3.5, 65.0, 3.5], false, true);
+            assert!(game.run_command("execute if block 3 64 3 stone"));
+            assert!(game.run_command("setblock 3 64 3 dirt"));
+            game.location_changed_effects([3.5, 65.0, 3.5], false, true);
+            assert!(game.run_command("execute if block 3 64 3 oak_log"));
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn location_effects_update_one_block_and_post_only_successful_changes() {
     with_pack(
         json!({"location_changed":[{"effect":{"type":"all_of","effects":[

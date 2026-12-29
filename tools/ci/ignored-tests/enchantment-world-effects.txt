@@ -1,6 +1,7 @@
 # A world's enchantment definitions, state providers and command functions require prepared resources.
 # PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::enchant_world_tests::arrow_hit_uses_the_projectile_and_its_incoming_motion_at_the_hit lib daily resources
+horizon-client game::enchant_world_tests::inverted_location_checks_the_block_below_the_wearer lib daily resources
 horizon-client game::enchant_world_tests::location_effects_update_one_block_and_post_only_successful_changes lib daily resources
 horizon-client game::enchant_world_tests::projectile_spawned_block_event_keeps_the_arrow_and_shooter lib daily resources
 horizon-client game::enchant_world_tests::stand_moves_after_a_tick_function_removes_an_earlier_stand_and_summons_a_boat lib daily resources

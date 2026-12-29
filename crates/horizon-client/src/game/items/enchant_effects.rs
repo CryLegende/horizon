@@ -2439,15 +2439,20 @@ impl Game<'_> {
         let Some(index) = self.stand_index_by_id(id, index) else {
             return may_change_world;
         };
-        let equipment = self.armor_stands[index]
+        // A newly worn stack runs none while it is broken.
+        let stand = &self.armor_stands[index];
+        let run: [bool; 8] = std::array::from_fn(|i| {
+            let broken = || (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s));
+            moved || landed || (changed[i] && !broken())
+        });
+        self.stand_soul_speed(index, changed, run);
+        let stand = &self.armor_stands[index];
+        let equipment = stand
             .equipment
             .iter()
             .zip(horizon_items::equipment::SLOT_NAMES)
             .enumerate()
-            .filter(|(i, _)| moved || landed || changed[*i])
-            .filter(|(_, (stack, _))| {
-                moved || landed || !stack.as_ref().is_some_and(|stack| self.stack_broken(stack))
-            })
+            .filter(|(i, _)| run[*i])
             .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let enchantments = self.stations().enchantments.clone();
         let effects = worn_effects(&enchantments, equipment, LOCATION);

@@ -216,7 +216,60 @@ impl Game<'_> {
             _ => return None,
         }
         let entity = self.target_type_cow(target);
-        let place = (kind == "minecraft:location_check").then(|| self.loot_place_at(at, None));
+        // LocationCheck tests the entire predicate at origin + offset. Capture
+        // that cell and consume the offsets here so the loot evaluator neither
+        // shifts the position twice nor rejects facts captured at the new origin.
+        let mut at = at;
+        let mut adjusted;
+        let mut req = req;
+        let place = if kind == "minecraft:location_check" {
+            let axes = ["offsetX", "offsetY", "offsetZ"];
+            if axes.iter().any(|key| req.get(*key).is_some()) {
+                adjusted = req.clone();
+                let fields = adjusted.as_object_mut()?;
+                for (coord, key) in at.iter_mut().zip(axes) {
+                    if let Some(offset) = fields.remove(key) {
+                        *coord += f64::from(i32::try_from(offset.as_i64()?).ok()?);
+                    }
+                }
+                req = &adjusted;
+            }
+            let place = self.loot_place_at(at, None);
+            let predicate = &req["predicate"];
+            if !predicate.is_null() {
+                for (key, value) in predicate.as_object()? {
+                    // The enchantment context resolves block and fluid tags only.
+                    let available = match key.as_str() {
+                        "position" | "dimension" => true,
+                        "biomes" => {
+                            place.biome.is_some()
+                                && !value.as_str().is_some_and(|s| s.starts_with('#'))
+                        }
+                        "structures" => {
+                            place.structures.is_some()
+                                && !value.as_str().is_some_and(|s| s.starts_with('#'))
+                        }
+                        "block" => {
+                            place.block.is_some()
+                                && value.as_object()?.keys().all(|k| {
+                                    matches!(k.as_str(), "blocks" | "state" | "properties")
+                                })
+                        }
+                        "fluid" => place.fluid_captured && value["state"].is_null(),
+                        "light" => place.light.is_some(),
+                        "can_see_sky" => place.can_see_sky.is_some(),
+                        "smokey" => place.smokey.is_some(),
+                        _ => false,
+                    };
+                    if !available {
+                        return None;
+                    }
+                }
+            }
+            Some(place)
+        } else {
+            None
+        };
         let ctx = EffectContext {
             this: Some(&entity),
             origin: Some(at),
