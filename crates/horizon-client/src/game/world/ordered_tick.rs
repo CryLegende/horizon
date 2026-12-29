@@ -386,6 +386,8 @@ impl Game<'_> {
                         let Some(i) = self.tnts.locate(join) else {
                             continue;
                         };
+                        #[cfg(feature = "state-digest")]
+                        self.trace_dispatch(&self.tnts[i], false);
                         let t = &self.tnts[i];
                         let area = t.bounds().expand_towards(t.velocity);
                         obstacles
@@ -438,6 +440,8 @@ impl Game<'_> {
                             continue;
                         };
                         events = true;
+                        #[cfg(feature = "state-digest")]
+                        self.trace_dispatch(&self.falling[i], false);
                         let f = &self.falling[i];
                         let area = f.bounds().expand_towards(f.velocity);
                         obstacles
@@ -469,6 +473,8 @@ impl Game<'_> {
                         self.went_idle(join);
                         continue;
                     }
+                    #[cfg(feature = "state-digest")]
+                    self.trace_dispatch(&self.orbs[i], false);
                     // ExperienceOrb.tick runs scanForMerges before it moves.
                     // An orb absorbed here is gone before its own turn's
                     // lookup finds it.
