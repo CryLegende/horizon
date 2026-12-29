@@ -212,7 +212,7 @@ impl Game<'_> {
     /// Counting a passenger's own join here can hold an earlier item behind
     /// its vehicle, or let a later one between the vehicle and its rider.
     fn first_mob_turn(&self) -> Option<JoinSeq> {
-        if self.dropped.is_empty() || (self.boats.is_empty() && self.carts.is_empty()) {
+        if self.dropped.is_empty() {
             return self.mobs.min_join();
         }
         // Only a ride needs the parent and join lookups. Keep the lists in
@@ -355,7 +355,7 @@ impl Game<'_> {
         let mut next_falling = 0;
         for (key, kind, join) in pending.drain(..) {
             if !late {
-                self.tick_items_before(key, &mut obstacles);
+                self.tick_items_before(key, &mut obstacles, matches!(kind, Pending::Orb));
             }
             // The furthest join ticked: the late pass's earlier joins do not
             // move it back over an orb that ticked before them.
@@ -613,7 +613,7 @@ impl Game<'_> {
             }
         }
         if !late {
-            self.tick_items_before(cut, &mut obstacles);
+            self.tick_items_before(cut, &mut obstacles, false);
         }
         self.ordered.unsimulated = unsimulated_round;
         if let Some(r) = round {
@@ -746,6 +746,16 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_hopper_cart_gets_only_the_expiring_item_that_joined_after_it() {
+        check_hopper_order(false);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_cart_can_take_an_item_before_its_gateway_turn() {
+        check_hopper_order(true);
+    }
+
+    fn check_hopper_order(gateway: bool) {
         use super::super::minecarts::{CartKind, Minecart};
         use horizon_client::entities::ItemEntity;
         use horizon_client::items::ItemStack;
@@ -774,7 +784,7 @@ mod tests {
                 .unwrap();
             game.world.set(8, 63, 8, stone).unwrap();
             game.world.set(8, 64, 8, rail).unwrap();
-            let expiring = |id, name| {
+            let item_at_cart = |id, name| {
                 let mut item = ItemEntity::new(
                     id,
                     ItemStack::new(name, 1),
@@ -782,13 +792,13 @@ mod tests {
                     Vec3::ZERO,
                     0.0,
                 );
-                item.age = 5999;
+                item.age = if gateway { 0 } else { 5999 };
                 item.no_gravity = true;
                 item
             };
             game.next_entity += 3;
             game.dropped
-                .push(expiring(game.next_entity - 2, "minecraft:apple"));
+                .push(item_at_cart(game.next_entity - 2, "minecraft:apple"));
             let mut cart = Minecart::new(
                 game.next_entity - 1,
                 CartKind::Hopper,
@@ -797,7 +807,37 @@ mod tests {
             cart.enabled = true;
             game.carts.push(cart);
             game.dropped
-                .push(expiring(game.next_entity, "minecraft:diamond"));
+                .push(item_at_cart(game.next_entity, "minecraft:diamond"));
+
+            if gateway {
+                use horizon_client::containers::{BlockEntity, EndGateway};
+                use horizon_core::position::BlockPos;
+
+                // Both travellers have a loaded exit. The apple leaves first,
+                // then the cart takes the diamond before its turn.
+                let state = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:end_gateway")
+                    .unwrap();
+                game.world.set(8, 65, 8, state).unwrap();
+                game.world.block_entities.insert(
+                    (8, 65, 8),
+                    BlockEntity::EndGateway(EndGateway {
+                        exit_portal: Some([12, 65, 8]),
+                        exact_teleport: true,
+                        ..Default::default()
+                    }),
+                );
+                for id in [game.next_entity - 2, game.next_entity] {
+                    game.end
+                        .gateways
+                        .entry(id)
+                        .or_default()
+                        .enter(BlockPos::new(8, 65, 8));
+                }
+            }
 
             game.tick_world(true).unwrap();
 
@@ -808,7 +848,70 @@ mod tests {
                 .map(|stack| (&*stack.item, stack.count))
                 .collect();
             assert_eq!(cargo, [("minecraft:diamond", 1)]);
-            assert!(game.dropped.is_empty());
+            if gateway {
+                assert_eq!(game.dropped.len(), 1);
+                assert_eq!(&*game.dropped[0].stack.item, "minecraft:apple");
+                assert_eq!(game.dropped[0].position.x, 12.5);
+            } else {
+                assert!(game.dropped.is_empty());
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn items_and_orbs_before_a_mob_vehicle_tick_before_its_earlier_rider() {
+        use horizon_client::{
+            entities::{ExperienceOrb, ItemEntity},
+            items::ItemStack,
+            mobs::Mob,
+        };
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.build_registries();
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.tickets.update(None);
+            let at = Vec3::new(8.5, 65., 8.5);
+            let kind = game.res.mob_types()["minecraft:zombie"].clone();
+            game.next_entity += 2;
+            let root = game.next_entity;
+            let mut rider = Mob::new(root - 1, kind.clone(), at, 0.);
+            rider.extra.mount = Some(root);
+            game.mobs.push(rider);
+            for age in [5999, 7, 5999] {
+                game.next_entity += 1;
+                let mut item = ItemEntity::new(
+                    game.next_entity,
+                    ItemStack::new("minecraft:apple", 1),
+                    at,
+                    Vec3::ZERO,
+                    0.,
+                );
+                item.age = age;
+                item.no_gravity = true;
+                game.dropped.push(item);
+                game.next_entity += 1;
+                game.orbs.push(ExperienceOrb::new(
+                    game.next_entity,
+                    Vec3::new(5., 65., 5.),
+                    Vec3::ZERO,
+                    1,
+                ));
+            }
+            let mut vehicle = Mob::new(root, kind, at, 0.);
+            vehicle.extra.rider = Some(root - 1);
+            game.mobs.push(vehicle);
+            game.ticked_entities_through = game.next_entity;
+            game.begin_ordered_ticks();
+            game.ordered_before(super::Batch::Mobs).unwrap();
+
+            assert_eq!(game.dropped.len(), 1);
+            assert_eq!(game.dropped[0].age, 8);
+            assert_eq!(game.orbs.len(), 3);
+            assert!(game.orbs.iter().all(|orb| orb.age == 1));
         });
     }
 

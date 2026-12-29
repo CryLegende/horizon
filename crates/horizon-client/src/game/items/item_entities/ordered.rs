@@ -36,6 +36,8 @@ struct ItemBatch {
 pub(super) struct ItemWork {
     pub(super) cells_at: Option<ListStamp>,
     pub(super) removed: Vec<bool>,
+    pub(super) may_remove: bool,
+    pub(super) next_slot: usize,
     pub(super) moves: FxHashMap<u32, Option<Vec3>>,
     pub(super) destroyed: Vec<(ItemStack, Vec3)>,
     pub(super) gone: Vec<(horizon_core::provenance::Destroy, u32, ItemStack)>,
@@ -93,8 +95,14 @@ impl Game<'_> {
         &mut self,
         cut: JoinSeq,
         obstacles: &mut Option<ObstacleGrid>,
+        before_orb: bool,
     ) {
         if !self.ordered.items.due_before(cut) {
+            // The final orb in a run can be followed by a non-item turn.
+            if !before_orb && let Some(mut batch) = self.ordered.items.batch.take() {
+                self.compact_item_removals(&mut batch.work);
+                self.ordered.items.batch = Some(batch);
+            }
             return;
         }
         let items = &mut self.ordered.items;
@@ -118,12 +126,40 @@ impl Game<'_> {
             *obstacles = None;
         }
         horizon_client::spans::time("tick_items", || {
+            let mut run = start;
+            if self.remote.is_none() && !self.end.gateways.is_empty() {
+                // A teleport needs the live list. Finish earlier merges before
+                // looking up the traveller and moving it to the loaded exit.
+                for (offset, turn) in turns[start..end].iter().enumerate() {
+                    let i = start + offset;
+                    if !self.end.gateways.contains_key(&turn.id) {
+                        continue;
+                    }
+                    if run < i {
+                        self.tick_item_run(
+                            &turns[run..i],
+                            &mut batch.round,
+                            &mut batch.work,
+                            obstacles,
+                        );
+                    }
+                    self.compact_item_removals(&mut batch.work);
+                    self.handle_item_gateway(turn.join);
+                    run = i;
+                }
+            }
             self.tick_item_run(
-                &turns[start..end],
+                &turns[run..end],
                 &mut batch.round,
                 &mut batch.work,
                 obstacles,
             );
+            // An unmodded orb never reads or changes dropped items. Keep
+            // stable slots across these turns: the mask and merge cells
+            // already exclude discarded items from every later item turn.
+            if !before_orb || modded {
+                self.compact_item_removals(&mut batch.work);
+            }
         });
         if modded {
             *obstacles = None;

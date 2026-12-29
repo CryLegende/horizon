@@ -3379,9 +3379,7 @@ impl Game<'_> {
         self.tick_item_frames();
         self.tick_explicit_knots();
         self.tick_summoned_eyes();
-        // Ordered items can move as early as the vehicles, as in `tick_world`.
         self.handle_vehicle_portals();
-        self.handle_item_gateway_portals();
         self.ordered_before(super::ordered_tick::Batch::ArmorStands)?;
         let late_stands = self.late_armor_stand_joins();
         self.ordered.hold_after_late_stands(&late_stands);

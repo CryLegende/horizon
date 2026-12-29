@@ -339,6 +339,7 @@ impl Game<'_> {
         items.start(self, JoinSeq::MAX, JoinSeq::MAX);
         let mut work = ordered::ItemWork::default();
         self.tick_item_run(&items.turns, round, &mut work, &mut None);
+        self.compact_item_removals(&mut work);
         self.finish_item_moves(&mut work);
         work.moves
     }
@@ -358,7 +359,7 @@ impl Game<'_> {
         let ticking = self.entity_ticking_area();
         let mut removed = std::mem::take(&mut work.removed);
         removed.resize(items.len(), false);
-        let mut may_remove = false;
+        let mut may_remove = work.may_remove;
         let mut cells = std::mem::take(&mut self.item_cells_scratch);
         if !reuse_cells {
             cells.reset(&items);
@@ -399,7 +400,7 @@ impl Game<'_> {
         let item_type = horizon_threads::work::entity_id("minecraft:item");
         // The last unpatched stack's fire answer, for `item_hurt_by_in_fire`.
         let mut hurt_cache: Option<(std::sync::Arc<str>, bool)> = None;
-        let mut hint = 0;
+        let mut hint = if reuse_cells { work.next_slot } else { 0 };
         for turn in turns {
             // An item part that ended its own turn already ran, even if it
             // discarded the entity. Keep the batch Post queued for it.
@@ -805,23 +806,31 @@ impl Game<'_> {
         for pos in bubble_tops {
             self.bubble_column_particles(pos);
         }
-        // `ItemEntity.tick` ends an item with `discard()`: its stack and that
-        // reason are what `entity_leave_level` hears for it.
-        let compact = may_remove && removed.contains(&true);
-        if compact {
-            for (item, gone) in items.iter().zip(&removed) {
-                if *gone {
-                    self.note_leave(item.id, mod_api::LeaveReason::Discarded, Some(&item.stack));
-                }
-            }
-            let mut mask = removed.iter();
-            items.retain(|_| !mask.next().copied().unwrap_or(false));
-            removed.clear();
-        }
         work.removed = removed;
-        let unchanged_slots = !compact && !each_item && self.dropped.is_empty();
+        work.may_remove = may_remove;
+        work.next_slot = hint;
+        let unchanged_slots = !each_item && self.dropped.is_empty();
         self.put_back_dropped(items);
         work.cells_at = unchanged_slots.then(|| self.dropped.stamp());
+    }
+
+    /// Before another turn can observe or rearrange the list, retire the
+    /// discarded rows in list order and invalidate the old slot numbers.
+    fn compact_item_removals(&mut self, work: &mut ordered::ItemWork) {
+        if !std::mem::take(&mut work.may_remove) || !work.removed.contains(&true) {
+            return;
+        }
+        let mut items = self.dropped.lift();
+        for (item, gone) in items.iter().zip(&work.removed) {
+            if *gone {
+                self.note_leave(item.id, mod_api::LeaveReason::Discarded, Some(&item.stack));
+            }
+        }
+        let mut mask = work.removed.iter();
+        items.retain(|_| !mask.next().copied().unwrap_or(false));
+        self.put_back_dropped(items);
+        work.removed.clear();
+        work.cells_at = None;
     }
 
     fn finish_item_moves(&mut self, work: &mut ordered::ItemWork) {
