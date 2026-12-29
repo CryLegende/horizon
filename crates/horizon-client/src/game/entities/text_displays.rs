@@ -21,6 +21,16 @@ pub(super) enum Shows {
     Item,
 }
 
+impl Shows {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Block => "minecraft:block_display",
+            Self::Item => "minecraft:item_display",
+            Self::Text => "minecraft:text_display",
+        }
+    }
+}
+
 pub(super) struct RemoteTextDisplay {
     pub data: TextDisplayData,
     shows: Shows,
@@ -158,9 +168,20 @@ impl RemoteTextDisplay {
     /// The casters this display adds to the shadow pass: its interpolated
     /// shadow radius and strength (`DisplayRenderer.getShadowRadius` and
     /// `DisplayRenderer.getShadowStrength`), if it has any.
-    pub(super) fn shadow(&self, partial: f64) -> Option<(glam::DVec3, f32, f32)> {
+    pub(super) fn shadow(
+        &self,
+        camera: glam::DVec3,
+        partial: f64,
+    ) -> Option<(glam::DVec3, f32, f32)> {
+        let at = self.previous.lerp(self.position, partial);
+        if super::native_entity_renderers::views()
+            .get(self.shows.kind())
+            .too_far(camera, at)
+        {
+            return None;
+        }
         horizon_client::shadows::display_caster(
-            self.previous.lerp(self.position, partial),
+            at,
             &self.from,
             &self.shown,
             self.progress(partial as f32),
@@ -303,8 +324,9 @@ impl Game<'_> {
         origin: glam::DVec3,
         data: &TextDisplayData,
         view_scale: f64,
+        view: super::entity_culling::EntityView,
     ) -> bool {
-        (self.display_sight(camera, origin, data, view_scale)).is_some_and(|s| s.camera)
+        (self.display_sight(camera, origin, data, view_scale, view)).is_some_and(|s| s.camera)
     }
 
     /// `display_in_view`, and whether the ray scene's entity layer reaches the display
@@ -315,10 +337,11 @@ impl Game<'_> {
         origin: glam::DVec3,
         data: &TextDisplayData,
         view_scale: f64,
+        view: super::entity_culling::EntityView,
     ) -> Option<super::entity_culling::Sight> {
-        let range = f64::from(data.view_range) * 64.0 * view_scale;
+        let range = view.range(f64::from(data.view_range) * 64.0 * view_scale);
         if text_display::no_culling(data.width, data.height) {
-            let near = (origin - camera).length_squared() < range * range;
+            let near = (origin - camera).length_squared() < range.squared;
             return near.then_some(super::entity_culling::Sight {
                 camera: true,
                 rays: false,
@@ -346,18 +369,15 @@ impl Game<'_> {
         let lights = horizon_client::block_entity_render::diffuse_lights(self.nether_lighting());
         let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
         for shows in [Shows::Block, Shows::Item] {
-            let kind = if shows == Shows::Block {
-                "minecraft:block_display"
-            } else {
-                "minecraft:item_display"
-            };
+            let kind = shows.kind();
+            let view = super::native_entity_renderers::views().get(kind);
             self.mark_entity(out.len(), kind);
             for (id, display) in in_spawn_order(&mut displays, |d| d.shows == shows) {
                 display.last_progress = display.progress(partial as f32);
                 let d = display.shown.blend(&display.from, display.last_progress);
                 let position = display.previous.lerp(display.position, partial);
                 // An item display out of view has nothing of the ray scene's entity layer.
-                let sight = self.display_sight(camera, position, &display.data, scale);
+                let sight = self.display_sight(camera, position, &display.data, scale, view);
                 let Some(seen) = sight.filter(|s| s.camera || display.block.is_some()) else {
                     continue;
                 };
@@ -472,6 +492,7 @@ impl Game<'_> {
         partial: f64,
         scale: f64,
     ) -> std::collections::HashMap<i32, std::sync::Arc<horizon_client::text::Text>> {
+        let view = super::native_entity_renderers::views().get(Shows::Text.kind());
         let mut replaced = std::collections::HashMap::new();
         for (&id, display) in &self.text_displays {
             if display.shows != Shows::Text {
@@ -480,7 +501,9 @@ impl Game<'_> {
             let progress = display.progress(partial as f32);
             let shown = display.shown.blend(&display.from, progress).text;
             let position = display.previous.lerp(display.position, partial);
-            if shown.is_empty() || !self.display_in_view(camera, position, &display.data, scale) {
+            if shown.is_empty()
+                || !self.display_in_view(camera, position, &display.data, scale, view)
+            {
                 continue;
             }
             // Legacy `§` codes reach the mods as styles, as in the Tab list and sidebar.
@@ -505,6 +528,7 @@ impl Game<'_> {
         self.mark_translucent_entity(normal.len(), "minecraft:text_display");
         let angles = self.display_camera_angles();
         let scale = self.view_scale();
+        let view = super::native_entity_renderers::views().get(Shows::Text.kind());
         let background = self.settings.text_background(0.25);
         // Asked while the displays are still in place, for a mod that reads them.
         let replaced = mod_api::__private::listened(mod_api::HookId::DrawnText)
@@ -517,7 +541,9 @@ impl Game<'_> {
             display.last_progress = display.progress(partial as f32);
             let mut d = display.shown.blend(&display.from, display.last_progress);
             let position = display.previous.lerp(display.position, partial);
-            if d.text.is_empty() || !self.display_in_view(camera, position, &display.data, scale) {
+            if d.text.is_empty()
+                || !self.display_in_view(camera, position, &display.data, scale, view)
+            {
                 // Out of view: its glyphs stay cached for when it comes back.
                 continue;
             }
@@ -554,7 +580,8 @@ impl Game<'_> {
             // transformed bounds is Horizon's shortcut, true only while they draw where they
             // are: a pack's `core/text` may move them anywhere (GameUI puts its menus at
             // y = -200000 and its vertex shader pins them to the screen).
-            if text_display::no_culling(display.data.width, display.data.height)
+            if !view.skip_frustum
+                && text_display::no_culling(display.data.width, display.data.height)
                 && !self.gui.atlas.text_shaders.has_world()
             {
                 let (lo, hi) = cached.transformed_bounds(matrix);

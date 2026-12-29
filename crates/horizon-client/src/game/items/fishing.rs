@@ -1768,6 +1768,7 @@ impl Game<'_> {
         let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
         let s = 0.25;
+        let view = super::native_entity_renderers::views().get("minecraft:fishing_bobber");
         move |hook, out| {
             let Some(r) = sprite else { return };
             let p = if let Some(h) = hook {
@@ -1782,6 +1783,9 @@ impl Game<'_> {
                 };
                 p
             };
+            if view.too_far(camera, p) {
+                return;
+            }
             if !self.mod_entity_pre(camera, out, || {
                 let (id, previous, position) = match hook {
                     Some(h) => (h.id, h.previous, h.position),

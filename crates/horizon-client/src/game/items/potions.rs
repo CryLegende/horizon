@@ -2826,6 +2826,7 @@ impl Game<'_> {
         alpha: f64,
     ) -> impl FnMut(&ThrownPotion, &mut Vec<Vertex>) + '_ {
         let orientation = glam::Mat4::from_quat(self.camera_orientation());
+        let views = super::native_entity_renderers::views();
         move |t, out| {
             let previous = glam::DVec3::new(t.previous.x, t.previous.y, t.previous.z);
             let position = glam::DVec3::new(t.position.x, t.position.y, t.position.z);
@@ -2841,7 +2842,7 @@ impl Game<'_> {
                 alpha,
                 0.25,
                 0.25,
-                64.0,
+                views.get(t.kind).range(64.0),
                 0.0,
             ) {
                 return;

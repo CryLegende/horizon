@@ -271,6 +271,7 @@ impl Game<'_> {
             return Vec::new();
         }
         let mut tags = Vec::new();
+        let views = super::native_entity_renderers::views();
         if has_mob_candidates {
             let target = self.mob_hit().map(|(i, _, _)| self.mobs[i].id);
             // Asked once a frame: a mod loaded without this hook costs the tags nothing.
@@ -327,10 +328,14 @@ impl Game<'_> {
                     .distance_squared(camera);
                 // Match the model's renderer-specific box, not the tag anchor: the
                 // name must survive when only the entity's feet are in view.
+                let view = views.get(&m.kind.id);
+                if view.distance.is_some_and(|d| distance_sqr >= d * d) {
+                    continue;
+                }
                 let (lo, hi) = super::entity_culling::cull_box(m, alpha);
                 let inflate = glam::DVec3::splat(0.5);
                 if !name_tag_in_view(
-                    frustum,
+                    frustum.filter(|_| !view.skip_frustum),
                     distance_sqr,
                     (lo - camera - inflate).as_vec3(),
                     (hi - camera + inflate).as_vec3(),
@@ -481,6 +486,7 @@ impl Game<'_> {
         // Armor stands name themselves: an invisible one with a visible name
         // is a hologram (its model is skipped, its name tag is not).
         if has_stand_candidates {
+            let view = views.get("minecraft:armor_stand");
             for a in &self.armor_stands {
                 // The camera entity draws nothing, its name included, until the view detaches
                 // (F5): a server that films from an armor stand names it with what to show then.
@@ -499,6 +505,9 @@ impl Game<'_> {
                 let height = f64::from(a.box_size().1);
                 let distance_sqr = glam::DVec3::new(a.position.x, a.position.y, a.position.z)
                     .distance_squared(camera);
+                if view.distance.is_some_and(|d| distance_sqr >= d * d) {
+                    continue;
+                }
                 let position = a.render_position(alpha);
                 // Same dimensions and dragon-head growth as armor_stand_geometry.
                 let width = f64::from(a.box_size().0);
@@ -509,7 +518,7 @@ impl Game<'_> {
                 let half = glam::DVec3::new(width / 2.0 + grow, grow, width / 2.0 + grow);
                 let origin = super::entity_culling::at(position) - camera;
                 if !name_tag_in_view(
-                    frustum,
+                    frustum.filter(|_| !view.skip_frustum),
                     distance_sqr,
                     (origin - half).as_vec3(),
                     (origin + glam::DVec3::new(half.x, height + grow, half.z)).as_vec3(),
@@ -607,7 +616,9 @@ impl Game<'_> {
                 let (lo, hi) = frame.bounds();
                 let center =
                     glam::DVec3::from_array(std::array::from_fn(|a| (lo[a] + hi[a]) / 2.0));
-                if center.distance_squared(camera) < 64.0 * 64.0 {
+                if center.distance_squared(camera) < 64.0 * 64.0
+                    && !views.get(frame.kind()).too_far(camera, center)
+                {
                     let name_shown =
                         !self.ui.hide_gui && targeted_frame == Some(index) && name.is_some();
                     let mut visible = name_shown;
