@@ -49,9 +49,9 @@ pub(in crate::game) struct ViewedWorld {
     pub(in crate::game) world: World,
     pub(in crate::game) entities: ViewedEntities,
     /// The block entities of each column as its chunk packet carried them, with the data sent
-    /// since: what a travel into the level loads (`switch`). Mod block entities also live in
-    /// `world.block_entities` so viewed meshing snapshots them; the cache remains what travel
-    /// loads. A world that was the player's keeps its own in `world.block_entities` besides.
+    /// since: what a travel into the level loads (`switch`). The world also holds decoded
+    /// model data and the mod entities viewed meshing snapshots. A world that was the
+    /// player's keeps its own block entities there besides.
     pub(in crate::game) block_entities: FxHashMap<(i32, i32), Vec<BlockEntityInfo>>,
     /// The most columns it holds: the cap its `open` said, at most
     /// `viewed_levels::MAX_COLUMNS`, so that a server cannot fill the client's memory through
@@ -233,18 +233,31 @@ impl ViewedWorld {
         self.block_entity_data(placed, true, block_name, None);
     }
 
-    /// The mod block entity at `pos` in `self.world.block_entities`, which viewed meshing
-    /// snapshots: merged with `tag` when the kind resolves to the declared type on a valid block,
-    /// or created empty when `create` is true and none of that type is there.
-    pub(super) fn sync_mod_block_entity(
+    /// Decode visual data once on receipt. Other vanilla tags stay packed until travel.
+    /// The modded mesher needs the declared type even before its first update.
+    fn sync_viewed_block_entity(
         &mut self,
         pos: [i32; 3],
         block_name: &str,
         kind_name: Option<&str>,
         tag: &horizon_core::nbt::Tag,
-        create: bool,
     ) {
         let Some(declared) = horizon_client::block_entity_types::type_for(block_name) else {
+            if let Some(
+                name @ ("minecraft:sign"
+                | "minecraft:hanging_sign"
+                | "minecraft:skull"
+                | "minecraft:banner"
+                | "minecraft:end_gateway"),
+            ) = kind_name
+                && let horizon_core::nbt::Tag::Compound(fields) = tag
+                && !fields.is_empty()
+                && let Some(entity) =
+                    crate::game::Game::decode_remote_block_entity(pos, name, fields)
+                && entity.fits(block_name)
+            {
+                self.world.block_entities.insert(pos.into(), entity);
+            }
             return;
         };
         // A water cauldron's holder exists only once data of its declared type arrives, as in
@@ -281,7 +294,7 @@ impl ViewedWorld {
         if changed {
             self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
         }
-        if same_type || !create {
+        if same_type {
             return;
         }
         let fields = horizon_client::containers::ModBlockEntityFields {
@@ -297,9 +310,9 @@ impl ViewedWorld {
         self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
     }
 
-    /// Puts a resident column's cached mod block entities into `self.world.block_entities`, as
+    /// Puts a resident column's visual and mod block entities into `self.world.block_entities`, as
     /// the player's level loads them from its chunk packet.
-    pub(super) fn install_chunk_mod_block_entities(
+    pub(super) fn install_chunk_block_entities(
         &mut self,
         column: (i32, i32),
         facts: &horizon_client::blocks::BlockFacts,
@@ -323,7 +336,7 @@ impl ViewedWorld {
             let kind_name = builtin
                 .get("minecraft:block_entity_type")
                 .and_then(|ids| ids.name(info.kind));
-            self.sync_mod_block_entity(pos, block_name, kind_name, &info.tag, true);
+            self.sync_viewed_block_entity(pos, block_name, kind_name, &info.tag);
         }
     }
 
@@ -369,7 +382,7 @@ impl ViewedWorld {
             }
         };
         if accepted {
-            self.sync_mod_block_entity(p.pos, block_name, kind_name, &p.tag, true);
+            self.sync_viewed_block_entity(p.pos, block_name, kind_name, &p.tag);
         }
     }
 }

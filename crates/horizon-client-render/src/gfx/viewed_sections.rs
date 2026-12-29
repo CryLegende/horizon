@@ -26,6 +26,7 @@ pub struct ViewedFrame {
     pub nether_lighting: bool,
     pub game_time: i64,
     pub partial: f32,
+    /// Includes this level's block-entity models, expanded in the same camera space.
     pub entities: Vec<Vertex>,
 }
 
@@ -67,11 +68,12 @@ impl ViewedSections {
         // Edits can coalesce between frames. Removal, including a remesh to air, costs no
         // upload. A device short of memory can try again without asking the worker to remesh.
         self.changed.retain(|&key| {
-            sections.remove(key);
             let Some(mesh) = meshes.get(&key) else {
+                sections.remove(key);
                 return false;
             };
             if mesh.solid.is_empty() && mesh.translucent.is_empty() {
+                sections.remove(key);
                 return false;
             }
             if *room == 0 {

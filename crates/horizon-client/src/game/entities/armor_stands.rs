@@ -4,7 +4,7 @@
 //! the default pose, the hit wobble and humanoid armor layers.
 use super::entity::Entity;
 use super::{Game, InteractTarget};
-use horizon_assets::resource_source::ResourceSource;
+use horizon_assets::{item_model::LevelState, resource_source::ResourceSource};
 use horizon_client::{
     Result,
     cit::{Hand, Kind, Rule},
@@ -3105,7 +3105,21 @@ impl Game<'_> {
         far: bool,
         // The parts a mod's `render_living_pre` hid.
         hidden: &HiddenParts,
+        skin: Option<&mut horizon_client::mobs::skin::Skin>,
+        out: &mut Vec<Vertex>,
+    ) -> (usize, usize) {
+        self.armor_stand_vertices_at(a, base, packed, far, hidden, skin, None, out)
+    }
+
+    pub(super) fn armor_stand_vertices_at(
+        &self,
+        a: &ArmorStand,
+        base: glam::Mat4,
+        packed: u32,
+        far: bool,
+        hidden: &HiddenParts,
         mut skin: Option<&mut horizon_client::mobs::skin::Skin>,
+        viewed: Option<(&LevelState, bool)>,
         out: &mut Vec<Vertex>,
     ) -> (usize, usize) {
         use horizon_client::mobs::render::part_matrix;
@@ -3128,6 +3142,7 @@ impl Game<'_> {
                 packed,
                 far,
                 skin.as_deref_mut(),
+                viewed,
                 out,
             );
         }
@@ -3221,7 +3236,7 @@ impl Game<'_> {
                 let i = STAND_ANCHORS.iter().position(|&n| n == name)?;
                 kept.anchors[i].map(|m| place * m)
             };
-            self.armor_stand_items(a, &anchor, packed, far, Some(&mut *skin), out);
+            self.armor_stand_items(a, &anchor, packed, far, Some(&mut *skin), None, out);
         }
         skin.replay(armor, at);
         if kept.wings {
@@ -4083,9 +4098,12 @@ impl Game<'_> {
         light: u32,
         far: bool,
         mut skin: Option<&mut horizon_client::mobs::skin::Skin>,
+        viewed: Option<(&LevelState, bool)>,
         out: &mut Vec<Vertex>,
     ) {
-        let lights = horizon_client::block_entity_render::diffuse_lights(self.nether_lighting());
+        let nether = viewed.map_or_else(|| self.nether_lighting(), |(_, nether)| nether);
+        let level = viewed.map(|(level, _)| level);
+        let lights = horizon_client::block_entity_render::diffuse_lights(nether);
         let mut submit = |state: &horizon_client::item_render::ItemRenderState,
                           pose: glam::Mat4,
                           out: &mut Vec<Vertex>| {
@@ -4093,7 +4111,7 @@ impl Game<'_> {
                 .as_deref_mut()
                 .is_some_and(|skin| self.skin_item(state, pose, light, lights, skin));
             if !on_gpu {
-                self.submit_item_world(state, pose, light, out);
+                self.submit_item_lit(state, pose, light, lights, out);
             }
         };
         use horizon_assets::item_model::DisplayContext;
@@ -4129,11 +4147,8 @@ impl Game<'_> {
                 ));
             let seed = a.id as i32 + if left { 1 } else { 2 };
             // OptiFine CIT `hand=off` rules: slot 1 is the off hand.
-            let state = if left {
-                self.resolve_item_in_hand(stack, context, Some(&owner), seed, Hand::Off)
-            } else {
-                self.resolve_item(stack, context, Some(&owner), seed)
-            };
+            let hand = if left { Hand::Off } else { Hand::Main };
+            let state = self.resolve_item_at(stack, context, Some(&owner), seed, hand, level);
             submit(&state, pose, out);
         }
         // `CustomHeadLayer`: a worn skull draws the skull model.
@@ -4156,9 +4171,7 @@ impl Game<'_> {
             let mut sink = horizon_client::item_render::WorldSink {
                 out,
                 light,
-                lights: Some(horizon_client::block_entity_render::diffuse_lights(
-                    self.nether_lighting(),
-                )),
+                lights: Some(lights),
                 glint: self.glint(),
                 tier: 0,
                 core: self.gui.atlas.core_models(),
@@ -4186,8 +4199,14 @@ impl Game<'_> {
                 * glam::Mat4::from_rotation_y(std::f32::consts::PI)
                 * glam::Mat4::from_scale(glam::Vec3::new(0.625, -0.625, -0.625));
             // `updateForLiving`: seeded by the entity id plus HEAD's ordinal.
-            let state =
-                self.resolve_item(stack, DisplayContext::Head, Some(&owner), a.id as i32 + 5);
+            let state = self.resolve_item_at(
+                stack,
+                DisplayContext::Head,
+                Some(&owner),
+                a.id as i32 + 5,
+                Hand::Main,
+                level,
+            );
             submit(&state, pose, out);
         }
     }

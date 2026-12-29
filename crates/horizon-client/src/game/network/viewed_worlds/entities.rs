@@ -21,9 +21,9 @@ pub(in crate::game) const MAX_TABLE: usize = 256;
 
 /// One entity of a viewed level, as its packets left it.
 pub(in crate::game) struct ViewedEntity {
-    /// Only built for a visible mob or vehicle. Replaced when its tables change.
-    pub(super) model: std::sync::OnceLock<super::entity_draw::Model>,
-    pub(super) ticks: u32,
+    /// Only built for a visible mob or vehicle. Packet deltas update it in place.
+    pub(super) model: std::cell::OnceCell<std::cell::RefCell<super::entity_draw::CachedModel>>,
+    pub(super) ticks: std::cell::Cell<u32>,
     pub(in crate::game) uuid: u128,
     /// Its type's id in the `minecraft:entity_type` registry.
     pub(in crate::game) kind: i32,
@@ -84,7 +84,7 @@ impl ViewedEntities {
                     p.id,
                     ViewedEntity {
                         model: Default::default(),
-                        ticks: 0,
+                        ticks: Default::default(),
                         uuid: p.uuid,
                         kind: p.kind,
                         data: p.data,
@@ -159,15 +159,19 @@ impl ViewedEntities {
             }
             C::SetEntityData(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
-                    e.model.take();
                     for (index, serializer, value) in p.values {
+                        if let Some(model) = e.model.get_mut() {
+                            model.get_mut().changed(index);
+                        }
                         e.values.insert(index, (serializer, value));
                     }
                 }
             }
             C::SetEquipment(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
-                    e.model.take();
+                    if let Some(model) = e.model.get_mut() {
+                        model.get_mut().equipment = true;
+                    }
                     e.equipment.extend(p.slots);
                 }
             }
@@ -175,7 +179,6 @@ impl ViewedEntities {
             // modifiers.
             C::UpdateAttributes(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
-                    e.model.take();
                     for a in p.values {
                         keep(&mut e.attributes, a, |b| b.attribute)?;
                     }

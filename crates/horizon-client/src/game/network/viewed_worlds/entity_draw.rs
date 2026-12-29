@@ -18,14 +18,15 @@ use crate::game::{
     villager_client, wire_entity_id_to_u32,
 };
 use glam::{DVec3, Mat4};
-use horizon_assets::item_model::DisplayContext;
+use horizon_assets::item_model::{DisplayContext, LevelState};
 use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
     camera,
+    cit::Hand,
     entities::{ArmorStand, ExperienceOrb, Painting},
     item_render,
     mesher::Vertex,
-    mobs::{Mob, render},
+    mobs::{Mob, Species, farm, render},
 };
 use horizon_client_render::render_views::WorldView;
 use horizon_core::geometry::Vec3;
@@ -33,16 +34,98 @@ use horizon_protocol::entity_data::Value;
 
 /// There can be eight different cameras, each seeing thousands of entities in a single
 /// column. Bound the scratch geometry per camera and give nearby models first use of it.
-const MAX_VERTICES: usize = 16 * 1024 * 1024 / size_of::<Vertex>();
+pub(super) const MAX_VERTICES: usize = 16 * 1024 * 1024 / size_of::<Vertex>();
 
 fn vec3([x, y, z]: [f64; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-pub(super) enum Model {
+enum Model {
     Mob(Box<Mob>),
     Boat(Box<Boat>),
     Cart(Box<Minecart>),
+}
+
+/// The entity tables keep the latest values. Only reapply changed indices: replaying a
+/// whole table would restart a cart's wobble whenever an unrelated value changes.
+pub(super) struct CachedModel {
+    model: Model,
+    changed: Vec<u8>,
+    pub(super) equipment: bool,
+}
+
+impl CachedModel {
+    pub(super) fn changed(&mut self, index: u8) {
+        if let Err(i) = self.changed.binary_search(&index) {
+            self.changed.insert(i, index);
+        }
+    }
+
+    fn update(&mut self, game: &Game<'_>, level: &ViewedWorld, e: &ViewedEntity) {
+        let metadata = !self.changed.is_empty();
+        if !metadata && !self.equipment {
+            return;
+        }
+        let changes = self.changed.drain(..).map(|i| (i, &e.values[&i]));
+        match &mut self.model {
+            Model::Mob(m) => {
+                if metadata && let Some(r) = &game.remote {
+                    let values: Vec<_> = changes.map(|(i, (s, v))| (i, *s, v.clone())).collect();
+                    let _ = villager_client::receive(
+                        m,
+                        &values,
+                        &r.builtin,
+                        r.entity_id,
+                        &r.professions,
+                    );
+                    remote_mob_data::apply_registry_data(
+                        m,
+                        &values,
+                        &r.registries,
+                        level.world.game_time,
+                    );
+                }
+                if self.equipment {
+                    for (&slot, item) in &e.equipment {
+                        m.set_equipment_stack(slot.into(), game.to_stack(item));
+                    }
+                }
+            }
+            Model::Boat(b) => {
+                for (i, (_, value)) in changes {
+                    boat_value(b, i, value);
+                }
+            }
+            Model::Cart(c) => {
+                for (i, (_, value)) in changes {
+                    cart_value(c, i, value, game.pack.assets.registry);
+                }
+            }
+        }
+        self.equipment = false;
+    }
+}
+
+impl ViewedEntity {
+    fn model(
+        &self,
+        game: &Game<'_>,
+        level: &ViewedWorld,
+        init: impl FnOnce() -> Model,
+    ) -> std::cell::RefMut<'_, Model> {
+        let cache = self.model.get_or_init(|| {
+            let mut changed: Vec<_> = self.values.keys().copied().collect();
+            changed.sort_unstable();
+            std::cell::RefCell::new(CachedModel {
+                model: init(),
+                changed,
+                equipment: true,
+            })
+        });
+        let mut model = cache.borrow_mut();
+        model.update(game, level, self);
+        std::cell::RefMut::map(model, |m| &mut m.model)
+    }
 }
 
 impl ViewedEntities {
@@ -54,19 +137,30 @@ impl ViewedEntities {
 }
 
 impl ViewedWorlds {
-    pub(in crate::game) fn tick_entities(&mut self) {
+    pub(in crate::game) fn tick_entities(&self, game: &Game<'_>) {
         if self.wanted.is_empty() {
             return;
         }
-        for (_, level) in self.worlds.values_mut() {
+        for (_, level) in self.worlds.values() {
             if !self.wanted.contains(&level.key) {
                 continue;
             }
-            for e in level.entities.entities.values_mut() {
-                e.ticks = e.ticks.wrapping_add(1);
-                let m = match e.model.get_mut() {
-                    Some(Model::Mob(m)) => m,
-                    Some(Model::Boat(b)) => {
+            let mut scene = game.mob_world_base_without_teams(&[]);
+            scene.world = &level.world;
+            for e in level.entities.entities.values() {
+                e.ticks.set(e.ticks.get().wrapping_add(1));
+                let Some(cache) = e.model.get() else { continue };
+                // A later position packet can move a cached mob outside the range
+                // where the fluid scan's block coordinates are representable.
+                let at = DVec3::from_array(e.position);
+                if !at.is_finite() || at.abs().max_element() > 1_000_000_000.0 {
+                    continue;
+                }
+                let mut cached = cache.borrow_mut();
+                cached.update(game, level, e);
+                let m = match &mut cached.model {
+                    Model::Mob(m) => m,
+                    Model::Boat(b) => {
                         b.previous = b.position;
                         b.position = vec3(e.position);
                         b.previous_yaw = b.yaw;
@@ -82,17 +176,23 @@ impl ViewedWorlds {
                         b.tick_bubble_wobble();
                         continue;
                     }
-                    Some(Model::Cart(c)) => {
+                    Model::Cart(c) => {
                         c.previous = c.position;
                         c.position = vec3(e.position);
                         c.previous_yaw = c.yaw;
                         c.yaw = e.rotation.0;
+                        c.previous_pitch = c.pitch;
                         c.pitch = e.rotation.1;
+                        if c.hurt_time > 0 {
+                            c.hurt_time -= 1;
+                        }
+                        if c.damage > 0.0 {
+                            c.damage -= 1.0;
+                        }
                         continue;
                     }
-                    None => continue,
                 };
-                m.age = e.ticks;
+                m.age = e.ticks.get();
                 m.previous = m.position;
                 m.previous_yaw = m.yaw;
                 m.previous_body_yaw = m.body_yaw;
@@ -104,6 +204,10 @@ impl ViewedWorlds {
                 m.velocity = vec3(e.velocity);
                 (m.yaw, m.head_pitch, m.head_yaw) = e.rotation;
                 m.on_ground = e.on_ground;
+                m.fluids = scene.fluids(m.bounds(), m.eye_y());
+                if m.species() == Species::Chicken {
+                    farm::chicken_flap(m);
+                }
                 m.body_rotation_tick();
                 remote::walk_animation(m);
                 if render::avatar(m) {
@@ -121,6 +225,7 @@ impl Game<'_> {
         view: &WorldView,
         partial: f32,
         far: f32,
+        items: &LevelState,
     ) -> Vec<Vertex> {
         let mut out = Vec::new();
         let Some(r) = &self.remote else { return out };
@@ -156,6 +261,7 @@ impl Game<'_> {
                 .get(name)
                 .map(|r| [r.u0, r.v0, r.u1, r.v1])
         };
+        let mut fluid_scene = None;
         for (_, id, e, relative, scale) in visible {
             let Some(kind) = types.name(e.kind) else {
                 continue;
@@ -168,54 +274,45 @@ impl Game<'_> {
             };
             let id = wire_entity_id_to_u32(id);
             if let Some(ty) = ty {
-                let Model::Mob(mob) = e.model.get_or_init(|| {
+                let first = e.model.get().is_none();
+                let mut model = e.model(self, level, || {
                     let mut m = Box::new(Mob::new_remote(id, ty, vec3(e.position), e.rotation.2));
                     remote_mob_data::client_defaults(&mut m);
                     (m.yaw, m.previous_yaw) = (e.rotation.0, e.rotation.0);
                     (m.head_pitch, m.previous_head_pitch) = (e.rotation.1, e.rotation.1);
                     m.on_ground = e.on_ground;
                     m.velocity = vec3(e.velocity);
-                    m.age = e.ticks;
+                    m.age = e.ticks.get();
                     m.persistent = true;
-                    if kind == "minecraft:player" {
-                        // Only skins already resident. Drawing a view never fetches a profile.
-                        let (skin, slim) = r
-                            .viewed_skin(e.uuid)
-                            .filter(|(s, _)| atlas(s).is_some())
-                            .unwrap_or_else(|| {
-                                let key = horizon_client::tab_list::default_skin(e.uuid);
-                                (key, key.contains("/slim/"))
-                            });
-                        m.skin = Some(skin.to_owned());
-                        m.slim = slim;
-                    }
-                    let mut values: Vec<_> = e
-                        .values
-                        .iter()
-                        .map(|(&i, (s, v))| (i, *s, v.clone()))
-                        .collect();
-                    values.sort_unstable_by_key(|v| v.0);
-                    let _ = villager_client::receive(
-                        &mut m,
-                        &values,
-                        &r.builtin,
-                        r.entity_id,
-                        &r.professions,
-                    );
-                    remote_mob_data::apply_registry_data(
-                        &mut m,
-                        &values,
-                        &r.registries,
-                        level.world.game_time,
-                    );
-                    m.extra.model_scale = scale;
-                    for (&slot, item) in &e.equipment {
-                        m.set_equipment_stack(slot.into(), self.to_stack(item));
-                    }
                     Model::Mob(m)
-                }) else {
+                });
+                let Model::Mob(mob) = &mut *model else {
                     continue;
                 };
+                mob.extra.model_scale = scale;
+                if first {
+                    // Includes the first view of a stationary aquatic mob before its first tick.
+                    let scene = fluid_scene.get_or_insert_with(|| {
+                        let mut scene = self.mob_world_base_without_teams(&[]);
+                        scene.world = &level.world;
+                        scene
+                    });
+                    mob.fluids = scene.fluids(mob.bounds(), mob.eye_y());
+                }
+                if kind == "minecraft:player" {
+                    // Uploads and evictions happen independently of entity packets.
+                    let (skin, slim) = r
+                        .viewed_skin(e.uuid)
+                        .filter(|(s, _)| atlas(s).is_some())
+                        .unwrap_or_else(|| {
+                            let key = horizon_client::tab_list::default_skin(e.uuid);
+                            (key, key.contains("/slim/"))
+                        });
+                    if mob.skin.as_deref() != Some(skin) {
+                        mob.skin = Some(skin.to_owned());
+                    }
+                    mob.slim = slim;
+                }
                 let packed = Self::mob_packed_light_in(&level.world, mob, partial.into());
                 let worn = self.mob_armor_layers(mob);
                 let armor = if render::avatar(mob) {
@@ -242,6 +339,7 @@ impl Game<'_> {
                     scale,
                     partial,
                     level,
+                    items,
                     view,
                 };
                 self.viewed_object_geometry(kind, object, &mut out);
@@ -262,6 +360,7 @@ impl Game<'_> {
             scale,
             partial,
             level,
+            items,
             view,
         } = object;
         let world = &level.world;
@@ -284,7 +383,16 @@ impl Game<'_> {
                 let packed = a.render_light(world.light(x, y, z));
                 let base = Mat4::from_translation(relative)
                     * stand_pose(&a, world.game_time, partial.into());
-                self.armor_stand_vertices(&a, base, packed, false, &Default::default(), None, out);
+                self.armor_stand_vertices_at(
+                    &a,
+                    base,
+                    packed,
+                    false,
+                    &Default::default(),
+                    None,
+                    Some((items, level.nether_shading)),
+                    out,
+                );
             }
             "minecraft:experience_orb" => {
                 let Some(&sprite) = self
@@ -300,7 +408,7 @@ impl Game<'_> {
                     _ => 1,
                 };
                 let mut orb = ExperienceOrb::new(id, at, Vec3::ZERO, amount);
-                orb.age = e.ticks as i32;
+                orb.age = e.ticks.get() as i32;
                 let packed = orb.render_light(i32::from(probe(orb.light_probe_y())));
                 let rotation =
                     camera::view_matrix_rolled(view.yaw, view.pitch, view.roll).transpose();
@@ -377,7 +485,14 @@ impl Game<'_> {
                     self.viewed_frame_vertices(origin, facing, glow, map, light, out);
                 }
                 if let Some(item) = item {
-                    let state = self.resolve_item(&item, DisplayContext::Fixed, None, id as i32);
+                    let state = self.resolve_item_at(
+                        &item,
+                        DisplayContext::Fixed,
+                        None,
+                        id as i32,
+                        Hand::Main,
+                        Some(items),
+                    );
                     let packed = vertex_light(if glow { 0xFF } else { light });
                     self.submit_item_lit(
                         &state,
@@ -395,9 +510,16 @@ impl Game<'_> {
                 let Some(stack) = self.to_stack(stack) else {
                     return;
                 };
-                let state = self.resolve_item(&stack, DisplayContext::Ground, None, id as i32);
+                let state = self.resolve_item_at(
+                    &stack,
+                    DisplayContext::Ground,
+                    None,
+                    id as i32,
+                    Hand::Main,
+                    Some(items),
+                );
                 let (lo, hi) = state.bounding_box();
-                let age = e.ticks as f32 + partial;
+                let age = e.ticks.get() as f32 + partial;
                 let phase = (e.uuid as u16) as f32 * (std::f32::consts::TAU / 65536.0);
                 let bob = (age / 10.0 + phase).sin() * 0.1 + 0.1;
                 let pose = Mat4::from_translation(relative + glam::Vec3::Y * (bob - lo.y + 0.0625))
@@ -436,15 +558,13 @@ impl Game<'_> {
             }
             _ => {
                 if let Some((wood, chest)) = any_boat_wood(kind) {
-                    let Model::Boat(b) = e.model.get_or_init(|| {
+                    let model = e.model(self, level, || {
                         let mut b = Box::new(Boat::new(id, wood.into(), at, e.rotation.0));
                         b.chest = chest;
                         b.paddle_controller = !e.passengers.is_empty();
-                        for (&index, (_, v)) in &e.values {
-                            boat_value(&mut b, index, v);
-                        }
                         Model::Boat(b)
-                    }) else {
+                    });
+                    let Model::Boat(b) = &*model else {
                         return;
                     };
                     self.boat_drawer(view.camera, partial.into())(
@@ -461,15 +581,13 @@ impl Game<'_> {
                     let Some(r) = self.gui.atlas.sprites.get("entity/minecart/minecart") else {
                         return;
                     };
-                    let Model::Cart(c) = e.model.get_or_init(|| {
+                    let cached = e.model(self, level, || {
                         let mut c = Box::new(Minecart::new(id, cart, at));
                         (c.yaw, c.previous_yaw, c.pitch) =
                             (e.rotation.0, e.rotation.0, e.rotation.1);
-                        for (&index, (_, v)) in &e.values {
-                            cart_value(&mut c, index, v, self.pack.assets.registry);
-                        }
                         Model::Cart(c)
-                    }) else {
+                    });
+                    let Model::Cart(c) = &*cached else {
                         return;
                     };
                     let p = position(c.previous).lerp(position(c.position), partial.into())
@@ -499,5 +617,6 @@ struct ViewedObject<'a> {
     scale: f32,
     partial: f32,
     level: &'a ViewedWorld,
+    items: &'a LevelState,
     view: &'a WorldView,
 }

@@ -497,17 +497,20 @@ impl Game<'_> {
             game_time: self.world.game_time,
             sun_angle: sky.sun_angle,
             moon_phase: self.dimension_type().moon_phase(self.world.day_time) as i32,
-            respawn: self.spawn.map(|s| GlobalPos {
-                dimension: self
-                    .remote
-                    .as_ref()
-                    .and_then(|r| r.spawn_dimension.clone())
-                    .unwrap_or_else(|| "minecraft:overworld".to_owned()),
-                pos: [s.x.floor() as i32, s.y.floor() as i32, s.z.floor() as i32],
-            }),
+            respawn: self.item_respawn(),
             runs_normally: true,
             alias: self.world.chunks.alias().clone(),
         }
+    }
+    pub(super) fn item_respawn(&self) -> Option<GlobalPos> {
+        self.spawn.map(|s| GlobalPos {
+            dimension: self
+                .remote
+                .as_ref()
+                .and_then(|r| r.spawn_dimension.clone())
+                .unwrap_or_else(|| "minecraft:overworld".to_owned()),
+            pos: [s.x.floor() as i32, s.y.floor() as i32, s.z.floor() as i32],
+        })
     }
     /// The local player as `ItemOwner`; `stack` is the stack drawn, to tell
     /// whether it is the one in use.
@@ -583,6 +586,18 @@ impl Game<'_> {
         seed: i32,
         hand: CitHand,
     ) -> ItemRenderState {
+        self.resolve_item_at(stack, display, owner, seed, hand, None)
+    }
+    /// Explicit item state for another level. A static model is independent of its level.
+    pub(super) fn resolve_item_at(
+        &self,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner: Option<&OwnerState>,
+        seed: i32,
+        hand: CitHand,
+        level: Option<&LevelState>,
+    ) -> ItemRenderState {
         let renderer = &self.pack.item_renderer;
         if let Some(cached) = renderer.resolve_static_stack(stack, display) {
             let mut state = cached.state.clone();
@@ -592,7 +607,7 @@ impl Game<'_> {
             state.hdr_light = hdr_light;
             return state;
         }
-        self.resolve_item_uncached_into(stack, display, owner, seed, hand, Vec::new())
+        self.resolve_item_uncached_at(stack, display, owner, seed, hand, level, Vec::new())
     }
     /// Full uncached item resolution (never touches `static_cache`, safe to call while holding a
     /// [`item_render::StaticDisplayCache`] guard), reusing the allocation of `layers`.
@@ -603,6 +618,18 @@ impl Game<'_> {
         owner: Option<&OwnerState>,
         seed: i32,
         hand: CitHand,
+        layers: Vec<item_render::LayerRender>,
+    ) -> ItemRenderState {
+        self.resolve_item_uncached_at(stack, display, owner, seed, hand, None, layers)
+    }
+    fn resolve_item_uncached_at(
+        &self,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner: Option<&OwnerState>,
+        seed: i32,
+        hand: CitHand,
+        level: Option<&LevelState>,
         layers: Vec<item_render::LayerRender>,
     ) -> ItemRenderState {
         let renderer = &self.pack.item_renderer;
@@ -621,7 +648,7 @@ impl Game<'_> {
         });
         let stack_view = item_render::stack_view_shared(stack);
         let env = self.item_env();
-        let mut state = self.with_item_level(|level| {
+        let resolve = |level: &LevelState| {
             renderer.resolve_with_rule_into(
                 &stack_view,
                 display,
@@ -632,7 +659,11 @@ impl Game<'_> {
                 rule,
                 layers,
             )
-        });
+        };
+        let mut state = match level {
+            Some(level) => resolve(level),
+            None => self.with_item_level(resolve),
+        };
         if let Some(glint) = glint {
             // The pack's enchantment rules replace vanilla's glint unless one keeps it, so far
             // only in the GUI, where their own layers draw: held, dropped and framed items keep

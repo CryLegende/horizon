@@ -264,7 +264,7 @@ impl Game<'_> {
                     };
                     world.apply(packet)?;
                     if let Some(column) = chunk_column {
-                        world.install_chunk_mod_block_entities(column, facts, builtin);
+                        world.install_chunk_block_entities(column, facts, builtin);
                     }
                 }
                 Ok(())

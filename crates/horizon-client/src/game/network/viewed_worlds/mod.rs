@@ -12,6 +12,7 @@
 //! and the server opens again what it still views. A level a world view names is meshed into a
 //! set of its own (`meshing`). Its terrain, sky, fog and entities appear only in the world
 //! views that name it (`draw`).
+mod block_draw;
 mod draw;
 mod entities;
 mod entity_draw;

@@ -220,6 +220,23 @@ impl Game<'_> {
         } else {
             f64::from(self.pack.polytone_colors.env.horizon_height)
         };
+        let items = horizon_assets::item_model::LevelState {
+            dimension: level.level.clone(),
+            game_time: world.game_time,
+            sun_angle: sky.sun_angle,
+            moon_phase: facts.moon_phase(world.day_time) as i32,
+            respawn: self.item_respawn(),
+            runs_normally: true,
+            alias: world.chunks.alias().clone(),
+        };
+        let mut entities = self.viewed_entity_geometry(level, view, partial, far, &items);
+        if let Some(sections) = self
+            .remote
+            .as_ref()
+            .and_then(|r| r.viewed.meshing.as_ref()?.sections(level.id))
+        {
+            self.viewed_block_geometry(level, sections, view, partial, far, &mut entities);
+        }
         ViewedFrame {
             sky,
             fog,
@@ -229,7 +246,7 @@ impl Game<'_> {
             nether_lighting: level.nether_shading,
             game_time: world.game_time,
             partial,
-            entities: self.viewed_entity_geometry(level, view, partial, far),
+            entities,
         }
     }
 }
@@ -315,6 +332,21 @@ mod tests {
                     .zip(other)
                     .all(|(a, b)| (a.pos[0] - b.pos[0] - 1.0).abs() < 1e-4)
             );
+            // Hide and reveal a walking entity between ticks. Redrawing that instant
+            // must retain the interpolated position and the same leg pose.
+            let step = C::MoveEntityPos(play::MoveEntityPos(play::MoveEntity {
+                id: 31,
+                delta: Some(play::VecDelta::Linear([1024, 0, 0])),
+                rotation: None,
+                on_ground: true,
+            }));
+            game.handle_packet(run(0, &[step])).unwrap();
+            let viewed = &mut game.remote.as_mut().unwrap().viewed;
+            let key = viewed.get(0).unwrap().key;
+            viewed.wanted.insert(key);
+            game.remote.as_ref().unwrap().viewed.tick_entities(game);
+            let walking = draw(game, 8.5);
+            assert!(!walking.is_empty());
             let visibility = |flags| {
                 C::SetEntityData(play::SetEntityData {
                     id: 31,
@@ -324,7 +356,9 @@ mod tests {
             game.handle_packet(run(0, &[visibility(0x20)])).unwrap();
             assert!(draw(game, 8.5).is_empty());
             game.handle_packet(run(0, &[visibility(0)])).unwrap();
-            assert!(!draw(game, 8.5).is_empty());
+            let revealed = draw(game, 8.5);
+            assert_eq!(walking.len(), revealed.len());
+            assert!(walking.iter().zip(revealed).all(|(a, b)| a.pos == b.pos));
             game.handle_packet(run(
                 0,
                 &[C::RemoveEntities(play::RemoveEntities { ids: vec![31] })],
@@ -336,6 +370,59 @@ mod tests {
             assert_eq!(&*pig.kind.id, "minecraft:pig");
             assert_eq!(pig.position.x, 40.0);
             assert!(!pig.is_invisible());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn viewed_chest_draws_without_terrain_and_disappears_when_removed() {
+        let name = "game::viewed_worlds::draw::tests::viewed_chest_draws_without_terrain_and_disappears_when_removed";
+        if run_fresh_cases(name, "HORIZON_VIEWED_CHEST_CHILD", &["chest"]) {
+            return;
+        }
+        with_client_game(|game| {
+            login(game);
+            game.handle_packet(open(0, "test:void")).unwrap();
+            let pos = [8, 70, 8];
+            let chest = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:chest")
+                .unwrap();
+            let update = |state| C::BlockUpdate(play::BlockUpdate { pos, state });
+            game.handle_packet(run(0, &[layered(0, 0, 0), update(chest.0 as i32)]))
+                .unwrap();
+            let mut mesh = horizon_client::mesher::SectionMesh::default();
+            mesh.block_entities.push((pos, chest.0));
+            let view = WorldView::new(
+                1,
+                glam::DVec3::new(8.5, 70.5, 4.5),
+                0.0,
+                0.0,
+                70.0,
+                [320, 192],
+            );
+            let draw = |game: &Game<'_>| {
+                let level = game.remote.as_ref().unwrap().viewed.get(0).unwrap();
+                let section = (0, (pos[1] - level.world.shape.min_y) >> 4, 0);
+                let mut out = Vec::new();
+                game.viewed_block_geometry(
+                    level,
+                    std::iter::once((section, &mesh)),
+                    &view,
+                    0.5,
+                    256.0,
+                    &mut out,
+                );
+                out
+            };
+            let vertices = draw(game);
+            assert!(!vertices.is_empty());
+            assert!(vertices.iter().all(|v| v.pos[2] > 3.0 && v.pos[2] < 5.0));
+            // The old mesh can linger while the worker rebuilds the section.
+            game.handle_packet(run(0, &[update(0)])).unwrap();
+            assert!(draw(game).is_empty());
         });
     }
 
