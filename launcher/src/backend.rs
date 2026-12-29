@@ -3595,6 +3595,11 @@ fn start_crash_action_with_env<S: AsRef<str>>(
             var_name,
         });
     }
+    let active = crate::instances::settings_directory(run_home).ok()?;
+    // The automatic recovery must never write into the other profile.
+    let run_home = active.as_path();
+    let game = crate::instances::settings_directory(game_home).ok()?;
+    let game_home = game.as_path();
     match configured_api(run_home) {
         ConfiguredApi::Manual { source, api, label } => {
             if os == "macos" {
@@ -7582,6 +7587,39 @@ pub fn {f}("
         // The next crash (OpenGL had no GPU either and Vulkan ran again) leaves it: no loop.
         assert_eq!(switch_from_auto(&home, api), Ok(false));
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn start_crash_recovery_changes_only_the_active_settings_profile() {
+        use horizon_platform::mod_package::settings_profile::{Mode, Profiles};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let profiles = Profiles {
+            primary: Mode::Modded,
+            separate: true,
+            active: Some(Mode::Vanilla),
+        };
+        let active = profiles.directory(home);
+        fs::create_dir(&active).unwrap();
+        profiles.save(home).unwrap();
+        fs::write(home.join(GRAPHICS_FILE), "graphicsApi:vulkan\n").unwrap();
+        fs::write(active.join(GRAPHICS_FILE), "graphicsApi:auto\n").unwrap();
+        let vk_log = [
+            "Horizon renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
+            "Horizon renderer: creating the pipelines",
+        ];
+        assert!(matches!(
+            start_crash_action_with_env(vk_log, "linux", home, home, "", None, false),
+            Some(StartCrashAction::Switched { .. })
+        ));
+        assert_eq!(
+            fs::read_to_string(active.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:opengl\n"
+        );
+        assert_eq!(
+            fs::read_to_string(home.join(GRAPHICS_FILE)).unwrap(),
+            "graphicsApi:vulkan\n"
+        );
     }
 
     #[test]

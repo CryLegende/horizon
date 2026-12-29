@@ -13,6 +13,10 @@ use horizon_client::{
 use serde_json::{Value, json};
 use winit::{event::MouseButton, keyboard::KeyCode, window::Fullscreen};
 
+#[cfg(feature = "horizon-extras")]
+#[path = "options/profiles.rs"]
+pub(super) mod profiles;
+
 /// `CommonLinks.ACCESSIBILITY_HELP`, the Accessibility page's footer link.
 pub(super) const ACCESSIBILITY_HELP_LINK: &str = "https://aka.ms/MinecraftJavaAccessibility";
 
@@ -247,14 +251,13 @@ impl Game<'_> {
             "file": horizon_client::graphics::FILE,
         }))
     }
-    /// This player's `options.txt`: in the game folder, or in `--player-dir` when several
-    /// players share one (`logging::set_player_dir`).
+    /// This player's `options.txt`, respecting their profile and `--player-dir`.
     pub(super) fn options_path() -> std::path::PathBuf {
         // Splitscreen's second player has its own options (`split::options_path`).
         if let Some(path) = super::split::options_path() {
             return path;
         }
-        horizon_client::logging::player_dir().join("options.txt")
+        horizon_client::settings::profile::directory().join("options.txt")
     }
     /// This player's `horizon-touch.json`: beside `options.txt`.
     pub(super) fn touch_settings_path() -> std::path::PathBuf {

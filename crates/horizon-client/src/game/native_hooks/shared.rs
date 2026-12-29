@@ -3227,7 +3227,10 @@ impl Game<'_> {
             .join(mod_id)
     }
     pub(super) fn mod_data_root() -> PathBuf {
-        Self::game_dir()
+        // Only registered preferences move. The mods' config files and
+        // bulk data still belong to the instance or the save.
+        horizon_client::settings::profile::alternate_directory()
+            .map_or_else(Self::game_dir, std::path::Path::to_path_buf)
             .join(mod_list::DIR)
             .join(".horizon-mod-data")
     }

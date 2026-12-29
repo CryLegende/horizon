@@ -44,6 +44,26 @@ Extras' keys (the sort key) are Horizon settings stored in that file and bound o
 the Extras page, not in vanilla's Key Binds screen: Horizon has no Horizon category
 in Controls, and adding one would put a non-vanilla mapping into `options.txt`.
 
+### Settings profiles
+
+Under **Options → Horizon Settings... → Extras... → Settings profiles**, turn on
+**Separate settings for mods** to switch profiles at startup. **Active profile**
+shows the settings in use for this session. With the switch off (the default),
+all starts use the original **Shared** settings.
+
+**Modded** applies when an external content, development, WebAssembly or native
+mod is selected at startup. Built-in mods alone use **Vanilla**. The setup in
+use when you first turn this on keeps its files. The other starts with defaults
+in `horizon-settings-vanilla/` or `horizon-settings-modded/` beside the original
+`options.txt`. Each has its own video, performance, HUD, pack selection, shader options, controls,
+mod bindings and registered mod settings. The launcher edits the last active
+profile's pack selection. Changing mods or turning the switch off takes effect
+for profiles on the next launch. Turning it back on restores both sets.
+
+Worlds, installed packs and mods, mod switches and loader limits, instance and
+world data, and privacy choices stay shared. With `--player-dir`, each player
+chooses separately. The choice is saved in `horizon-settings-profiles.json`.
+
 ## The extras
 
 ### Spyglass look at the poles (`spyglassPolarLook`, default off)

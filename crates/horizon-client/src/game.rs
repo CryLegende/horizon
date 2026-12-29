@@ -13377,6 +13377,17 @@ pub(crate) fn run_with(
         }
         return Err(error.into());
     }
+    // Select packages before the settings directory. A live mod switch takes
+    // effect immediately but must never redirect a save mid-session.
+    let game_dir = std::env::current_dir()?;
+    let mods = horizon_client::mod_list::ModList::load(&game_dir);
+    let disabled = mods.effective_disabled(&options.mods.native);
+    options.mods.capture_code_switches(&disabled);
+    options.mods.select(&game_dir, &mods.enabled);
+    #[cfg(feature = "horizon-extras")]
+    if options.execution_role.is_client() && !options.prepare_caches && options.convert.is_none() {
+        options::profiles::start(&options.mods, &disabled)?;
+    }
     // A window's start takes the last one's graphics device loss into its settings
     // (`gfx::safe_start`); held in memory too, for a hold its settings file didn't keep.
     let marker_dir = Game::options_path()
@@ -13389,7 +13400,7 @@ pub(crate) fn run_with(
     let watchdog_api = marker_dir
         .as_deref()
         .and_then(|dir| horizon_client::gfx::safe_start::take_watchdog(dir, std::env::consts::OS));
-    let mut early_settings = Settings::load(&Game::options_path());
+    let mut early_settings = Settings::load_with_mods(&Game::options_path(), mods);
     if let Some(api) = watchdog_api {
         early_settings.horizon.watchdog_api = Some(api);
         early_settings.horizon.watchdog_driver = None;
@@ -13399,11 +13410,6 @@ pub(crate) fn run_with(
         early_settings.device_loss_proof =
             horizon_client::gfx::safe_start::take(dir, &mut early_settings.horizon);
     }
-    let disabled = early_settings.mods.effective_disabled(&options.mods.native);
-    options.mods.capture_code_switches(&disabled);
-    options
-        .mods
-        .select(&std::env::current_dir()?, &early_settings.mods.enabled);
     let mod_phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
     horizon_client::spans::startup::tick("mods.packages");
     api_values::install_packages(options.mods.native.packages(), &options.mods.selected)?;
@@ -13474,7 +13480,11 @@ pub(crate) fn run_with(
     // Minecraft.<init>: read the last start's flag, then mark this one as not
     // finished until onGameLoadFinished. A dedicated server has no options.txt.
     if options.execution_role.is_client() {
-        if !Game::options_path().exists() {
+        if !Game::options_path().exists()
+            && !horizon_client::logging::player_dir()
+                .join("options.txt")
+                .exists()
+        {
             FIRST_LAUNCH.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if unclean_start_recovery(&mut early_settings) {

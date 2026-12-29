@@ -20,7 +20,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The values the player chose for pack `name`'s options (`shaderpacks/<name>.txt`).
 fn chosen_shader_options(name: &str) -> BTreeMap<String, String> {
-    let file = Game::shader_packs_dir().join(horizon_shaders::chosen_file(name));
+    let file = horizon_client::shader_pack_list::settings_dir(&Game::shader_packs_dir())
+        .join(horizon_shaders::chosen_file(name));
     std::fs::read_to_string(file)
         .map(|text| horizon_shaders::parse_chosen(&text))
         .unwrap_or_default()
@@ -61,14 +62,16 @@ pub(super) fn read_shader_options(
 
 /// Saves the values chosen on the Shader Options page; none chosen removes the file.
 pub(super) fn write_shader_options(options: &ShaderOptions) {
-    let file = Game::shader_packs_dir().join(horizon_shaders::chosen_file(&options.pack));
+    let dir = horizon_client::shader_pack_list::settings_dir(&Game::shader_packs_dir());
+    let file = dir.join(horizon_shaders::chosen_file(&options.pack));
     let saved = if options.chosen.is_empty() {
         std::fs::remove_file(&file).or_else(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Ok(()),
             _ => Err(e),
         })
     } else {
-        std::fs::write(&file, horizon_shaders::chosen_text(&options.chosen))
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&file, horizon_shaders::chosen_text(&options.chosen)))
     };
     if let Err(e) = saved {
         log::warn!("shader pack {}: {}: {e}", options.pack, file.display());

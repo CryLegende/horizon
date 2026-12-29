@@ -119,7 +119,9 @@ fn migrate_shader_values(home: &Path, pack: &Path, key: &str) -> std::io::Result
 /// it is.
 pub fn list(home: &Path, kind: Kind) -> Vec<Pack> {
     let _game = crate::game_shader_api::for_home(home);
-    let on = enabled(home, kind);
+    let on = crate::instances::settings_directory(home)
+        .map(|settings| enabled(home, &settings, kind))
+        .unwrap_or_default();
     // The shader identity each pack's read already worked out, kept beside it so the dedup
     // below does not open and reparse every shader pack a second time.
     let served = (kind == Kind::Shader).then(crate::game_shader_api::served);
@@ -149,14 +151,14 @@ pub fn list(home: &Path, kind: Kind) -> Vec<Pack> {
 }
 
 /// The file names turned on, bottom first.
-fn enabled(home: &Path, kind: Kind) -> Vec<String> {
+fn enabled(home: &Path, settings: &Path, kind: Kind) -> Vec<String> {
     match kind {
-        Kind::Resource => option_list(&read_text(home.join(OPTIONS)))
+        Kind::Resource => option_list(&read_text(settings.join(OPTIONS)))
             .into_iter()
             .filter_map(|id| id.strip_prefix("file/").map(str::to_string))
             .collect(),
         Kind::Shader => {
-            let picked = line_value(&read_text(home.join(GRAPHICS)), "pickedShaderPack")
+            let picked = line_value(&read_text(settings.join(GRAPHICS)), "pickedShaderPack")
                 .filter(|v| !v.is_empty());
             let dir = home.join(Kind::Shader.folder());
             picked
@@ -520,9 +522,10 @@ fn set_line(path: &Path, key: &str, value: &str) -> Result<(), String> {
 /// Turns a pack on or off. A resource pack turned on goes on top; a shader pack turned on
 /// replaces the one that was.
 pub fn set_enabled(home: &Path, pack: &Pack, on: bool) -> Result<(), String> {
+    let settings = crate::instances::settings_directory(home)?;
     match pack.kind {
         Kind::Resource => {
-            let options = home.join(OPTIONS);
+            let options = settings.join(OPTIONS);
             let text = read_text(&options);
             let id = format!("file/{}", pack.file);
             let mut list = option_list(&text);
@@ -553,20 +556,24 @@ pub fn set_enabled(home: &Path, pack: &Pack, on: bool) -> Result<(), String> {
             let key = shader_key(&pack.path).unwrap_or_else(|| pack.file.clone());
             // The UI's cached enabled flag may be stale. Use the same current,
             // alias-aware selection as the pack list before touching any settings.
-            if !on && !enabled(home, Kind::Shader).contains(&key) {
+            if !on && !enabled(home, &settings, Kind::Shader).contains(&key) {
                 return Ok(());
             }
-            if let Some(previous) = line_value(&read_text(home.join(GRAPHICS)), "pickedShaderPack")
-                .filter(|p| !p.is_empty() && !p.starts_with("horizon:"))
-            {
-                if let Some(key) = enabled(home, Kind::Shader).first() {
-                    let path = home.join(Kind::Shader.folder()).join(previous);
-                    migrate_shader_values(home, &path, key).map_err(|e| e.to_string())?;
+            // Legacy sidecars belong to the original profile only.
+            if settings == home {
+                if let Some(previous) =
+                    line_value(&read_text(settings.join(GRAPHICS)), "pickedShaderPack")
+                        .filter(|p| !p.is_empty() && !p.starts_with("horizon:"))
+                {
+                    if let Some(key) = enabled(home, &settings, Kind::Shader).first() {
+                        let path = home.join(Kind::Shader.folder()).join(previous);
+                        migrate_shader_values(home, &path, key).map_err(|e| e.to_string())?;
+                    }
                 }
+                migrate_shader_values(home, &pack.path, &key).map_err(|e| e.to_string())?;
             }
-            migrate_shader_values(home, &pack.path, &key).map_err(|e| e.to_string())?;
             let value = if on { key.as_str() } else { "" };
-            set_line(&home.join(GRAPHICS), "pickedShaderPack", value)
+            set_line(&settings.join(GRAPHICS), "pickedShaderPack", value)
         }
     }
 }

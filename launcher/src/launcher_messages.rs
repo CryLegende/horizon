@@ -787,6 +787,7 @@ impl Launcher {
                             // just did: the instance's notice is read again.
                             self.api_notice.replace(None);
                             if let Some(action) = start_crash {
+                                let home = instances::settings_directory(&home).unwrap_or(home);
                                 if let backend::StartCrashAction::Switched { crashed, api_label } =
                                     action
                                 {

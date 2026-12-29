@@ -22,6 +22,10 @@ use std::sync::Arc;
 /// hooks (`connecting`, `joined`, `left`, `ended`: `horizon_client::reconnect`). Before the hooks
 /// are sealed.
 pub(crate) fn register() {
+    #[cfg(feature = "horizon-extras")]
+    if let Err(e) = horizon_hooks::pages::register(&super::options::profiles::Section) {
+        log::error!("Settings profiles: the page came too late: {e}");
+    }
     if let Err(e) = super::cosmetics::register() {
         log::error!("Cosmetics: their hooks came too late: {e}");
     }

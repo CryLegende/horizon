@@ -1,6 +1,8 @@
 //! Player settings persisted in `options.txt` with vanilla's keys and value
 //! encodings (Options.processOptions); lines Horizon does not know are kept.
 //! The option screens live in `options_ui`.
+pub mod profile;
+
 use crate::keybinds::KeyBinds;
 use crate::options_file::{OptionsFile, V};
 use horizon_core::settings_file;
@@ -461,6 +463,15 @@ impl Settings {
         crate::gamepad::store::loaded();
     }
     pub fn load(path: &Path) -> Self {
+        let mods = path
+            .parent()
+            .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
+            .unwrap_or_default();
+        Self::load_with_mods(path, mods)
+    }
+
+    /// At startup, use the same switches that selected the mod packages.
+    pub fn load_with_mods(path: &Path, mut mods: crate::mod_list::ModList) -> Self {
         let mut horizon = path
             .parent()
             .map(crate::graphics::Graphics::load)
@@ -478,7 +489,7 @@ impl Settings {
         }
         let extras_text = path
             .parent()
-            .and_then(|dir| fs::read_to_string(dir.join(crate::extras::FILE)).ok())
+            .and_then(|dir| profile::read(dir, crate::extras::FILE).ok())
             .unwrap_or_default();
         let mut extras = crate::extras::Extras::parse(&extras_text);
         // The settings stores of the crates above the engine: their lines of this file, or of
@@ -491,11 +502,15 @@ impl Settings {
         // `horizon-controller.txt`, through its store, as the seat whose turn it is.
         let controller = crate::gamepad::store::loaded();
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
-        let mods = path
-            .parent()
-            .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
-            .unwrap_or_default();
-        let mut settings = match fs::read(path) {
+        let profile = path.parent().and_then(profile::at);
+        if let Some(dir) = path.parent().filter(|_| profile.is_some()) {
+            mods.keys = crate::mod_list::ModList::load(dir).keys;
+        }
+        let options = match profile {
+            Some(profile) => profile.read("options.txt").map(String::into_bytes),
+            None => fs::read(path),
+        };
+        let mut settings = match options {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 extras.read_old_options(&extras_text, &text);
@@ -532,6 +547,9 @@ impl Settings {
             settings.file.int("sharePresence").clamp(0, 2) as u8,
         ));
         settings.describe_for_crashes();
+        if let Some(profile) = profile {
+            profile.remember_settings(&settings);
+        }
         // Options.load: the backend asked for at startup, what a restart is measured from.
         Self {
             startup_api: settings.horizon.api,
@@ -891,8 +909,16 @@ impl Settings {
                 };
             }
         }
-        if !keep_options && let Err(e) = settings_file::write(path, &self.serialize()) {
-            log::warn!("Horizon: options.txt is not saved: {e}");
+        let profile = path.parent().and_then(profile::at);
+        if !keep_options {
+            let text = self.serialize();
+            let result = match profile {
+                Some(profile) => profile.write("options.txt", &text),
+                None => settings_file::write(path, &text),
+            };
+            if let Err(e) = result {
+                log::warn!("Horizon: options.txt is not saved: {e}");
+            }
         }
         if let Some(dir) = path.parent() {
             let mut write = |path: &Path, text: &str| {
@@ -901,7 +927,13 @@ impl Settings {
                 }
             };
             horizon_hooks::settings::engine::save_own(dir, &[crate::extras::FILE], &mut write);
-            self.mods.save(&crate::logging::shared_dir(dir));
+            if let Some(profile) = profile {
+                if let Err(e) = profile.write(crate::mod_list::FILE, &self.mods.serialize()) {
+                    log::warn!("Horizon: {} is not saved: {e}", crate::mod_list::FILE);
+                }
+            } else {
+                self.mods.save(&crate::logging::shared_dir(dir));
+            }
         }
     }
     /// Volume of a sound source (master excluded).

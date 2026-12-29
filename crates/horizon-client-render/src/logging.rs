@@ -72,6 +72,9 @@ pub fn player_dir_override() -> Option<&'static Path> {
 /// `options_dir` (the enabled mods): that folder, unless `--player-dir` moved `options.txt`
 /// out of the game folder.
 pub fn shared_dir(options_dir: &Path) -> PathBuf {
+    if let Some(profile) = crate::settings::profile::at(options_dir) {
+        return profile.game().to_owned();
+    }
     shared_dir_of(PLAYER.get().map(PathBuf::as_path), options_dir, || {
         std::env::current_dir().unwrap_or_default()
     })

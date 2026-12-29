@@ -299,6 +299,12 @@ pub fn resolve(dir: &Path, picked: &str) -> (String, PathBuf) {
     (picked.to_owned(), dir.join(picked))
 }
 
+/// The packs stay installed in the game folder. Only the player's choices move.
+pub fn settings_dir(packs: &Path) -> PathBuf {
+    crate::settings::profile::alternate_directory()
+        .map_or_else(|| packs.to_owned(), |dir| dir.join(DIR))
+}
+
 fn values_pack(pack: &Path, key: &str) -> PathBuf {
     key.strip_prefix("horizon:").map_or_else(
         || pack.to_path_buf(),
@@ -309,7 +315,7 @@ fn values_pack(pack: &Path, key: &str) -> PathBuf {
                 Some(dir) if folder.ends_with(BUILT_IN) => dir,
                 _ => folder,
             };
-            folder.join(".horizon-options").join(id)
+            settings_dir(folder).join(".horizon-options").join(id)
         },
     )
 }
@@ -322,6 +328,10 @@ pub fn native_values_pack(pack: &Path, id: &str) -> PathBuf {
 }
 
 fn migrate_values(pack: &Path, key: &str) {
+    // Filename sidecars predate profiles and belong to the original settings.
+    if crate::settings::profile::alternate_directory().is_some() {
+        return;
+    }
     let target = values_path(&values_pack(pack, key));
     if target.exists() {
         return;

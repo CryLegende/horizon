@@ -1177,6 +1177,36 @@ pub fn for_launch(query: Option<&str>) -> Result<Instance, String> {
     launch_selection(query).and_then(ready)
 }
 
+/// Pack selections and graphics recovery belong to the Horizon profile that
+/// last ran. A folder edited to play Java always uses Java's own options.txt.
+pub fn settings_directory(home: &Path) -> Result<PathBuf, String> {
+    let settings = horizon_platform::mod_package::settings_profile::active_directory(home)
+        .map_err(|e| format!("{}: {e}", home.display()))?;
+    if settings == home {
+        return Ok(settings);
+    }
+    let game = backend::game_home();
+    let id = if home == game {
+        DEFAULT
+    } else if home.parent() == Some(game.join(OWN).as_path()) {
+        match home.file_name().and_then(|name| name.to_str()) {
+            Some(DEFAULT) => OWN_HORIZON,
+            Some(name) => name,
+            None => return Ok(settings),
+        }
+    } else {
+        return Ok(settings);
+    };
+    if load_launch_store()?
+        .instances
+        .get(id)
+        .is_some_and(|meta| meta.java.is_some())
+    {
+        return Ok(home.to_owned());
+    }
+    Ok(settings)
+}
+
 /// Read the selected instance without triggering installation recovery or saving settings.
 pub fn for_isolated_launch(query: Option<&str>) -> Result<Instance, String> {
     let instance = launch_selection(query)?;

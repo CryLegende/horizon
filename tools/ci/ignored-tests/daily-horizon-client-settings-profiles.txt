@@ -1,0 +1,2 @@
+# The selected profile and the --player-dir override last the life of the game.
+horizon-client game::options::profiles::tests::modded_options_round_trip_without_moving_privacy_or_mod_switches lib daily child-process

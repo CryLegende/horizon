@@ -62,6 +62,39 @@ fn home(name: &str) -> PathBuf {
     home
 }
 
+#[test]
+fn packs_are_installed_once_and_enabled_in_the_last_played_profile() {
+    use horizon_platform::mod_package::settings_profile::{Mode, Profiles};
+    let home = home("profiles");
+    let mut profiles = Profiles {
+        primary: Mode::Vanilla,
+        separate: true,
+        active: Some(Mode::Modded),
+    };
+    fs::create_dir(profiles.directory(&home)).unwrap();
+    profiles.save(&home).unwrap();
+    let glass = find(&home, Kind::Resource, "Glass.zip").unwrap();
+    let classic = find(&home, Kind::Shader, "Classic.zip").unwrap();
+    let warm = find(&home, Kind::Shader, "warm").unwrap();
+    fs::write(home.join("shaderpacks/warm.txt"), "strength=1.5\n").unwrap();
+    let on = |kind, file| find(&home, kind, file).unwrap().enabled;
+    assert!(!on(Kind::Resource, "Zed.zip"));
+    set_enabled(&home, &glass, true).unwrap();
+    set_enabled(&home, &classic, true).unwrap();
+    assert!(on(Kind::Resource, "Glass.zip"));
+    assert!(on(Kind::Shader, "Classic.zip"));
+    set_enabled(&home, &warm, true).unwrap();
+    assert!(on(Kind::Shader, "warm"));
+    assert!(!home.join("shaderpacks/.horizon-options/warm.txt").exists());
+    profiles.active = Some(Mode::Vanilla);
+    profiles.save(&home).unwrap();
+    assert!(!on(Kind::Resource, "Glass.zip"));
+    assert!(!on(Kind::Shader, "Classic.zip"));
+    assert!(!on(Kind::Shader, "warm"));
+    assert!(on(Kind::Resource, "Zed.zip"));
+    fs::remove_dir_all(&home).unwrap();
+}
+
 /// A toggle rewrites the whole settings file beside it and renames it into
 /// place: the other lines stay, and no temporary file is left behind.
 #[test]

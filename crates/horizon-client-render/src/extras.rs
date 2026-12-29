@@ -636,13 +636,21 @@ impl Extras {
     /// setup gains no file. The settings stores of this file follow these lines
     /// (`horizon_hooks::settings`).
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let path = dir.join(FILE);
-        let mut text = self.serialize();
-        let stores_default = horizon_hooks::settings::engine::append(FILE, &mut text);
-        if *self == Self::default() && stores_default && !path.exists() {
+        let (text, stores_default) = self.with_stores();
+        if *self == Self::default()
+            && stores_default
+            && !dir.join(FILE).exists()
+            && crate::settings::profile::at(dir).is_none()
+        {
             return Ok(());
         }
-        horizon_core::settings_file::write(&path, &text)
+        crate::settings::profile::write(dir, FILE, &text)
+    }
+
+    pub(crate) fn with_stores(&self) -> (String, bool) {
+        let mut text = self.serialize();
+        let stores_default = horizon_hooks::settings::engine::append(FILE, &mut text);
+        (text, stores_default)
     }
 }
 

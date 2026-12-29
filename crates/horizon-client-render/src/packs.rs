@@ -705,7 +705,7 @@ pub fn set_polytone_choices(choices: BTreeMap<String, horizon_polytone::pack::Co
 
 /// Where the choices are kept: `polytone-configs.json` beside `options.txt`.
 pub fn polytone_choices_file() -> std::path::PathBuf {
-    crate::logging::player_dir().join("polytone-configs.json")
+    crate::settings::profile::directory().join("polytone-configs.json")
 }
 
 /// Reads the choices from `path` (none when it is missing or broken).

@@ -203,6 +203,8 @@ pub fn notice(home: &Path, os: &str) -> Option<Notice> {
     if os != "windows" {
         return None;
     }
+    let active = crate::instances::settings_directory(home).ok()?;
+    let home = active.as_path();
     let record = read(home);
     if record.decided || api_of(&regular(&home.join(GRAPHICS_FILE)).ok()?) != "dx12" {
         return None;
@@ -215,6 +217,8 @@ pub fn notice(home: &Path, os: &str) -> Option<Notice> {
 /// the record says. Settings that no longer name DirectX 12 are the player's own by now and
 /// stay. True when the settings changed.
 pub fn try_previous(home: &Path) -> Result<bool, String> {
+    let active = crate::instances::settings_directory(home)?;
+    let home = active.as_path();
     let record = read(home);
     let path = home.join(GRAPHICS_FILE);
     let text = regular(&path)?;
@@ -234,6 +238,8 @@ pub fn try_previous(home: &Path) -> Result<bool, String> {
 
 /// "Keep": the settings stay, and the answer is remembered.
 pub fn keep(home: &Path) -> Result<(), String> {
+    let active = crate::instances::settings_directory(home)?;
+    let home = active.as_path();
     write(
         home,
         &Record {

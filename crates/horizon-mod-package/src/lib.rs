@@ -40,6 +40,7 @@ pub mod runtime_leases;
 pub mod scan;
 pub mod sdk;
 pub mod selection;
+pub mod settings_profile;
 pub mod skipped_data;
 
 pub use content::Content;
