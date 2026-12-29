@@ -54,17 +54,19 @@ impl Launcher {
             .gap(px(10.))
             .child(self.glass_server_list(cx))
             .children(open.is_some().then(|| self.glass_addresses(&status, cx)));
-        let mut page = div().flex().flex_col().child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .child(main.flex_1().min_w_0())
-                .child(side),
-        );
-        // Sculk's banner right under the server, where it is seen without scrolling past the
-        // server's tabs (as before the glass look, under the page's actions).
-        page = page.children(self.glass_sculk(cx));
+        // Sculk's banner (sponsor) across the top of the page.
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .children(self.glass_sculk(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(main.flex_1().min_w_0())
+                    .child(side),
+            );
         if let Some(dir) = &open {
             page = page.child(self.glass_server_tabs(dir, &status, cx));
         }
@@ -806,43 +808,121 @@ impl Launcher {
             })
     }
 
-    /// Sculk's banner (sponsor, not in the mockup) on a glass card: "Partner" as the cards' small
-    /// headings, Hide once it has been on screen a while, the banner Sculk made.
+    /// Sculk's card (sponsor, not in the mockup), low and as wide as the page: its name, offer and
+    /// buttons on the left, its characters on the right, Hide once it has been on screen a while.
     fn glass_sculk(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         if self.settings.partner_hidden {
             return None;
         }
         let t = self.theme;
-        let width = 600.;
-        let mut head = div()
+        let blue = |a: f32| Hsla::from(gpui::rgb(0x5cc9f2)).opacity(a);
+        let hide = (self.settings.partner_seen_secs >= partner::SEEN_BEFORE_HIDE).then(|| {
+            button("partner-servers-hide", "Hide", Kind::Ghost, &t)
+                .absolute()
+                .top(px(10.))
+                .right(px(10.))
+                .h(px(28.))
+                .px(px(10.))
+                .text_size(px(13.))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.settings.partner_hidden = true;
+                    this.save_settings();
+                    cx.notify();
+                }))
+        });
+        let action = |id: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(34.))
+                .px(px(14.))
+                .rounded(px(radius::CONTROL))
+                .cursor_pointer()
+        };
+        let open = action("partner-servers")
+            .bg(blue(1.))
+            .hover(|s| s.bg(gpui::rgb(0x86d8f6)))
+            .child(
+                ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                    .text_color(gpui::rgb(0x03131b))
+                    .child(tr("Get my server")),
+            )
+            .on_click(|_: &ClickEvent, _, cx| cx.open_url(partner::URL));
+        let code = action("partner-servers-code")
+            .border_1()
+            .border_dashed()
+            .border_color(blue(0.6))
+            .hover(|s| s.bg(blue(0.1)))
+            .child(ui::icon("copy-01", 16., blue(1.)))
+            .child(ui::text(14., FontWeight::MEDIUM, ink::FULL).child(partner::CODE))
+            .on_click(|_: &ClickEvent, _, cx| {
+                copy_to_clipboard(cx, gpui::ClipboardItem::new_string(partner::CODE.into()));
+            });
+        let words = div()
             .relative()
             .flex()
-            .items_center()
-            .justify_between()
-            .child(ui::card_heading(tr("Partner")));
-        if self.settings.partner_seen_secs >= partner::SEEN_BEFORE_HIDE {
-            head = head.child(
-                button("partner-servers-hide", "Hide", Kind::Ghost, &t)
-                    .h(px(28.))
-                    .px(px(10.))
-                    .text_size(px(13.))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.settings.partner_hidden = true;
-                        this.save_settings();
-                        cx.notify();
-                    })),
+            .flex_col()
+            .items_start()
+            .px(px(20.))
+            .py(px(14.))
+            // Clear of the characters.
+            .pr(px(260.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(partner::wordmark(18.))
+                    .child(ui::card_heading(tr("Partner"))),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(6.))
+                    .child(
+                        ui::text(22., FontWeight::MEDIUM, ink::FULL)
+                            .child(tr("Your Minecraft Server,")),
+                    )
+                    .child(
+                        ui::text(22., FontWeight::MEDIUM, ink::FULL)
+                            .text_color(gpui::rgb(0x5ccff5))
+                            .child(tr("24/7 Online.")),
+                    ),
+            )
+            .child(ui::card_note(tr(
+                "Get your server now in under ~60 seconds!",
+            )))
+            .child(
+                div()
+                    .mt(px(10.))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(crate::keyboard(open, &t))
+                    .child(crate::keyboard(code, &t)),
             );
-        }
         Some(
-            glass::plate(radius::PANEL)
-                .mt(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .w(px(width + 40.))
-                .p(px(20.))
-                .child(head)
-                .child(partner::banner_image("partner-servers", width, &t).relative()),
+            div()
+                .relative()
+                .mb(px(10.))
+                .rounded(px(radius::PANEL))
+                .bg(gpui::linear_gradient(
+                    100.,
+                    gpui::linear_color_stop(gpui::rgb(0x0a0f17), 0.),
+                    gpui::linear_color_stop(gpui::rgb(0x10283a), 1.),
+                ))
+                .child(
+                    partner::characters(150.)
+                        .absolute()
+                        .right(px(70.))
+                        .bottom_0(),
+                )
+                .child(words)
+                .children(hide),
         )
     }
 }

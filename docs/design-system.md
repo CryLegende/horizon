@@ -182,10 +182,11 @@ than Pixelify. Hover and focus are vanilla's white edge.
   (`tools/launcher_grass_block.py`), Horizon the brand icon (`docs/media/brand/icon.svg`). Sources are named in text ("from Modrinth"): Modrinth's logo is
   all rights reserved, so it is not shown.
 - **Partner banner**: the one exception to shipping no third-party pictures. Sculk, a server host,
-  sponsors Horizon: its banner (`launcher/assets/sculk-banner.webp`, `launcher/src/partner.rs`) sits
-  under a muted mono "Partner" label at the end of the Servers page and opens Sculk's page in the
-  browser. After three minutes, over every start, a "Hide" appears beside the banner's label and
-  hides it for good (`Settings::partner_hidden`). The website shows the banner the same way on Home
+  sponsors Horizon: its card (`launcher/src/partner.rs`, pictures `launcher/assets/sculk-wordmark.webp`
+  and `steve-alex-wolf.webp`) sits across the top of the Servers page's Host tab with a "Partner"
+  label, built from live text and buttons as on the website. "Get my server" opens Sculk's page in
+  the browser and the code button copies `HORIZON15`. After three minutes, over every start, a
+  "Hide" appears and hides it for good (`Settings::partner_hidden`). The website shows it on Home
   and the hosting docs, as a `rel="sponsored"` link.
 - **Pixel art drawn in code.** The stone behind the pages is close shades of the page colour
   (`TILE_SHADES`), never Minecraft's stone; the landscape is a banded sky, a sun cut in slices like
