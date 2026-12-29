@@ -224,6 +224,8 @@ pub struct StateModels {
     single_models: Vec<Option<u32>>,
     /// Every transformed model once, with the variant it was baked from.
     baked: Vec<(Variant, BakedModel)>,
+    /// Slots that draw the fallback cube, in bake order. Empty for complete packs.
+    missing: Box<[u32]>,
     /// Standalone models by id: their index in `baked`.
     standalone: BTreeMap<String, u32>,
 }
@@ -570,9 +572,14 @@ impl StateModels {
         sprites.plan_within_capacity(named.iter().copied());
         sprites.prefetch(named);
         let mut baked = Vec::with_capacity(variants.len());
+        let mut missing = Vec::new();
         let mut index = BTreeMap::new();
         for (name, turns, lock) in variants {
-            let model = bake_resolved(sprites, &resolved_by_name[name.as_str()], turns, lock)?;
+            let resolved = &resolved_by_name[name.as_str()];
+            if resolved.uses_missing_model() {
+                missing.push(baked.len() as u32);
+            }
+            let model = bake_resolved(sprites, resolved, turns, lock)?;
             index.insert((name.clone(), turns, lock), baked.len() as u32);
             let variant = Variant {
                 model: name,
@@ -599,6 +606,7 @@ impl StateModels {
             states,
             single_models,
             baked,
+            missing: missing.into_boxed_slice(),
             standalone: BTreeMap::new(),
         })
     }
@@ -725,6 +733,30 @@ impl StateModels {
     ) -> Result<Vec<(&Variant, &BakedModel)>> {
         // Blocks use their position seed; contained/displayed blocks can supply one.
         self.collect_seeded(state, position_seed(position))
+    }
+    /// Read the published choices without sampling a position or copying geometry.
+    /// A bound multipart root may legitimately select no parts.
+    pub fn block_state_model_keys(
+        &self,
+        state: BlockStateId,
+    ) -> std::result::Result<Vec<mod_api::BakedModelAlternative>, mod_api::ModelError> {
+        let (choice, selected) = self.state(state).ok_or(mod_api::ModelError::UnknownModel)?;
+        self.choices[*choice]
+            .alternatives(selected)
+            .map(|(part, &slot, weight)| {
+                if self.missing.binary_search(&slot).is_ok() {
+                    return Err(mod_api::ModelError::UnknownModel);
+                }
+                let variant = &self.baked[slot as usize].0;
+                Ok(mod_api::BakedModelAlternative::new(
+                    variant.model.clone(),
+                    variant.rotations,
+                    variant.uv_lock,
+                    part as u32,
+                    weight,
+                ))
+            })
+            .collect()
     }
     /// `BlockStateModel.particleMaterial`: the particle sprite layer of the
     /// state's first variant (see `CompiledChoices::particle_variant`).
