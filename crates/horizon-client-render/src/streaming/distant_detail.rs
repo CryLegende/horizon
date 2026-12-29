@@ -1,4 +1,5 @@
-//! Simplify Chunks Past: which columns mesh with less detail, and when they are meshed again.
+//! Simplify Chunks Past and Simplify Lighting Past: which columns are past a setting's
+//! distance, and when they are meshed again.
 
 use super::IMAGE_REACH;
 use crate::fast_hash::FxHashSet;
@@ -14,8 +15,6 @@ const HYSTERESIS: i64 = 2;
 pub struct DistantDetail {
     /// The distance in chunks past which columns mesh simply; 0 is off.
     pub from: u32,
-    /// Light the simply meshed sections flat.
-    pub flat_light: bool,
     /// The columns with a section meshed simply.
     columns: FxHashSet<(i32, i32)>,
     /// The centre and `from` the columns were last checked against.

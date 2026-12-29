@@ -211,7 +211,7 @@ impl Game<'_> {
             leaf_culling,
             greedy_meshing,
             s.horizon.simple_distant_chunks,
-            s.horizon.simple_distant_smooth_lighting,
+            s.horizon.simple_distant_lighting,
         ) != (
             st.biome_blend,
             st.smooth_lighting,
@@ -221,7 +221,7 @@ impl Game<'_> {
             st.leaf_culling,
             prev_greedy,
             st.distant_detail.from,
-            !st.distant_detail.flat_light,
+            st.distant_light.from,
         );
         self.streaming.biome_blend = self.settings.biome_blend;
         self.streaming.smooth_lighting = self.settings.smooth_lighting;
@@ -230,12 +230,13 @@ impl Game<'_> {
         self.streaming.opaque_ice = self.settings.horizon.opaque_ice;
         self.streaming.leaf_culling = leaf_culling;
         self.streaming.distant_detail.from = self.settings.horizon.simple_distant_chunks;
-        self.streaming.distant_detail.flat_light =
-            !self.settings.horizon.simple_distant_smooth_lighting;
+        self.streaming.distant_light.from = self.settings.horizon.simple_distant_lighting;
         if greedy_meshing != prev_greedy {
             horizon_client_render::mesher::set_greedy_meshing(greedy_meshing);
         }
-        horizon_client_render::mesher::set_distant_merging(self.streaming.distant_detail.from > 0);
+        horizon_client_render::mesher::set_distant_merging(
+            self.streaming.distant_detail.from > 0 || self.streaming.distant_light.from > 0,
+        );
         if reload {
             self.all_sections_changed();
         }

@@ -69,7 +69,7 @@ pub fn greedy_meshing() -> bool {
 
 static DISTANT_MERGING: AtomicBool = AtomicBool::new(false);
 
-/// Whether Simplify Chunks Past is on, whose sections merge their faces.
+/// Whether Simplify Chunks Past or Simplify Lighting Past is on, whose sections merge their faces.
 pub fn set_distant_merging(on: bool) {
     DISTANT_MERGING.store(on, Ordering::Relaxed);
 }

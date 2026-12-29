@@ -174,9 +174,9 @@ A mob is near again once it is four blocks inside the distance.
 - Each block takes its state's first model, so textures that are turned or mirrored at random (grass tops, stone, sand) repeat.
 - Neighbouring faces with the same texture, light and tint are merged into larger ones, which is where most of the frame time is saved. Single bright or dark pixels can show along the merged edges.
 
-Under a shader pack or ray tracing, lighting stays smooth, textures stay varied and nothing is merged.
+Under a shader pack or ray tracing, textures stay varied and nothing is merged.
 
-**Distant Smooth Lighting** (on by default, stored as `simpleDistantSmoothLighting`) lights those chunks as near ones. Off lights them flat, as with Smooth Lighting off: no soft shading in corners and crevices, but more faces merge, for more frame rate and less memory.
+**Simplify Lighting Past** (its own slider beside it, from Never to 64 chunks, Never by default, stored as `simpleDistantLighting`) lights chunks past its distance flat, as with Smooth Lighting off: no soft shading in corners and crevices. Their faces with the same texture, light and tint merge, for more frame rate and less memory. It switches distance as Simplify Chunks Past does, and does nothing under a shader pack or ray tracing.
 
 A chunk meshes this way once it is more than the distance plus two chunks away, and in full again when it comes within the distance. A chunk that only moves away keeps its full mesh until something else meshes it again, so memory is saved on chunks first meshed far off and never more is used than with the setting off.
 

@@ -366,8 +366,8 @@ struct MeshSettings {
     distant: bool,
     /// Distant sections may be merged: every reader of the mesh takes merged quads.
     merge_distant: bool,
-    /// Light those merged distant sections flat ([`DistantDetail::flat_light`]).
-    flat_distant_light: bool,
+    /// Lit flat and merged (Simplify Lighting Past).
+    flat_light: bool,
 }
 enum Job {
     /// A chunk to read or generate, and the [`Tenure::since`] it is read under.
@@ -1494,6 +1494,8 @@ pub struct Streaming {
     pub leaf_culling: LeafCullingMode,
     /// The Simplify Chunks Past setting and the columns it applies to.
     pub distant_detail: DistantDetail,
+    /// The Simplify Lighting Past setting and the columns it applies to.
+    pub distant_light: DistantDetail,
     /// Incremental relighting of block edits on lit chunks (see `light::relight`).
     light_tables: Arc<LightTables>,
     /// Applied edits by sequence: a light job snapshotted before one near it is out of date.
@@ -2379,6 +2381,7 @@ impl Streaming {
             block_layers: Arc::default(),
             leaf_culling: LeafCullingMode::Off,
             distant_detail: DistantDetail::default(),
+            distant_light: DistantDetail::default(),
             light_tables,
             light_log: Vec::new(),
             light_edit_sequence: 0,
@@ -2467,7 +2470,7 @@ impl Streaming {
         s.opaque_ice = self.opaque_ice;
         s.leaf_culling = self.leaf_culling;
         s.distant_detail.from = self.distant_detail.from;
-        s.distant_detail.flat_light = self.distant_detail.flat_light;
+        s.distant_light.from = self.distant_light.from;
         s.mesh = self.mesh;
         s.remote = self.remote;
         // A region's streamer keeps its columns by the level's alias, as this one does.
@@ -4046,6 +4049,8 @@ impl Streaming {
         hz_laps.lap("st_waiting");
         self.distant_detail
             .requeue_near(self.center, &self.alias, world);
+        self.distant_light
+            .requeue_near(self.center, &self.alias, world);
         // Nearest first, and only as many sections as the workers can chew.
         // Every ready column used to be submitted at once, so at a wide
         // render distance the queue — and `meshing`, and each job's 3x3
@@ -4200,6 +4205,9 @@ impl Streaming {
                 if let Job::Mesh(x, _, z, .., settings) = &mut job.job {
                     settings.distant =
                         self.distant_detail
+                            .assign(self.center, &self.alias, (*x, *z));
+                    settings.flat_light =
+                        self.distant_light
                             .assign(self.center, &self.alias, (*x, *z));
                 }
             }
@@ -8153,7 +8161,7 @@ mod tests {
             defer: false,
             distant: false,
             merge_distant: false,
-            flat_distant_light: false,
+            flat_light: false,
         }
     }
 
