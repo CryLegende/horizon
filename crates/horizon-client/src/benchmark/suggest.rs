@@ -27,6 +27,8 @@ pub const PLAN_FILE: &str = "plan.json";
 /// The folder of the worker's game folder holding [`Results`] and their screenshots.
 pub const RESULTS_DIR: &str = "results";
 pub const RESULTS_FILE: &str = "results.json";
+/// In the benchmark world's folder once the scene's mobs and blocks are in it.
+const FIXTURES_MARK: &str = "horizon-benchmark.fixtures";
 const BASELINE_SHOT: &str = "baseline.png";
 /// Each measured flight.
 const FLIGHT_SECONDS: f64 = 4.0;
@@ -162,7 +164,7 @@ fn generate(control: &Control, radius: u32) -> Result<(), String> {
 
 /// The benchmark's one scene, mixing what the candidates change: a long view over forest and
 /// hills while new chunks load, mobs, block entities, rain and smoke.
-fn set_scene(control: &Control) -> Result<(), String> {
+fn set_scene(control: &Control, game_dir: &Path) -> Result<(), String> {
     for line in [
         "command gamerule advance_time false",
         "command gamerule advance_weather false",
@@ -171,39 +173,37 @@ fn set_scene(control: &Control) -> Result<(), String> {
     ] {
         control.call(line)?;
     }
-    place_fixtures(control)
+    place_fixtures(control, &game_dir.join("saves").join(WORLD))
 }
 
-/// The scene's mobs and block entities, whichever the loaded world doesn't hold yet.
-fn place_fixtures(control: &Control) -> Result<(), String> {
+/// The scene's mobs and block entities, unless the world was saved with them. Counting them
+/// would not tell: the terrain brings hundreds of its own.
+fn place_fixtures(control: &Control, world: &Path) -> Result<(), String> {
+    let mark = world.join(FIXTURES_MARK);
+    if mark.exists() {
+        return Ok(());
+    }
     let (_, _, end, pitch) = SCENES[1];
     // Summons and blocks only land in loaded chunks: stand over them while placing.
     let over = [-1100.0, 120.0, -440.0];
     hold_scene(control, over, end, pitch)?;
     wait_loaded(control, near(over))?;
-    let status = control.status();
-    let has = |key: &str, least: u64| status[key].as_u64().unwrap_or(0) >= least;
     let mut lines = Vec::new();
-    if !has("mobs", 150) {
-        for row in 0..10_u16 {
-            for col in 0..20_u16 {
-                let kind =
-                    ["pig", "cow", "sheep", "zombie", "armor_stand"][usize::from(row + col) % 5];
-                let (x, z) = (
-                    -1119.0 + f64::from(col) * 2.0,
-                    -485.0 + f64::from(row) * 5.0,
-                );
-                lines.push(format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
-            }
+    for row in 0..10_u16 {
+        for col in 0..20_u16 {
+            let kind = ["pig", "cow", "sheep", "zombie", "armor_stand"][usize::from(row + col) % 5];
+            let (x, z) = (
+                -1119.0 + f64::from(col) * 2.0,
+                -485.0 + f64::from(row) * 5.0,
+            );
+            lines.push(format!("command summon minecraft:{kind} {x} 100 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
         }
     }
-    if !has("block_entities", 300) {
-        for i in 0..300_usize {
-            let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
-            // 120 chests, and 60 each of the other block entities.
-            let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
-            lines.push(format!("command setblock {x} 100 {z} minecraft:{block}"));
-        }
+    for i in 0..300_usize {
+        let (x, z) = (-1130 + (i % 30) as i32 * 2, -434 + (i / 30) as i32 * 3);
+        // 120 chests, and 60 each of the other block entities.
+        let block = ["chest", "oak_sign", "chest", "bell", "red_banner"][(i + i / 30) % 5];
+        lines.push(format!("command setblock {x} 100 {z} minecraft:{block}"));
     }
     // All queued before the first reply: one at a time, each waits for the next tick.
     let replies = lines
@@ -216,7 +216,7 @@ fn place_fixtures(control: &Control) -> Result<(), String> {
             .map_err(|_| format!("{line}: no reply"))?;
         Control::decode(line, &text)?;
     }
-    Ok(())
+    fs::write(mark, "placed\n").map_err(|e| e.to_string())
 }
 
 /// One flight through the scene, with smoke burst at its start.
@@ -278,7 +278,7 @@ pub(super) fn measure(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut steady = Vec::new();
     set_step(lang::get("Building the test scene"));
-    set_scene(control)?;
+    set_scene(control, game_dir)?;
     // Before the first sample: every run is measured without the HUD.
     control.call("key f1 tap")?;
     set_step(lang::get("Measuring your settings"));

@@ -936,6 +936,7 @@ impl Game<'_> {
         // driver's is dropped, so HDR output is tried again.
         if let Some(driver) = self.renderer.as_ref().and_then(|r| r.hdr_driver())
             && self.settings.horizon.settle_failed_start(driver)
+            && !self.settings.hold_saves
             && let Some(dir) = Self::options_path().parent()
         {
             self.settings.horizon.save(dir);
